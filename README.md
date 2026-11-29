@@ -31,7 +31,8 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
 │  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
-│  └─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
+│  ├─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
+│  └─ llm/         the only plugin that talks to Ollama: one chat call (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
 
@@ -67,6 +68,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
+| `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
 | `make plugin-kit-install`, `plugin-kit-check`, `plugin-kit-check-ci`, `plugin-kit-test`, `plugin-kit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
 | `make install-hooks` | Install pre-commit and its git hook (runs `cli:check` on staged `apps/cli/**/*.py`, `dm:check` on staged `plugins/dm/**/*.py`); once per clone |

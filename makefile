@@ -18,6 +18,7 @@ UV := uv
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
+	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugin-kit-install plugin-kit-check plugin-kit-check-ci plugin-kit-test plugin-kit-clean
 
 ## repo setup
@@ -27,7 +28,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install plugin-kit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install llm:install plugin-kit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -212,6 +213,22 @@ translate-test: # Run the translate plugin's tests (a local stand-in Ollama serv
 
 translate-clean: # Remove the translate plugin's Python caches
 	$(MOON) run translate:clean
+
+## llm - delegates to plugins/llm/moon.yml
+llm-install: # Install the llm plugin's dev tools
+	$(MOON) run llm:install
+
+llm-check: # Lint + typecheck the llm plugin (fixes what ruff can)
+	$(MOON) run llm:check
+
+llm-check-ci: # Lint + typecheck the llm plugin without fixing anything. For CI.
+	$(MOON) run llm:check-ci
+
+llm-test: # Run the llm plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+	$(MOON) run llm:test
+
+llm-clean: # Remove the llm plugin's Python caches
+	$(MOON) run llm:clean
 
 # help
 help:

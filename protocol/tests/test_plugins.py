@@ -12,7 +12,7 @@ DIRS = sorted(p.parent for p in PLUGINS.glob("*/plugin.toml"))
 
 def test_expected_plugins_are_discovered():
     # Bug caught: a wrong PLUGINS path makes the glob empty, so the parametrized lifecycle test silently runs nothing.
-    assert {"brain", "dm", "extract", "image", "narrate", "story", "summarize", "transcribe", "translate"} <= {p.name for p in DIRS}
+    assert {"brain", "dm", "extract", "image", "llm", "narrate", "story", "summarize", "transcribe", "translate"} <= {p.name for p in DIRS}
 
 
 def test_every_plugin_passes_lifecycle(subtests):
