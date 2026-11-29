@@ -12,6 +12,7 @@ import time
 import tomllib
 import unittest
 import wave
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,7 +20,9 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 NARRATE = PLUGIN / "main.py"
 
-import main as narrate  # the loop only runs under __main__, so the pure helpers can be tested directly
+from dock_plugin import cancel
+from dock_plugin.cancel import Failure
+from narratecore import client, run as runner, text as speech
 
 
 def sentence(letter, size=299):
@@ -115,13 +118,15 @@ class Base(unittest.TestCase):
         p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
         p.stdin.flush()
 
-    def begin(self, url, inputs, in_dir="default", model=None):
+    def begin(self, url, inputs, in_dir="default", model=None, work=None):
         p = self.start(url, model)
         params = {"command": "narrate", "args": [], "cwd": str(self.dir), "inputs": inputs}
         if in_dir == "default":
             in_dir = str(self.inn)
         if in_dir is not None:
             params["in_dir"] = in_dir
+        if work is not None:
+            params["work"] = work
         self.send(p, id=1, method="initialize", params={})
         self.send(p, id=2, method="invoke", params=params)
         return p
@@ -191,7 +196,7 @@ class Helpers(unittest.TestCase):
               "![pic](http://img/x.png) <b>tag</b> see https://bare.example/z and <https://auto.example>.\n\n"
               "```py\nsecret = 1\n```\n\n~~~\ntilde fence\n~~~\n\n    indented code\n\n"
               "| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n- item one\n1. item two\n> quoted\n")
-        out = narrate.speech_text(md, "a.md")
+        out = speech.speech_text(md, "a.md")
         for want in ("Title.", "bold", "soft", "code words", "a link", "item one", "item two", "quoted"):
             self.assertIn(want, out)
         for bad in ("*", "_", "~", "`", "|", "http", "secret", "tilde fence", "indented code", "pic", "<", "---"):
@@ -215,25 +220,25 @@ class Helpers(unittest.TestCase):
         }
         for label, (md, want) in cases.items():
             with self.subTest(label):
-                self.assertEqual(narrate.speech_text(md, "a.md"), want)
+                self.assertEqual(speech.speech_text(md, "a.md"), want)
 
     def test_a_heading_with_punctuation_gets_no_extra_period_and_text_is_used_as_is(self):  # R4
-        self.assertEqual(narrate.speech_text("# Why?\n\nBody", "a.md"), "Why?\n\nBody")
+        self.assertEqual(speech.speech_text("# Why?\n\nBody", "a.md"), "Why?\n\nBody")
         raw = "# not *markdown*\n  spaced"
-        self.assertEqual(narrate.speech_text(raw, "a.txt"), raw)
+        self.assertEqual(speech.speech_text(raw, "a.txt"), raw)
 
     def test_chunks_pack_sentences_up_to_the_limit_and_keep_paragraphs_apart(self):  # R6
-        self.assertEqual(narrate.chunks("One. Two. Three.", 400), ["One. Two. Three."])
-        self.assertEqual(narrate.chunks("One.\n\nTwo.", 400), ["One.", "Two."])
-        out = narrate.chunks(" ".join(sentence(c, 150) for c in "abc"), 400)
+        self.assertEqual(speech.chunks("One. Two. Three.", 400), ["One. Two. Three."])
+        self.assertEqual(speech.chunks("One.\n\nTwo.", 400), ["One.", "Two."])
+        out = speech.chunks(" ".join(sentence(c, 150) for c in "abc"), 400)
         self.assertEqual([len(c) for c in out], [303, 151])
 
     def test_long_sentences_split_at_spaces_and_long_words_are_hard_split(self):  # R6
         words = " ".join(["word"] * 300)
-        out = narrate.chunks(words, 400)
+        out = speech.chunks(words, 400)
         self.assertTrue(all(len(c) <= 400 for c in out) and len(out) > 1)
         self.assertEqual(" ".join(out), words)
-        out = narrate.chunks("x" * 1000, 400)
+        out = speech.chunks("x" * 1000, 400)
         self.assertEqual([len(c) for c in out], [400, 400, 200])
 
 
@@ -399,64 +404,54 @@ class Narrate(Base):
     def test_a_stopped_call_never_sends_a_request(self):  # R13
         s = self.server()
         body = {"text": "Hi.", "voice": "af_heart", "speed": 1.0, "model": "kokoro"}
-        call = narrate.Call()
+        call = cancel.Call()
         call.stop()
-        with self.assertRaises(narrate.Cancelled):
-            narrate.speak(s.url, body, call)
-        narrate.cancelled.set()
+        with self.assertRaises(cancel.Cancelled):
+            client.speak(s.url, body, call)
+        cancel.cancelled.set()
         try:
-            with self.assertRaises(narrate.Cancelled):
-                narrate.speak(s.url, body, narrate.Call())
+            with self.assertRaises(cancel.Cancelled):
+                client.speak(s.url, body, cancel.Call())
         finally:
-            narrate.cancelled.clear()
+            cancel.cancelled.clear()
         self.assertEqual(s.requests, [])
 
-    def test_a_stop_while_a_large_body_is_being_sent_ends_the_call_fast(self):  # R13
-        # A server that accepts but never reads: the send blocks once the socket buffers fill.
-        listener = socket.create_server(("127.0.0.1", 0))
-        self.addCleanup(listener.close)
-        accepted = []
-        threading.Thread(target=lambda: accepted.append(listener.accept()[0]), daemon=True).start()
-        self.addCleanup(lambda: [c.close() for c in accepted])
-        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        body = {"text": "a" * 20_000_000, "voice": "af_heart", "speed": 1.0, "model": "kokoro"}
-        call, errors = narrate.Call(), []
+    def test_a_cancel_during_a_send_is_cancelled_not_a_failure(self):  # R13 (#39)
+        s = self.server()
+        call = cancel.Call()
 
-        def run():
-            try:
-                narrate.speak(url, body, call)
-            except Exception as e:
-                errors.append(e)
+        def broken_send(conn, *args, **kw):  # the cancel closed the socket under the send
+            call.stop()
+            raise BrokenPipeError(32, "Broken pipe")
 
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        deadline = time.monotonic() + 5
-        while not accepted and time.monotonic() < deadline:
-            time.sleep(0.01)
-        time.sleep(0.3)  # let the send fill the buffers and block
-        stopper = threading.Thread(target=call.stop, daemon=True)
-        began = time.monotonic()
-        stopper.start()
-        stopper.join(2)
-        worker.join(2)
-        self.assertFalse(stopper.is_alive(), "stop() blocked behind the send")
-        self.assertFalse(worker.is_alive(), "the send was not interrupted")
-        self.assertLess(time.monotonic() - began, 2)
-        self.assertEqual([type(e) for e in errors], [narrate.Cancelled])
+        body = {"text": "Hi.", "voice": "af_heart", "speed": 1.0, "model": "kokoro"}
+        with mock.patch("http.client.HTTPConnection.request", broken_send), self.assertRaises(cancel.Cancelled):
+            client.speak(s.url, body, call)
 
-    def test_a_cancel_just_before_publishing_leaves_no_wav_or_part(self):  # R13
-        wav = narrate.Wav(str(self.dir / "x.wav"))
-        wav.add(pcm(10))
-
-        def cancel():
-            raise narrate.Cancelled()
-
-        try:
-            with self.assertRaises(narrate.Cancelled):
-                wav.publish(cancel)
-        finally:
-            wav.discard()
+    def test_audio_over_the_cap_is_refused_and_leaves_no_file(self):  # NFR2
+        s = self.server([{"json": ok(pcm(100))}])
+        self.doc(" ".join(sentence(c) for c in "abc"))
+        with mock.patch.object(runner, "MAX_PCM", 350):  # 3 chunks of 200 bytes
+            ctx = mock.Mock(cwd=str(self.dir), in_dir=str(self.inn), work=None, call=cancel.Call())
+            with mock.patch.object(client, "speak", return_value=pcm(100)), self.assertRaisesRegex(Failure, "more audio"):
+                runner.run({"file": "a.md"}, ctx)
         self.assertEqual(self.files(), [])
+        self.assertEqual(s.requests, [])
+
+    def test_the_source_is_read_from_the_work_folder_and_nothing_outside_is(self):  # R3
+        self.doc("From work.")
+        s = self.server()
+        p = self.begin(s.url, {"file": "a.md"}, in_dir=None, work=str(self.inn))
+        self.send(p, id=3, method="shutdown", params={})
+        answer, _ = self.collect(p)
+        self.assertEqual(answer["result"]["exit_code"], 0)
+        self.assertEqual(s.texts(), ["From work."])
+        (self.outside / "x.md").write_text("secret")
+        p = self.begin(s.url, {"file": str(self.outside / "x.md")}, in_dir=None, work=str(self.inn))
+        self.send(p, id=3, method="shutdown", params={})
+        answer, notes = self.collect(p)
+        self.assertEqual(answer["result"], {"exit_code": 1})
+        self.assertEqual(s.texts(), ["From work."])
 
     def test_progress_runs_from_unknown_to_done(self):  # R10
         s = self.server()
@@ -481,11 +476,11 @@ class Narrate(Base):
         dead_url = dead.url
         dead.close()
         cases = {
-            "error body": (self.server([{"status": 400, "json": {"error": "boom"}}]).url, "boom"),
-            "busy": (self.server([{"status": 503, "json": {"error": "busy: waiting"}}]).url, "busy"),
+            "error body": (self.server([{"status": 400, "json": {"error": "boom"}}]).url, "HTTP 400"),
+            "busy": (self.server([{"status": 503, "json": {"error": "busy: waiting"}}]).url, "HTTP 503"),
             "http 500 no body": (self.server([{"status": 500, "raw": b"<html>"}]).url, "500"),
             "broken json": (self.server([{"raw": b"{nope"}]).url, "broken"),
-            "wrong rate": (self.server([{"json": ok(pcm(10), 22050)}]).url, "22050"),
+            "wrong rate": (self.server([{"json": ok(pcm(10), 22050)}]).url, "sample rate"),
             "bad base64": (self.server([{"json": {"audio": "!!!", "sample_rate": 24000}}]).url, "audio"),
             "odd length": (self.server([{"json": ok(b"abc")}]).url, "audio"),
             "unreachable": (dead_url, "DOCK_NARRATE_URL"),
@@ -495,12 +490,12 @@ class Narrate(Base):
                 self.doc("Hi.")
                 answer, notes = self.invoke(url, {"file": "a.md"})
                 self.assertRefused(answer, notes, None, hint)
-        self.assertIn("plugins/narrate/server/README.md", self.said(notes))
+        self.assertIn("plugins/narrate/server/serve.py", self.said(notes))
 
     def test_a_failure_on_the_second_chunk_leaves_no_wav_or_part(self):  # NFR2
         s = self.server([{"json": ok(pcm(10))}, {"status": 500, "json": {"error": "model died"}}])
         _, answer, notes = self.narrate(sentence("a") + " " + sentence("b") + " " + sentence("c"), s)
-        self.assertRefused(answer, notes, None, "model died")
+        self.assertRefused(answer, notes, None, "HTTP 500")
         self.assertEqual(len(s.requests), 2)
 
     def test_another_model_is_refused(self):  # R14
@@ -522,13 +517,68 @@ class Narrate(Base):
         self.assertEqual(len(s.requests), 2)
         self.assertEqual(self.files(), [])
 
-    def test_closing_stdin_mid_run_stops_the_plugin_and_leaves_nothing(self):  # R13
+    def test_closing_stdin_mid_run_is_a_cancel_and_leaves_nothing(self):  # R13
         s = self.server([{"delay": 3}])
         p = self.begin(s.url, {"file": self.doc("Hi.")})
         self.wait_for_requests(s, 1)
+        began = time.monotonic()
         p.stdin.close()
-        p.communicate(timeout=10)
+        out, _ = p.communicate(timeout=10)
+        answers = {json.loads(x).get("id"): json.loads(x) for x in out.splitlines() if x.startswith("{")}
+        self.assertEqual(answers[2]["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - began, 1.5)
         self.assertEqual(self.files(), [])
+
+    def test_cancel_is_quick_against_a_server_that_never_answers(self):  # R13
+        s = self.server([{"delay": 30}])
+        p = self.begin(s.url, {"file": self.doc("Hi.")})
+        self.wait_for_requests(s, 1)
+        began = time.monotonic()
+        self.send(p, method="cancel", params={})
+        self.send(p, id=3, method="shutdown", params={})
+        answer, _ = self.collect(p)
+        self.assertEqual(answer["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - began, 1 + client.CONNECT_TIMEOUT)
+        self.assertEqual(self.files(), [])
+
+    def test_cancel_is_quick_when_the_server_stalls_after_the_headers(self):  # R13
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        held = []
+
+        def serve():
+            conn, _ = listener.accept()
+            held.append(conn)
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart")
+
+        threading.Thread(target=serve, daemon=True).start()
+        self.addCleanup(lambda: [c.close() for c in held])
+        p = self.begin(f"http://127.0.0.1:{listener.getsockname()[1]}", {"file": self.doc("Hi.")})
+        for _ in range(200):
+            if held:
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)
+        began = time.monotonic()
+        self.send(p, method="cancel", params={})
+        self.send(p, id=3, method="shutdown", params={})
+        answer, _ = self.collect(p)
+        self.assertEqual(answer["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - began, 1 + client.CONNECT_TIMEOUT)
+        self.assertEqual(self.files(), [])
+
+    def test_an_invalid_url_is_told_and_exits_1(self):  # R12
+        for url in ("ftp://x", "http://:80", "nonsense"):
+            with self.subTest(url):
+                answer, notes = self.invoke(url, {"file": self.doc("Hi.")})
+                self.assertRefused(answer, notes, None, "DOCK_NARRATE_URL")
+
+    def test_the_servers_error_text_is_never_logged(self):  # NFR1: it can quote the input
+        s = self.server([{"status": 500, "json": {"error": "ValueError: private words here"}}])
+        _, answer, notes = self.narrate("private words here.", s)
+        self.assertRefused(answer, notes, None, "HTTP 500")
+        self.assertNotIn("private", json.dumps([answer, notes]))
 
     def test_a_cancel_with_nothing_running_is_ignored(self):  # R13
         s = self.server()

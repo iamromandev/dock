@@ -18,7 +18,7 @@ The text is split into chunks of at most 400 characters at sentence boundaries, 
 
 Result: `{"exit_code": 0, "outputs": {"files": [path], "seconds": n}}`.
 
-Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, voice, speed or output name, an unreachable or failing server (its `{"error"}` is shown, a 503 busy included) and an unsupported answer (a sample rate other than 24000, broken audio) are logged as errors and the result is `{"exit_code": 1}`. A cancel, or closing stdin, during a run stops before the next chunk, aborts the request in flight, leaves no file and answers `-32800`.
+Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, voice, speed or output name, an unreachable or failing server (a fixed message with the HTTP code, such as `refused the request (HTTP 503)`; the server's own error text is never shown), more audio than the limit (about 35 minutes), a `DOCK_NARRATE_URL` that is not a valid `http` URL (https is refused) and an unsupported answer (a sample rate other than 24000, broken audio) are logged as errors and the result is `{"exit_code": 1}`. A cancel, or closing stdin, during a run stops before the next chunk, aborts the request in flight, leaves no file and answers `-32800`. The WAV is written through a hidden temp file (`.name.wav.part`) and linked into place, so an existing file is never replaced.
 
 ## Setup
 
@@ -30,7 +30,7 @@ uv run --project plugins/narrate/server python plugins/narrate/server/serve.py
 
 | Env var | Default |
 |---|---|
-| `DOCK_NARRATE_URL` | `http://host.docker.internal:7861` |
+| `DOCK_NARRATE_URL` | `http://host.docker.internal:7861` (http only; https is refused) |
 | `DOCK_NARRATE_MODEL` | `kokoro` (the only value) |
 
 Permissions: `network`, `fs:read:in`, `fs:write:cwd`.
