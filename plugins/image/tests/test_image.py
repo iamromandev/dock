@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -102,8 +103,7 @@ class Image(unittest.TestCase):
         self.send(p, id=2, method="invoke", params={"command": "image", "args": [], "cwd": str(self.dir),
                                                     "inputs": inputs})
         self.send(p, id=3, method="shutdown", params={})
-        out, _ = p.communicate(timeout=30)
-        msgs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+        msgs = self.collect(p)
         return next(m for m in msgs if m.get("id") == 2), [m for m in msgs if "method" in m]
 
     def said(self, notes, level="error"):
@@ -156,7 +156,7 @@ class Image(unittest.TestCase):
         _, notes = self.invoke(s.url)
         bars = [n["params"] for n in notes if n["method"] == "bar"]
         self.assertEqual([b["percent"] for b in bars], [None, 25, 50, 75, 100, 100])
-        self.assertEqual({b["id"] for b in bars}, {"gen"})
+        self.assertEqual({b["id"] for b in bars}, {"image"})
         self.assertTrue(bars[-1]["done"])
         self.assertFalse(any(b.get("done") for b in bars[:-1]))
 
@@ -172,8 +172,7 @@ class Image(unittest.TestCase):
             time.sleep(0.05)
         self.send(p, method="cancel", params={})
         self.send(p, id=3, method="shutdown", params={})
-        out, _ = p.communicate(timeout=10)
-        answers = {json.loads(x).get("id"): json.loads(x) for x in out.splitlines() if x.startswith("{")}
+        answers = self.answers(p)
         self.assertEqual(answers[2]["error"]["code"], -32800)
         self.assertEqual(self.files(), [])
 
@@ -194,9 +193,19 @@ class Image(unittest.TestCase):
         raise AssertionError("timed out")
 
     @staticmethod
-    def answers(p):
-        out, _ = p.communicate(timeout=10)
-        return {json.loads(x).get("id"): json.loads(x) for x in out.splitlines() if x.startswith("{")}
+    def collect(p, timeout=30):
+        """All JSON lines until the shutdown answer; stdin is closed only then, since closing it mid-invoke cancels."""
+        lines = []
+        for line in p.stdout:
+            lines.append(line)
+            if line.startswith("{") and json.loads(line).get("id") == 3:
+                break
+        rest, _ = p.communicate(timeout=timeout)
+        return [json.loads(x) for x in "".join(lines).splitlines() + rest.splitlines() if x.startswith("{")]
+
+    @classmethod
+    def answers(cls, p):
+        return {m.get("id"): m for m in cls.collect(p)}
 
     def finish(self, p):
         self.send(p, id=3, method="shutdown", params={})
@@ -213,13 +222,13 @@ class Image(unittest.TestCase):
         self.assertEqual(self.files(), ["x.png"])
 
     def test_existing_part_file_is_left_untouched(self):
-        (self.dir / "x.png.part").write_bytes(b"mine")
+        (self.dir / ".x.png.part").write_bytes(b"mine")
         s = self.server([png_line()])
         p = self.begin(s.url, "x.png")
         answers = self.finish(p)
         self.assertEqual(answers[2]["result"], {"exit_code": 1})
-        self.assertEqual(self.files(), ["x.png.part"])
-        self.assertEqual((self.dir / "x.png.part").read_bytes(), b"mine")
+        self.assertEqual(self.files(), [".x.png.part"])
+        self.assertEqual((self.dir / ".x.png.part").read_bytes(), b"mine")
 
     def test_cancel_before_the_result_arrives_publishes_nothing(self):
         s = self.server([png_line()], lead=0.4, hold=True)
@@ -294,18 +303,20 @@ class Image(unittest.TestCase):
         self.assertIn(url, self.said(notes))
         self.assertEqual(self.files(), [])
 
-    def test_error_line_is_told_and_leaves_no_file(self):
+    def test_error_line_is_told_without_its_text_and_leaves_no_file(self):
         s = self.server([STEPS[0], {"error": "out of memory"}])
         answer, notes = self.invoke(s.url)
         self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertIn("out of memory", self.said(notes))
+        self.assertNotIn("out of memory", self.said(notes))
+        self.assertIn("reported an error", self.said(notes))
         self.assertEqual(self.files(), [])
 
-    def test_http_400_body_error_is_surfaced(self):
-        s = self.server([{"error": "prompt too long"}], status=400)
-        answer, notes = self.invoke(s.url)
+    def test_http_error_body_is_not_forwarded(self):
+        s = self.server([{"error": "bad prompt: a secret cat"}], status=400)
+        answer, notes = self.invoke(s.url, {"prompt": "a secret cat"})
         self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertIn("prompt too long", self.said(notes))
+        self.assertIn("refused the request (HTTP 400)", self.said(notes))
+        self.assertNotIn("secret", json.dumps(notes))
 
     def test_stream_without_png_fails_and_leaves_no_file(self):
         s = self.server(STEPS)
@@ -343,6 +354,107 @@ class Image(unittest.TestCase):
                 self.assertEqual(s.requests, [])
         self.assertEqual(self.files(), ["taken.png"])
         self.assertEqual((self.dir / "taken.png").read_bytes(), b"old")
+
+    def test_cancel_is_quick_against_a_server_that_never_answers(self):
+        s = self.server([png_line()], lead=30)
+        p = self.begin(s.url)
+        self.wait_for(lambda: s.requests)
+        started = time.monotonic()
+        self.send(p, method="cancel", params={})
+        answers = self.finish(p)
+        self.assertEqual(answers[2]["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(self.files(), [])
+
+    def test_cancel_is_quick_when_the_server_stalls_after_the_headers(self):
+        s = self.server([], hold=True)
+        p = self.begin(s.url)
+        self.wait_for(lambda: s.requests)
+        time.sleep(0.3)
+        started = time.monotonic()
+        self.send(p, method="cancel", params={})
+        answers = self.finish(p)
+        self.assertEqual(answers[2]["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(self.files(), [])
+
+    def test_invalid_url_is_told_and_exits_1(self):
+        for url in ("ftp://x", "http://:80", "nonsense"):
+            with self.subTest(url):
+                answer, notes = self.invoke(url)
+                self.assertEqual(answer["result"], {"exit_code": 1})
+                self.assertIn("DOCK_IMAGE_URL", self.said(notes))
+                self.assertEqual(self.files(), [])
+
+    def test_bad_answers_are_exit_1_and_leave_no_file(self):
+        good = base64.b64encode(PNG).decode()
+        cases = {
+            "base64 with whitespace": {"png": good[:8] + " " + good[8:], "seed": 1},
+            "base64 with a bad char": {"png": good[:8] + "!" + good[9:], "seed": 1},
+            "seed a string": png_line(seed="7"),
+            "seed a bool": png_line(seed=True),
+            "seed negative": png_line(seed=-1),
+            "seed too big": png_line(seed=2**32),
+            "seed missing": png_line(seed=None),
+        }
+        for label, line in cases.items():
+            with self.subTest(label):
+                answer, _ = self.invoke(self.server([line]).url)
+                self.assertEqual(answer["result"], {"exit_code": 1})
+                self.assertEqual(self.files(), [])
+
+    def test_an_answer_line_over_the_cap_is_refused(self):
+        sys.path.insert(0, str(IMAGE.parent))
+        from dock_plugin.cancel import Call, Failure
+        from imagecore import client
+        s = self.server([{"png": "A" * 5000}])
+        with mock.patch.object(client, "MAX_LINE", 1000), self.assertRaisesRegex(Failure, "too large"):
+            client.fetch(s.url, {}, Call(), lambda *a: None)
+
+    def test_closing_stdin_mid_invoke_cancels_within_a_second(self):
+        s = self.server([], hold=True)
+        p = self.begin(s.url)
+        self.wait_for(lambda: s.requests)
+        started = time.monotonic()
+        p.stdin.close()
+        out, _ = p.communicate(timeout=5)
+        answers = {json.loads(x).get("id"): json.loads(x) for x in out.splitlines() if x.startswith("{")}
+        self.assertEqual(answers[2]["error"]["code"], -32800)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(self.files(), [])
+
+    def test_cancel_while_connecting_is_quick(self):
+        import socket
+        busy = socket.socket()
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(0)
+        port = busy.getsockname()[1]
+        fillers = []
+        for _ in range(8):  # fill the backlog so the next connect hangs
+            f = socket.socket()
+            f.setblocking(False)
+            f.connect_ex(("127.0.0.1", port))
+            fillers.append(f)
+        try:
+            p = self.begin(f"http://127.0.0.1:{port}")
+            time.sleep(0.5)
+            started = time.monotonic()
+            self.send(p, method="cancel", params={})
+            answers = self.finish(p)
+            self.assertEqual(answers[2]["error"]["code"], -32800)
+            self.assertLess(time.monotonic() - started, 3)
+        finally:
+            for f in fillers:
+                f.close()
+            busy.close()
+
+    def test_long_output_name_is_accepted_up_to_240_bytes(self):
+        name = "a" * 236 + ".png"
+        answer, _ = self.invoke(self.server([png_line()]).url, {"prompt": "x", "output": name})
+        self.assertEqual(answer["result"]["exit_code"], 0)
+        self.assertEqual(self.files(), [name])
+        answer, _ = self.invoke(self.server([png_line()]).url, {"prompt": "x", "output": "b" + name})
+        self.assertEqual(answer["result"], {"exit_code": 1})
 
     def test_missing_prompt_is_invalid_params(self):
         s = self.server()
