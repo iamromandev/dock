@@ -39,7 +39,7 @@ def make(tmp_path, kit_line='kit = "dock_plugin"\n'):
 def test_context_ignores_what_the_store_ignores_and_writes_the_note(tmp_path):
     with runtime.build_context(make(tmp_path)) as ctx:
         assert not (ctx / ".git").exists()
-        assert (ctx / "dock_plugin" / "VENDORED").read_text().startswith("This folder is a copy of")
+        assert (ctx / "dock_plugin" / "VENDORED").read_text().startswith("dock added this folder")
 
 
 def test_other_kit_value_is_rejected(tmp_path):

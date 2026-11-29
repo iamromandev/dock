@@ -8,6 +8,9 @@ ignore = [
     "SIM105", # try/except/pass is deliberate best-effort cleanup; suppress() would hide the intent
 ]
 
+[lint.isort]
+known-first-party = ["dock_plugin"]  # the kit comes from a path dependency in dev, but is a plugin's own code once dock installs it
+
 [lint.per-file-ignores]
 # Tests deliberately sys.path.insert(...) before importing, bind fixtures for readability, and
 # use test-only idioms.

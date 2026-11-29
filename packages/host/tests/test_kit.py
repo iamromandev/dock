@@ -57,12 +57,6 @@ class Kit(unittest.TestCase):
         found = sorted(p.relative_to(dest / "dock_plugin").as_posix() for p in (dest / "dock_plugin").rglob("*"))
         self.assertEqual(found, ["VENDORED", "sub", "sub/b.py"])
 
-    def test_note_matches_the_one_vendor_py_writes(self):
-        vendor = ROOT.parent / "plugin-kit" / "tools" / "vendor.py"
-        ns = {}
-        exec(compile(vendor.read_text().split("\ndef names")[0].replace("import argparse", ""), "v", "exec"), ns)
-        self.assertEqual(kit.NOTE, ns["NOTE"])
-
     def test_bundled_kit_needs_its_init(self):
         fake_file = self.tmp / "dock_host" / "kit.py"
         (self.tmp / "dock_host" / "_kit" / "dock_plugin").mkdir(parents=True)

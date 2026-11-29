@@ -12,9 +12,9 @@ wheels = [
 ]
 
 [[package]]
-name = "dock-plugin-kit"
+name = "dock-plugin"
 version = "0.0.0"
-source = { virtual = "." }
+source = { editable = "." }
 
 [package.dev-dependencies]
 dev = [

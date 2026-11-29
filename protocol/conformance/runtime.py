@@ -86,8 +86,8 @@ def image_tag(m: Manifest) -> str:
 
 KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "plugin-kit" / "dock_plugin"  # protocol does not depend on dock_host
 KIT_NOTE = (  # the same text dock_host.kit writes: this is how dock installs a plugin that declares the kit
-    "This folder is a copy of packages/plugin-kit/dock_plugin. Do not edit it here:\n"
-    "edit the kit and run `make plugin-kit-sync`.\n"
+    "dock added this folder from packages/plugin-kit/dock_plugin when it installed the plugin.\n"
+    "Do not edit it here: edit the kit and install the plugin again.\n"
 )
 _IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as dock_host.store
 

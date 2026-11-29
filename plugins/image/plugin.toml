@@ -1,3 +1,4 @@
+kit = "dock_plugin"
 id = "dev.dock.image"
 version = "0.2.2"
 api_version = "2"

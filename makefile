@@ -18,7 +18,7 @@ UV := uv
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
-	plugin-kit-install plugin-kit-check plugin-kit-check-ci plugin-kit-test plugin-kit-clean plugin-kit-sync
+	plugin-kit-install plugin-kit-check plugin-kit-check-ci plugin-kit-test plugin-kit-clean
 
 ## repo setup
 install-hooks: # Install pre-commit (as a uv tool) and its git hook for this repo. Run once per clone
@@ -221,10 +221,10 @@ help:
 plugin-kit-install: # Install the plugin kit's dev tools
 	$(MOON) run plugin-kit:install
 
-plugin-kit-check: # Lint + typecheck the plugin kit (fixes what ruff can) and check the vendored copies match it
-	$(MOON) run plugin-kit:check plugin-kit:check-plugins
+plugin-kit-check: # Lint + typecheck the plugin kit (fixes what ruff can)
+	$(MOON) run plugin-kit:check
 
-plugin-kit-check-ci: # Lint + typecheck the plugin kit and check the vendored copies without fixing anything. For CI.
+plugin-kit-check-ci: # Lint + typecheck the plugin kit without fixing anything. For CI.
 	$(MOON) run plugin-kit:check-ci
 
 plugin-kit-test: # Run the plugin kit's tests (stand-in servers and a sample plugin; no Docker needed)
@@ -232,6 +232,3 @@ plugin-kit-test: # Run the plugin kit's tests (stand-in servers and a sample plu
 
 plugin-kit-clean: # Remove the plugin kit's Python caches
 	$(MOON) run plugin-kit:clean
-
-plugin-kit-sync: # Copy packages/plugin-kit/dock_plugin into every plugin listed in its plugins.txt
-	$(MOON) run plugin-kit:sync-plugins
