@@ -1,0 +1,16 @@
+id = "dev.dock.llm"
+version = "0.0.1"
+api_version = "2"
+description = "Test fixture: a stand-in dev.dock.llm whose chat behaves as its text says (see main.py)"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[[commands]]
+name = "chat"
+summary = "Answer as the text says: chat"
+inputs = [
+  { name = "system", type = "string", required = true },
+  { name = "text", type = "string", required = true },
+  { name = "format", type = "string" },
+]

@@ -18,7 +18,7 @@ from . import ui
 from .cancel import Call, Cancelled, Failure, cancelled, stop_if_cancelled
 from .ui import say, send
 
-__all__ = ["Cancelled", "Context", "Failure", "handle", "optional_str", "require_str", "run"]
+__all__ = ["Cancelled", "Context", "Failure", "HostError", "handle", "optional_str", "require_str", "run"]
 
 Command = Callable[[dict, "Context"], dict]
 
@@ -59,6 +59,15 @@ def optional_str(inputs: dict, name: str) -> str | None:
     return value
 
 
+class HostError(Failure):
+    """The host answered a request with an error. A Failure without a code (exit code 1 with the message logged);
+    the host's error code is kept in `host_code`."""
+
+    def __init__(self, message, host_code=None):
+        super().__init__(message)
+        self.host_code = host_code
+
+
 def ask(method: str, params: dict) -> dict:
     """A request to the host; waits for its answer (the result), checking for a cancel every 0.1 s."""
     with state_lock:
@@ -81,8 +90,9 @@ def ask(method: str, params: dict) -> dict:
         return {"eof": True}
     stop_if_cancelled()
     if "error" in reply:
-        error = reply["error"]
-        raise Failure(str(error.get("message") if isinstance(error, dict) else error)[:200])
+        error = reply["error"] if isinstance(reply["error"], dict) else {"message": reply["error"]}
+        code = error.get("code")
+        raise HostError(str(error.get("message"))[:500], code if isinstance(code, int) else None)
     result = reply.get("result")
     return result if isinstance(result, dict) else {}
 

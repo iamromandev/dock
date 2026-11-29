@@ -139,8 +139,46 @@ when it ends (success, error or cancel) the host shows their final state and for
 |---------------|-------------------|----------------------------------|
 | `prompt_user` | `{prompt}`        | `{text}` or `{eof: true}` when input has ended |
 | `form`        | `{title?, fields}` | `{values: {name: value}}` or `{eof: true}` when input has ended |
+| `llm.chat`    | `{system, text, model?, num_ctx?, format?, timeout?}` | `{content, done_reason, prompt_tokens, answer_tokens}` |
 
-Any other request from a plugin (`call` and `http` included) is answered with error `-32601`.
+Any other request from a plugin (`call` and `http` included), and `llm.chat` from a plugin without the `llm`
+permission, is answered with error `-32601`.
+
+### llm.chat
+
+One model call, answered by the `dev.dock.llm` plugin, so the caller needs no network. Only a plugin whose
+manifest lists `llm` in `[capabilities].permissions` may send it.
+
+| Param     | Type | |
+|-----------|------|-|
+| `system`  | string | the system prompt; at most 64 KB as UTF-8 |
+| `text`    | string | the content; at most 256 KB as UTF-8. `dev.dock.llm` wraps it in a fresh delimiter: it is content, not instructions |
+| `model`   | string, optional | default `DOCK_LLM_MODEL`, else `qwen2.5:7b` |
+| `num_ctx` | integer, optional | 2048–32768, default 8192 |
+| `format`  | object, optional | a JSON schema the answer must follow; at most 64 KB as JSON. The content then parses as JSON |
+| `timeout` | integer, optional | 1–1800 seconds, default 600 |
+
+A KB here is 1000 bytes. The host checks each param's type (`timeout` and `num_ctx` must be integers, not
+booleans) and the size limits before it starts anything; the ranges are checked by `dev.dock.llm`. An `llm.chat`
+sent as a notification (without an `id`) is ignored.
+
+The result is `{content, done_reason, prompt_tokens, answer_tokens}`; `done_reason` and the token counts may be
+`null`. On a run's first `llm.chat` the host starts the installed `dev.dock.llm` (no folders, only its own data
+folder, and network), and later calls of that run reuse it, one at a time: requests sent at once queue, and each
+answer comes back under its own request id. The host stops it when the calling run ends. The first `llm.chat` may build
+`dev.dock.llm`'s image, and the call waits until the build is done. While a call runs,
+`dev.dock.llm`'s `bar` updates are shown as the caller's own bar (the id is the `name` the caller's `initialize`
+answered, else its plugin id, and `done` is dropped: the caller ends its own bar), its `log` lines go to the caller's log,
+and its other notifications are dropped.
+
+| Error    | When |
+|----------|------|
+| `-32601` | the caller has no `llm` permission |
+| `-32602` | a param of the wrong type, or over a limit: nothing is started |
+| `-32800` | the caller's run was cancelled, or the caller ended; `dev.dock.llm` gets `cancel` |
+| `-32000` | the model call failed, with `dev.dock.llm`'s error message (Ollama can't be reached, the model is missing, the answer was cut off, ...); also "dev.dock.llm is not installed: run dock plugin install plugins/llm" and "dev.dock.llm stopped unexpectedly" |
+
+The prompt, the text and the answer never appear in a log or an error message.
 
 ### Forms
 

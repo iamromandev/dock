@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dock.dev/protocol/v2/llm.chat.json",
+  "title": "llm.chat",
+  "type": "object",
+  "required": [
+    "jsonrpc",
+    "method",
+    "params",
+    "id"
+  ],
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "method": {
+      "const": "llm.chat"
+    },
+    "params": {
+      "type": "object",
+      "required": [
+        "system",
+        "text"
+      ],
+      "properties": {
+        "system": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "num_ctx": {
+          "type": "integer"
+        },
+        "format": {
+          "type": "object"
+        },
+        "timeout": {
+          "type": "integer"
+        }
+      }
+    },
+    "id": {
+      "$ref": "common.json#/$defs/requestId"
+    }
+  }
+}

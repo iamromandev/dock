@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 
 from dock_host import API_VERSION, __version__, isolation
+from dock_host.broker import LlmBroker
 from dock_host.inputs import parse_for
 from dock_host.manifest import Manifest
 from dock_host.process import CANCELLED, Cancelled, Hub, PluginError, PluginProcess
@@ -20,6 +21,7 @@ from dock_host.store import Store
 from dock_host.ui import UI
 
 INIT_TIMEOUT = 10
+SESSION_WORK_DIR = object()  # Session.start's default: the session's own work folder
 CANCEL_GRACE = float(os.environ.get("DOCK_CANCEL_GRACE", 5))  # seconds a plugin gets to honour `cancel`
 
 
@@ -35,24 +37,28 @@ class Session:
         self.last_used: dict[PluginProcess, float] = {}  # time.monotonic()
         self._cancels = itertools.count(1)           # next() is atomic: cancel() needs no lock
         self._issued = 0                             # the number of the latest cancel()
+        self.broker: LlmBroker | None = None         # llm.chat: made on the first call, closed when the run ends
 
     def _ui(self, plugin_id: str) -> UI:
         """Who shows this plugin's messages: whatever the factory of the host makes."""
         return self.ui_factory(plugin_id)
 
     # starting plugins ------------------------------------------------------
-    def start(self, manifest: Manifest, ui: UI) -> PluginProcess:
+    def start(self, manifest: Manifest, ui: UI, *, work_dir=SESSION_WORK_DIR) -> PluginProcess:
+        """`work_dir` overrides the session's work folder for this plugin (None: no work folder, as for dev.dock.llm)."""
         # may build an image; raises before anything starts
-        launch = isolation.prepare(self.store, manifest, work_dir=self.work_dir)
+        work_dir = self.work_dir if work_dir is SESSION_WORK_DIR else work_dir
+        launch = isolation.prepare(self.store, manifest, work_dir=work_dir)
         if self.cancelled:  # cancel() came while the image was prepared: stop before a container exists
             raise Cancelled
         proc = PluginProcess(manifest, self.store.log_path(manifest.id), ui.handlers(), launch, self.hub)
+        proc.on_gone = self._gone
         proc.start()
         self.procs.append(proc)
         self.last_used[proc] = time.monotonic()
-        self.hub.waiting = True
+        was_waiting, self.hub.waiting = self.hub.waiting, True  # the broker starts dev.dock.llm while an invoke waits
         try:
-            proc.request(
+            answer = proc.request(
                 "initialize",
                 {
                     "api_version": API_VERSION,
@@ -61,6 +67,8 @@ class Session:
                 },
                 timeout=INIT_TIMEOUT,
             )
+            name = answer.get("name") if isinstance(answer, dict) else None
+            proc.name = name if isinstance(name, str) else None
         except BaseException as e:
             # A half-started plugin must not stay registered: it would be orphaned
             # (never mapped as a command) and a retry would start another.
@@ -72,8 +80,30 @@ class Session:
             self.stop_proc(proc)
             raise
         finally:
-            self.hub.waiting = False
+            self.hub.waiting = was_waiting
         return proc
+
+    # llm.chat ------------------------------------------------------------------------
+    def _llm(self) -> LlmBroker:
+        if self.broker is None:
+            self.broker = LlmBroker(self)
+        return self.broker
+
+    def _handlers(self, proc: PluginProcess, manifest: Manifest, ui: UI) -> dict:
+        """What the plugin of an invoke may send: the UI's messages, and llm.chat with the llm permission."""
+        handlers = dict(ui.handlers())
+        if "llm" in manifest.permissions:
+            handlers["llm.chat"] = lambda p: self._llm().submit(proc, p)
+        return handlers
+
+    def _gone(self, proc: PluginProcess) -> None:
+        if self.broker is not None:
+            self.broker.gone(proc)
+
+    def _close_broker(self) -> None:
+        broker, self.broker = self.broker, None
+        if broker is not None:
+            broker.close()
 
     # stopping ------------------------------------------------------------------
     def begin(self) -> None:
@@ -100,6 +130,8 @@ class Session:
         self.hub.inbox.put((None, "cancel", n))
 
     def cancel_all(self) -> None:
+        if self.broker is not None:
+            self.broker.cancel_all()  # the callers hear -32800 at once
         for proc in self.procs:
             try:
                 proc.notify("cancel")
@@ -128,6 +160,7 @@ class Session:
         for key in [k for k, v in list(self.commands.items()) if v is proc]:
             self.commands.pop(key, None)
         proc.forgotten = True
+        proc.gone()
         for key in [k for k in list(self.hub.replies) if k[0] is proc]:
             self.hub.replies.pop(key, None)
 
@@ -205,6 +238,10 @@ class Session:
     def close(self) -> None:
         """Stop everything, newest first, even if one stop fails; then re-raise the first failure."""
         first: BaseException | None = None
+        try:
+            self._close_broker()
+        except BaseException as e:
+            first = e
         for proc in reversed(list(self.procs)):
             try:
                 self.stop_proc(proc)
@@ -239,7 +276,7 @@ class Session:
             proc.handlers = {}
             while self.hub.pump(0):
                 pass
-            proc.handlers = ui.handlers()
+            proc.handlers = self._handlers(proc, manifest, ui)
             params = {"command": command, "args": args, "cwd": os.getcwd()}  # what prepare() mounts for fs:write:cwd
             # Checked on every invoke: if the folder is retargeted while a shell runs, the plugin gets a path that
             # is not mounted in its container and fails to read it (nothing leaks).
@@ -262,6 +299,7 @@ class Session:
                 proc.handlers = {}
                 if proc in self.procs:
                     self.last_used[proc] = time.monotonic()
+                self._close_broker()  # dev.dock.llm lives as long as the run that called it
             return result if isinstance(result, dict) else {"exit_code": 0}
 
         except KeyboardInterrupt:  # during startup (initialize)
