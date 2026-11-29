@@ -1,13 +1,13 @@
-"""src.keys.read_key: bytes from a terminal in, key names out."""
+"""src.terminal.keys.read_key: bytes from a terminal in, key names out."""
 
 import os
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.keys import read_key
+from src.terminal.keys import read_key
 
 
 class ReadKey(unittest.TestCase):

@@ -17,9 +17,9 @@ from dock_host.manifest import Manifest, ManifestError
 from dock_host.store import Store, staged
 
 from src import paths
-from src.stdio import ask_stdin, tty
-from src.term import Terminal
-from src.ui import live_mode, make_ui
+from src.terminal.stdio import ask_stdin, tty
+from src.terminal.term import Terminal
+from src.ui.ui import live_mode, make_ui
 
 SERVE_REMOVED = "dock: serve was removed; run commands with 'dock <command>' or 'dock shell'"
 

@@ -13,9 +13,9 @@ from dock_host.manifest import ManifestError
 from dock_host.store import Store
 from dock_host.uimsg import sanitize
 
-from src.editor import LineEditor
-from src.term import Terminal
-from src.ui import live_mode, make_ui
+from src.terminal.editor import LineEditor
+from src.terminal.term import Terminal
+from src.ui.ui import live_mode, make_ui
 
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]

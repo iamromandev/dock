@@ -11,13 +11,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from dock_host import uimsg
 from dock_host.manifest import Manifest
 from dock_host.process import PluginProcess
-from src.ui import PlainUI
+from src.ui.ui import PlainUI
 
 FFFD = "�"
 

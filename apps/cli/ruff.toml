@@ -25,6 +25,6 @@ ignore = [
     "SIM117", # nested with-blocks are kept for readability in the tests
     "UP031",  # %-formatting is used for byte strings and protocol text
 ]
-"src/editor.py" = ["RUF071"]  # commonprefix of completion candidates is character-wise on purpose
-"src/live.py" = ["RUF001", "RUF002"]  # the single angle quote is the deliberate prompt glyph
+"src/terminal/editor.py" = ["RUF071"]  # commonprefix of completion candidates is character-wise on purpose
+"src/ui/live.py" = ["RUF001", "RUF002"]  # the single angle quote is the deliberate prompt glyph
 "src/main.py" = ["SIM108"]  # if/else kept: the two branches read as separate cases

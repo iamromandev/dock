@@ -12,9 +12,9 @@ from collections.abc import Callable
 
 from dock_host.uimsg import sanitize
 
-from src import keys
-from src.term import Terminal
-from src.textwidth import cut, width
+from src.terminal import keys
+from src.terminal.term import Terminal
+from src.terminal.textwidth import cut, width
 
 
 def _w(c: str) -> int:

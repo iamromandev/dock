@@ -19,8 +19,8 @@ from dock_host.process import PluginError
 from dock_host.store import Store, staged
 
 from src import paths
-from src.stdio import ask_stdin
-from src.ui import make_ui
+from src.terminal.stdio import ask_stdin
+from src.ui.ui import make_ui
 
 BRAIN_ID = "dev.dock.brain"
 

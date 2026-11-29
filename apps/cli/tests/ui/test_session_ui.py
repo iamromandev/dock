@@ -7,17 +7,17 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from dock_host import lifecycle
 from dock_host.lifecycle import Session
-from src.live import LiveUI
+from src.ui.live import LiveUI
 from dock_host.process import PluginProcess
 from dock_host.store import Store
-from src.ui import PlainUI
-from test_live_unit import FakeTerm
+from src.ui.ui import PlainUI
+from ui.test_live_unit import FakeTerm
 
 
 class FakeProc:

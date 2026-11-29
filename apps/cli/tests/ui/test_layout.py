@@ -1,4 +1,4 @@
-"""src.live.layout and LiveRegion: what a frame looks like and how it is drawn (R8, R9, AC7, NFR4)."""
+"""src.ui.live.layout and LiveRegion: what a frame looks like and how it is drawn (R8, R9, AC7, NFR4)."""
 
 import random
 import re
@@ -6,14 +6,14 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from dock_host import uimsg
-from src.areas import Area
-from src.live import layout
-from src.textwidth import width
+from src.ui.areas import Area
+from src.ui.live import layout
+from src.terminal.textwidth import width
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 
