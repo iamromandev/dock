@@ -19,7 +19,7 @@ MAIN = PLUGIN / "main.py"
 
 import main
 from dock_plugin.cancel import Failure
-from translatecore import subs, translate
+from translatecore import markdown, subs, translate
 from translatecore import text as textmod
 
 SECRET = "SECRETDOCWORD"
@@ -428,7 +428,6 @@ class Refusals(Base):
 
     def test_bad_files_are_refused_before_any_request(self):
         cases = [({"file": "nope.txt", "to": "French"}, None, "cannot read"),
-                 ({"file": "a.md", "to": "French"}, ("a.md", "x"), "unsupported"),
                  ({"file": "a.pdf", "to": "French"}, ("a.pdf", "x"), "unsupported"),
                  ({"file": "a.txt", "to": "French"}, ("a.txt", b"caf\xe9"), "not UTF-8"),
                  ({"file": "a.txt", "to": "French"}, ("a.txt", " \n\t"), "nothing to translate"),
@@ -469,6 +468,132 @@ class Refusals(Base):
                 self.assertEqual(answer["error"]["code"], -32602)
         answer, _, _ = self.invoke("http://127.0.0.1:1", {}, command="nope")
         self.assertEqual(answer["error"]["code"], -32601)
+
+
+MD = """---
+title: SECRETFRONT
+---
+# Hello title
+
+Hello, `SECRETCODE` and ``a ` b`` in <b>bold</b> with [a link](https://SECRETURL.example/x_(y) "t") and <https://SECRETAUTO.example>.
+![pic](SECRETIMG.png) kept ⟦0⟧ as it is.
+
+- Hello item
+> Hello quote
+
+```python
+SECRETFENCE = "Hello"
+```
+
+~~~
+SECRETTILDE
+~~~
+
+    SECRETINDENT = 1
+
+| Hello | x |
+|---|---|
+"""
+SECRETS = ["SECRETFRONT", "SECRETCODE", "a ` b", "<b>", "</b>", "SECRETURL", "SECRETAUTO", "SECRETIMG", "SECRETFENCE",
+           "SECRETTILDE", "SECRETINDENT"]
+
+
+class Markup(Base):
+    def test_everything_masked_is_hidden_and_comes_back_byte_for_byte_while_markers_stay(self):
+        masked, spans = markdown.mask(MD)
+        for secret in SECRETS:
+            self.assertNotIn(secret, masked)
+        for kept in ("# Hello title", "- Hello item", "> Hello quote", "| Hello | x |", "kept \u27e6"):
+            self.assertIn(kept, masked)
+        self.assertEqual(markdown.unmask(masked, spans), MD)
+
+    def test_a_missing_doubled_or_unknown_placeholder_is_a_mismatch(self):
+        masked, spans = markdown.mask("a `x` b `y` c")
+        self.assertEqual(masked, "a \u27e60\u27e7 b \u27e61\u27e7 c")
+        for reply in ("a \u27e60\u27e7 b c", "a \u27e60\u27e7 b \u27e61\u27e7 \u27e61\u27e7", "\u27e60\u27e7 \u27e61\u27e7 \u27e62\u27e7", "none"):
+            with self.subTest(reply=reply), self.assertRaises(subs.Mismatch):
+                markdown.unmask(reply, spans)
+
+    def test_a_markdown_file_is_translated_without_sending_code_or_urls_and_keeps_its_formatting(self):
+        s, answer, notes = self.run_one(MD, "NOTES.MD", server=self.server(fn=lambda t: t.replace("Hello", "Hallo")))
+        self.assertEqual(answer["result"]["exit_code"], 0, notes)
+        self.assertEqual(self.read("NOTES.portuguese.MD"), MD.replace("Hello", "Hallo").replace('= "Hallo"', '= "Hello"'))  # the code keeps its Hello
+        self.assertEqual(answer["result"]["outputs"]["units"], 1)
+        self.assertIn("translated 1 chunks to NOTES.portuguese.MD", self.said(notes, "info"))
+        request = json.dumps(s.requests)
+        for secret in SECRETS:
+            self.assertNotIn(secret, request)
+        self.assertRegex(s.requests[0]["body"]["messages"][0]["content"], r"(?i)markdown")
+
+    def test_crlf_line_endings_stay_byte_for_byte_also_inside_code(self):
+        text = "# Hello\r\n\r\n```\r\ncode\r\nHello\r\n```\r\n\r\nHello there\r\n"
+        s, answer, _ = self.run_one(text, "a.md", server=self.server(fn=lambda t: t.replace("Hello", "Hallo")))
+        self.assertEqual(self.read("a.portuguese.md"), text.replace("# Hello", "# Hallo").replace("Hello there", "Hallo there"))
+
+    def test_a_reply_that_drops_a_placeholder_is_asked_again_once_then_fails_naming_the_chunk(self):
+        text = "Hello `a` world"
+        drop = {"json": chat("Hallo welt")}
+        s, answer, _ = self.run_one(text, "a.md", server=self.server([drop]))
+        self.assertEqual((len(s.requests), answer["result"]["exit_code"], self.read("a.portuguese.md")),
+                         (2, 0, "X Hello `a` world"))
+        s, answer, notes = self.run_one(text, "b.md", server=self.server([drop, drop, drop]))
+        self.assertEqual((len(s.requests), answer["result"]), (2, {"exit_code": 1}))
+        self.assertIn("chunk 1 of 1", self.said(notes))
+        self.assertEqual(self.files(), ["a.portuguese.md"])
+
+
+class Masking(unittest.TestCase):
+    def test_every_span_holds_the_original_text_even_next_to_a_literal_placeholder(self):
+        for text in ("---\nx \u27e63\u27e7\n---\nbody", "`\u27e63\u27e7` and \u27e63\u27e7", "```\n\u27e61\u27e7\n```\n\u27e61\u27e7", "a\ue000b `c`"):
+            with self.subTest(text=text):
+                masked, spans = markdown.mask(text)
+                self.assertEqual(markdown.unmask(masked, spans), text)
+
+    def test_these_spans_are_hidden_too(self):
+        cases = ["> ```\n> SECRET = 1\n> ```", "- item\n\n  ```\n  SECRET\n  ```\n\n- more", "1. ```sh\n   SECRET\n   ```",
+                 "[ref]: https://SECRET.example/a \"title\"\n", "[ref]: <https://SECRET.example/a b>\n",
+                 "[x](https://SECRET.example/a_(b_(c_(d))))", "a `SECRET\nspans` lines", "<a href=\"SECRET>x\">link</a>",
+                 "<img alt='SECRET>' src=x/>"]
+        for text in cases:
+            with self.subTest(text=text):
+                masked, spans = markdown.mask(text)
+                self.assertNotIn("SECRET", masked)
+                self.assertEqual(markdown.unmask(masked, spans), text)
+        masked, _ = markdown.mask("\\`not code\\` here")
+        self.assertEqual(masked, "\\`not code\\` here")
+
+    def ask_identity(self, parts):
+        def ask(system, part):
+            parts.append(part)
+            return part
+
+        return ask
+
+    def test_leading_indentation_and_original_separators_survive_chunking(self):
+        text = "  - Hello\n\n    code\n\n- Hello\n\n\n\nlast\n"
+        out, units = translate.translate_markdown(text, "French", None, lambda system, part: part.strip(), lambda d, t: None)
+        self.assertEqual((out, units), (text, 1))
+
+    def test_chunks_are_cut_at_blank_lines_never_inside_a_table_row_and_the_text_comes_back_whole(self):
+        table = "\n".join(f"| row {i} | " + "word " * 8 + "|" for i in range(600))
+        text = "intro\n\n" + table + "\n\n\nend\n"
+        parts = []
+        out, units = translate.translate_markdown(text, "French", None, self.ask_identity(parts), lambda d, t: None)
+        self.assertGreater(units, 1)
+        self.assertTrue(all(len(p) <= textmod.LIMIT for p in parts))
+        for part in (p for p in parts if "| row" in p):
+            self.assertTrue(all(x in ("intro", "", "end") or (x.startswith("| row") and x.endswith("|"))
+                                for x in part.split("\n")), part[:60])
+        self.assertEqual(out, text)
+        self.assertTrue(out.startswith("intro\n\n| row 0") and out.endswith("|\n\n\nend\n"))
+
+    def test_a_placeholder_is_never_cut_by_a_chunk_boundary(self):
+        text = "w" * 11_998 + "`a`" + "w" * 500
+        parts = []
+        out, units = translate.translate_markdown(text, "French", None, self.ask_identity(parts), lambda d, t: None)
+        self.assertEqual(units, 2)
+        self.assertEqual(sum(p.count("\u27e6") for p in parts), 1)
+        self.assertEqual(out.replace(" ", ""), text)
 
 
 class Failures(Base):
@@ -596,6 +721,8 @@ class Cancel(Base):
         self.assertEqual(m["capabilities"]["permissions"], ["network", "fs:read:in", "fs:write:cwd"])
         self.assertEqual(m["capabilities"]["env"], ["DOCK_TRANSLATE_URL", "DOCK_TRANSLATE_MODEL", "DOCK_TRANSLATE_MAX_BYTES"])
         [cmd] = m["commands"]
+        self.assertIn(".md", m["description"] + cmd["summary"])
+        self.assertIn(".md", cmd["summary"])
         self.assertEqual({(i["name"], i.get("flag"), i.get("required", False)) for i in cmd["inputs"]},
                          {("file", None, True), ("to", "--to", True), ("from", "--from", False), ("output", "--output", False)})
 

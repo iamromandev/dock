@@ -9,13 +9,13 @@ from dock_plugin.cancel import Cancelled, Failure
 
 from . import client, subs
 from .text import decode
-from .translate import translate_cues, translate_text
+from .translate import translate_cues, translate_markdown, translate_text
 
 DEFAULT_URL = "http://host.docker.internal:11434"
 DEFAULT_MODEL = "qwen2.5:7b"
 DEFAULT_MAX_BYTES = 5_000_000
 MAX_VAR = "DOCK_TRANSLATE_MAX_BYTES"
-SUFFIXES = (".txt", ".srt", ".vtt")
+SUFFIXES = (".txt", ".md", ".srt", ".vtt")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z -]{0,39}")
 
 
@@ -102,7 +102,12 @@ def checked_run(inputs, ctx):
     limit = env.positive_int(MAX_VAR, DEFAULT_MAX_BYTES)
     path = files.resolve_source(file, ctx.in_dir, ctx.work, "translate")
     text = decode(read_file(path, name, limit))
-    if suffix == ".txt":
+    if suffix == ".md":
+        text = text.removeprefix("\ufeff")  # the text keeps its own line endings and spacing
+        if not text.strip():
+            raise Failure("nothing to translate")
+        unit, doc, final_newline = "chunk", None, False
+    elif suffix == ".txt":
         text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
         final_newline = text.endswith("\n")
         text = text.strip()
@@ -128,7 +133,7 @@ def checked_run(inputs, ctx):
     def translate(tick):
         ask = ask_with(ctx.call)
         if doc is None:
-            body, units = translate_text(text, to, source, ask, tick)
+            body, units = (translate_markdown if suffix == ".md" else translate_text)(text, to, source, ask, tick)
             return body + "\n" * final_newline, units
         units = translate_cues(doc, to, source, ask, tick)
         return subs.render(doc), units

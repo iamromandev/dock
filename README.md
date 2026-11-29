@@ -30,7 +30,8 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ extract/     unpacks an archive safely into a new folder (moon project `extract`)
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
-│  └─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
+│  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
+│  └─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
 
@@ -65,6 +66,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make extract-install`, `extract-check`, `extract-check-ci`, `extract-test`, `extract-clean` | The same for the extract plugin (its tests need no Docker) |
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
+| `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
 | `make plugin-kit-install`, `plugin-kit-check`, `plugin-kit-check-ci`, `plugin-kit-test`, `plugin-kit-clean` | The same for the plugin kit; `plugin-kit-check` also checks the vendored copies. How to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make plugin-kit-sync` | Copy the kit into every plugin listed in `packages/plugin-kit/plugins.txt` |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
