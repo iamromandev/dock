@@ -1,4 +1,4 @@
-"""src.term.Terminal without a pty: the parts that do not need a terminal."""
+"""src.terminal.term.Terminal without a pty: the parts that do not need a terminal."""
 
 import os
 import signal
@@ -7,9 +7,9 @@ import threading
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.term import SHOW_CURSOR, Terminal
+from src.terminal.term import SHOW_CURSOR, Terminal
 
 
 @unittest.skipUnless(hasattr(signal, "SIGTSTP"), "needs a POSIX terminal")

@@ -1,15 +1,15 @@
-"""src.editor: the line buffer and its rendering (pure), and the editor in a pty (AC10)."""
+"""src.terminal.editor: the line buffer and its rendering (pure), and the editor in a pty (AC10)."""
 
 import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from src.editor import LineBuffer, render
-from src.textwidth import width
+from src.terminal.editor import LineBuffer, render
+from src.terminal.textwidth import width
 
 
 def buf(text="", cursor=None):

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from dock_host import uimsg
 
-from src.textwidth import width
+from src.terminal.textwidth import width
 
 BAR_CELLS = 20
 

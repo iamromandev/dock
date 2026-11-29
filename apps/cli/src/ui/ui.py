@@ -9,7 +9,7 @@ import sys
 from dock_host import uimsg
 from dock_host.ui import UI
 
-from src.areas import Areas, plain_lines
+from src.ui.areas import Areas, plain_lines
 
 FORM_TRIES = 3  # answers a plain form takes per field before it gives up
 
@@ -174,6 +174,6 @@ def make_ui(plugin_id: str, verbose: bool = False, term=None) -> UI:
     """The renderer for one plugin: the live one on the given Terminal, plain text without one."""
     if term is None:
         return PlainUI(plugin_id, verbose)
-    from src.live import LiveUI  # lazy: live imports this module
+    from src.ui.live import LiveUI  # lazy: live imports this module
 
     return LiveUI(plugin_id, verbose, term)

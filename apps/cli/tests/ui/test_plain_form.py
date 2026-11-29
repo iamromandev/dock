@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.ui import PlainUI
+from src.ui.ui import PlainUI
 
 
 def text(name="t", label="Name", **kw):

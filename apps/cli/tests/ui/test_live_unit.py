@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from src import ui as ui_module
-from src.live import LiveUI
+from src.ui import ui as ui_module
+from src.ui.live import LiveUI
 from screenkit import Screen
 
 

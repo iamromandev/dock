@@ -18,11 +18,11 @@ from collections.abc import Callable
 
 from dock_host import threads, uimsg
 
-from src import keys
-from src.areas import BAR_CELLS, Area, Areas, plain_lines
-from src.editor import LineBuffer
-from src.textwidth import cut, width
-from src.ui import PlainUI
+from src.terminal import keys
+from src.terminal.editor import LineBuffer
+from src.terminal.textwidth import cut, width
+from src.ui.areas import BAR_CELLS, Area, Areas, plain_lines
+from src.ui.ui import PlainUI
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 BOLD, RESET = "\x1b[1m", "\x1b[0m"
@@ -253,7 +253,7 @@ class _FormEnd(Exception):
 
 
 class LiveUI:
-    """The live renderer: a UI (see src.ui.UI) that draws a run's areas on the terminal's stderr.
+    """The live renderer: a UI (see src.ui.ui.UI) that draws a run's areas on the terminal's stderr.
 
     Handlers run on the main thread and only change the model (under the terminal lock) and mark it dirty. A
     render thread draws at most once per FRAME, so a plugin sending thousands of updates a second costs one
