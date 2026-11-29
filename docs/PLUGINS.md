@@ -67,4 +67,4 @@ Edit `packages/plugin-kit/dock_plugin/`, never a plugin's copy. Then `make plugi
 
 ## Not yet on the kit
 
-transcribe, summarize, story, image and narrate are on the kit. These plugins still carry their own copy of the plumbing and have no `dock_plugin/`: extract, brain, dm. They move over one at a time.
+transcribe, summarize, story, image, narrate and extract are on the kit. These plugins still carry their own copy of the plumbing and have no `dock_plugin/`: brain, dm. They move over one at a time.

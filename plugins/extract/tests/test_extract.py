@@ -1,4 +1,4 @@
-"""The extract plugin driven over its stdio protocol (real main.py), plus unit tests of its pure parts."""
+"""The extract plugin driven over its stdio protocol (real main.py on the dock_plugin kit), plus unit tests of its pure parts."""
 
 import bz2
 import errno
@@ -30,7 +30,9 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 EXTRACT = PLUGIN / "main.py"
 
-import main as extract  # the loop only runs under __main__, so the pure helpers can be tested directly
+from dock_plugin import cancel
+from dock_plugin.cancel import Cancelled, Failure
+from extractcore import checker, names, progress, readers, run as runner, writer
 
 MIB = 1 << 20
 MTIME = 1_600_000_000
@@ -236,12 +238,12 @@ class Units(Scratch):
         for raw, want in [("a/b.txt", "a/b.txt"), ("./a//b/", "a/b"), ("a\\b\\c.txt", "a/b/c.txt"),
                           ("./", ""), (".", ""), ("d/./e", "d/e")]:
             with self.subTest(raw):
-                self.assertEqual(extract.check_name(raw), want)
+                self.assertEqual(names.check_name(raw), want)
         for raw in ["../x", "a/../x", "a\\..\\x", "/etc/passwd", "\\x", "C:/x", "c:\\x", "a\0b", "a" * 4097,
                     "d/" + "a" * 256, ".."]:
             with self.subTest(raw[:20]):
-                with self.assertRaises(extract.BadInput):
-                    extract.check_name(raw)
+                with self.assertRaises(Failure):
+                    names.check_name(raw)
 
     def test_dest_name_strips_suffixes_and_finds_a_free_name(self):  # R4
         # Bug caught: the suffix is kept, a taken name is reused, or a bad -d name is accepted.
@@ -249,15 +251,15 @@ class Units(Scratch):
         for archive, want in [("a.tar.gz", "a"), ("B.TGZ", "B"), ("x.TAR.Zst", "x"), ("n.txt.gz", "n.txt"),
                               ("a.b.zip", "a.b"), (".gz", "archive"), ("plain", "plain")]:
             with self.subTest(archive):
-                self.assertEqual(extract.dest_name(archive, None, str(d)), want)
+                self.assertEqual(names.dest_name(archive, None, str(d)), want)
         (d / "a").mkdir()
         (d / "a-2").write_text("")
-        self.assertEqual(extract.dest_name("a.zip", None, str(d)), "a-3")
-        self.assertEqual(extract.dest_name("a.zip", "out", str(d)), "out")
+        self.assertEqual(names.dest_name("a.zip", None, str(d)), "a-3")
+        self.assertEqual(names.dest_name("a.zip", "out", str(d)), "out")
         for wanted in ["a", "x/y", "x\\y", "..", ".", "a\0b", "n" * 256]:
             with self.subTest(wanted[:10]):
-                with self.assertRaises(extract.BadInput):
-                    extract.dest_name("a.zip", wanted, str(d))
+                with self.assertRaises(Failure):
+                    names.dest_name("a.zip", wanted, str(d))
 
     def test_sniff_goes_by_content_not_by_suffix(self):  # R3
         # Bug caught: the format is guessed from the file name, or a PNG / a compressed non-tar is mistaken.
@@ -271,20 +273,20 @@ class Units(Scratch):
         for name, (data, want) in cases.items():
             with self.subTest(name):
                 with io.BytesIO(data) as fh:
-                    self.assertEqual(extract.sniff(fh), want)
+                    self.assertEqual(readers.sniff(fh), want)
         for name, data in {"png": b"\x89PNG\r\n\x1a\n" + b"x" * 600, "empty": b"", "text": b"hi\n" * 400}.items():
             with self.subTest(name):
-                with self.assertRaises(extract.BadInput) as cm, io.BytesIO(data) as fh:
-                    extract.sniff(fh)
+                with self.assertRaises(Failure) as cm, io.BytesIO(data) as fh:
+                    readers.sniff(fh)
                 self.assertIn("unsupported archive format", str(cm.exception))
 
     def test_a_200_mb_entry_streams_in_bounded_memory(self):  # NFR5
         # Bug caught: an entry is read whole into memory before it is written.
         temp = self.tmp()
-        ex = extract.Extractor(temp, extract.Limits(1 << 40, 10), lambda n: None, lambda: None)
+        ex = writer.Extractor(temp, checker.Limits(1 << 40, 10), lambda n: None, lambda: None)
         tracemalloc.start()
         try:
-            ex.add(extract.Entry("big.bin", "file", size=200 * MIB, open=lambda: Zeros(200 * MIB)))
+            ex.add(checker.Entry("big.bin", "file", size=200 * MIB, open=lambda: Zeros(200 * MIB)))
             ex.finish()
             peak = tracemalloc.get_traced_memory()[1]
         finally:
@@ -297,9 +299,9 @@ class Units(Scratch):
         # delivers 50 MB is written out in full.
         temp = self.tmp()
         seen = []
-        ex = extract.Extractor(temp, extract.Limits(1_000_000, 10), seen.append, lambda: None)
-        with self.assertRaises(extract.BadInput) as cm:
-            ex.add(extract.Entry("lie.bin", "file", size=1024, open=lambda: Zeros(50 * MIB)))
+        ex = writer.Extractor(temp, checker.Limits(1_000_000, 10), seen.append, lambda: None)
+        with self.assertRaises(Failure) as cm:
+            ex.add(checker.Entry("lie.bin", "file", size=1024, open=lambda: Zeros(50 * MIB)))
         self.assertLessEqual(sum(seen), 1_000_000 + MIB)
         self.assertIn("DOCK_EXTRACT_MAX_BYTES", str(cm.exception))
 
@@ -308,15 +310,15 @@ class Units(Scratch):
         for archive, want in [("..gz", "archive"), ("...gz", "archive"), (".gz", "archive"), ("n.txt.gz", "n.txt"),
                               ("a.b", "a.b")]:
             with self.subTest(archive):
-                self.assertEqual(extract.single_name(archive), want)
+                self.assertEqual(names.single_name(archive), want)
 
     def test_a_huge_tar_header_is_refused_before_it_is_held_in_memory(self):  # NFR5
         # Bug caught: tarfile reads a 20 MB PAX header whole into memory, uncounted (the header is "just a read").
         data = header_bomb(20 * MIB)
         tracemalloc.start()
         try:
-            with self.assertRaises(extract.BadInput) as cm, io.BytesIO(data) as fh:
-                extract.sniff(fh)
+            with self.assertRaises(Failure) as cm, io.BytesIO(data) as fh:
+                readers.sniff(fh)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
@@ -326,9 +328,9 @@ class Units(Scratch):
     def test_implicit_parent_folders_count_against_the_entry_limit(self):  # R10
         # Bug caught: one entry per few hundred bytes makes up to 128 folders each, far past the entry limit.
         temp = self.tmp()
-        ex = extract.Extractor(str(temp), extract.Limits(1 << 30, 5), lambda n: None, lambda: None)
-        with self.assertRaises(extract.BadInput) as cm:
-            ex.add(extract.Entry("a/b/c/d/e/f/g.txt", "file", open=lambda: Zeros(1)))
+        ex = writer.Extractor(str(temp), checker.Limits(1 << 30, 5), lambda n: None, lambda: None)
+        with self.assertRaises(Failure) as cm:
+            ex.add(checker.Entry("a/b/c/d/e/f/g.txt", "file", open=lambda: Zeros(1)))
         ex.close()
         self.assertIn("DOCK_EXTRACT_MAX_ENTRIES", str(cm.exception))
         self.assertEqual(os.listdir(temp), [])
@@ -341,13 +343,13 @@ class Units(Scratch):
             if armed:
                 armed.append(1)
                 if len(armed) > 2:
-                    raise extract.Cancelled
+                    raise Cancelled
 
-        ex = extract.Extractor(str(temp), extract.Limits(1 << 30, 100), lambda n: None, stop)
+        ex = writer.Extractor(str(temp), checker.Limits(1 << 30, 100), lambda n: None, stop)
         for name, kind in (("a/", "dir"), ("a/b/", "dir"), ("l", "symlink"), ("d/", "dir")):
-            ex.add(extract.Entry(name, kind, target="a" if kind == "symlink" else None))
+            ex.add(checker.Entry(name, kind, target="a" if kind == "symlink" else None))
         armed.append(1)
-        with self.assertRaises(extract.Cancelled):
+        with self.assertRaises(Cancelled):
             ex.finish()
         ex.close()
 
@@ -359,10 +361,10 @@ class Units(Scratch):
             total = archive_size = None
 
             def entries(self):
-                yield extract.Entry("one.txt", "file", 3, open=lambda: io.BytesIO(b"one"))
+                yield checker.Entry("one.txt", "file", 3, open=lambda: io.BytesIO(b"one"))
                 waiting.set()
                 gate.wait(10)  # the second entry is not ready until the test says so
-                yield extract.Entry("two.txt", "file", 3, open=lambda: io.BytesIO(b"two"))
+                yield checker.Entry("two.txt", "file", 3, open=lambda: io.BytesIO(b"two"))
 
             def close(self):
                 pass
@@ -371,9 +373,9 @@ class Units(Scratch):
         archive.write_bytes(b"")
 
         def run():
-            with archive.open("rb") as fh, mock.patch.object(extract, "build_reader", lambda *a: Reader()):
+            with archive.open("rb") as fh, mock.patch.object(runner, "build_reader", lambda *a: Reader()):
                 try:
-                    outcome.append(extract.unpack(fh, "tar", None, "a.tar", "a", str(cwd), extract.Limits(1 << 30, 10)))
+                    outcome.append(runner.unpack(fh, "tar", None, "a.tar", "a", str(cwd), checker.Limits(1 << 30, 10)))
                 except BaseException as e:  # handed to the test thread
                     outcome.append(e)
 
@@ -383,23 +385,13 @@ class Units(Scratch):
             self.assertTrue(waiting.wait(10))
             (part,) = (p for p in cwd.iterdir() if p.name.endswith(".part"))
             self.assertEqual((part / "one.txt").read_bytes(), b"one")  # the first file is really there
-            extract.cancelled.set()
+            cancel.cancelled.set()
         finally:
             gate.set()
             worker.join(10)
-            extract.cancelled.clear()
-        self.assertIsInstance(outcome[0], extract.Cancelled)
+            cancel.cancelled.clear()
+        self.assertIsInstance(outcome[0], Cancelled)
         self.assertEqual(sorted(p.name for p in cwd.iterdir()), ["a.tar"])  # the .part folder is gone, no "a"
-
-    def test_a_cancelled_invoke_is_answered_32800(self):  # R18
-        # Bug caught: a Cancelled escaping unpack is reported as an internal error (or not answered at all).
-        sent = []
-        extract.pending = 1  # the reader thread counts an invoke before the loop gets it
-        with mock.patch.object(extract, "invoke", side_effect=extract.Cancelled), \
-                mock.patch.object(extract, "send", sent.append):
-            extract.handle({"id": 7, "method": "invoke", "params": {}})
-        self.assertEqual(sent[0]["error"]["code"], -32800)
-        self.assertEqual(extract.pending, 0)
 
     def test_a_failed_rename_is_a_write_error_not_a_damaged_archive(self):  # R6
         # Bug caught: the catch for reader errors also turns ENOSPC / ENOTEMPTY from os.rename into "damaged".
@@ -409,9 +401,9 @@ class Units(Scratch):
         for code, want in ((errno.ENOSPC, "no space left"), (errno.ENOTEMPTY, "x already exists"),
                            (errno.EEXIST, "x already exists")):
             with self.subTest(os.strerror(code)):
-                with (archive.open("rb") as fh, mock.patch.object(extract.os, "rename", side_effect=OSError(code, "e")),
-                      self.assertRaises(extract.BadInput) as cm):
-                    extract.unpack(fh, "tar", None, "a.tar", "x", str(cwd), extract.Limits(1 << 30, 10))
+                with (archive.open("rb") as fh, mock.patch.object(os, "rename", side_effect=OSError(code, "e")),
+                      self.assertRaises(Failure) as cm):
+                    runner.unpack(fh, "tar", None, "a.tar", "x", str(cwd), checker.Limits(1 << 30, 10))
                 self.assertEqual(str(cm.exception), want)
                 self.assertEqual(sorted(p.name for p in cwd.iterdir()), ["a.tar"])
 
@@ -420,14 +412,14 @@ class Units(Scratch):
         path = mkzip(self.tmp() / "z.zip", files_of(6))
 
         def stop():
-            raise extract.Cancelled
+            raise Cancelled
 
         with path.open("rb") as fh:
-            with self.assertRaises(extract.BadInput) as cm:
-                extract.ZipReader(fh, extract.Limits(1 << 30, 5), lambda: None)
+            with self.assertRaises(Failure) as cm:
+                readers.ZipReader(fh, checker.Limits(1 << 30, 5), lambda: None)
             self.assertIn("DOCK_EXTRACT_MAX_ENTRIES", str(cm.exception))
-            with self.assertRaises(extract.Cancelled):
-                extract.ZipReader(fh, extract.Limits(1 << 30, 100), stop)
+            with self.assertRaises(Cancelled):
+                readers.ZipReader(fh, checker.Limits(1 << 30, 100), stop)
 
 
 # ---- the plugin end to end
@@ -717,6 +709,51 @@ class Failures(Base):
                 answer, notes = self.run_plugin({"file": name})
                 self.assertRefused(answer, notes, before, "archive is damaged")
 
+    def big_tar(self, name="big.tar", size=600 * MIB):
+        """A tar of one sparse zero file: cheap to make, a second or so to unpack."""
+        info = tarfile.TarInfo("big.bin")
+        info.size = size
+        with (self.inn / name).open("wb") as f:
+            f.write(info.tobuf(tarfile.PAX_FORMAT))
+            f.seek(f.tell() + size)
+            f.write(bytes(1024))
+        return name
+
+    def mid_extract(self):
+        """Starts unpacking the big tar and returns (process, lines) once it is writing (a second bar has come)."""
+        p = self.begin({"file": self.big_tar()})
+        lines, bars = [], 0
+        for line in p.stdout:
+            lines.append(line)
+            bars += line.startswith("{") and json.loads(line).get("method") == "bar"
+            if bars == 2:
+                return p, lines
+        self.fail("the unpack ended before it could be stopped: " + "".join(lines))
+
+    def test_a_cancel_mid_extract_is_32800_within_a_second_and_leaves_nothing(self):  # R18
+        # Bug caught: a long write ignores the cancel until it ends, or leaves its .part folder.
+        before = self.tree()
+        p, lines = self.mid_extract()
+        before = [x for x in before if "big.tar" not in x]
+        self.send(p, method="cancel", params={})
+        started = time.monotonic()
+        self.send(p, id=3, method="shutdown", params={})
+        answer, _ = self.collect(p, lines)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(answer["error"]["code"], -32800, answer)
+        self.assertEqual([x for x in self.tree() if "big.tar" not in x], before)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_closing_stdin_mid_extract_stops_the_run_and_leaves_nothing(self):  # R18
+        # Bug caught: the host going away mid-write leaves the plugin unpacking on, or a .part folder behind.
+        p, lines = self.mid_extract()
+        started = time.monotonic()
+        p.stdin.close()
+        answer, _ = self.collect(p, lines)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(answer["error"]["code"], -32800, answer)
+        self.assertEqual(os.listdir(self.dir), [])
+
     def test_a_cancel_with_nothing_running_is_ignored(self):  # R18
         self.put("a.tar", tar_bytes(files_of(1)))
         p = self.begin({"file": "a.tar"})
@@ -736,12 +773,12 @@ class Failures(Base):
         # A fake clock instead of a long archive: 100 blocks over one second of fake time.
         bars, now = [], [100.0]
         clock = types.SimpleNamespace(monotonic=lambda: now[0])
-        with mock.patch.object(extract, "bar", lambda percent, **kw: bars.append(percent)), \
-                mock.patch.object(extract, "time", clock):
-            progress = extract.Progress(1000)
+        with mock.patch.object(progress.ui, "bar", lambda percent, **kw: bars.append(percent)), \
+                mock.patch.object(progress, "time", clock):
+            bar = progress.Progress(1000)
             for _ in range(100):
                 now[0] += 0.01
-                progress.update(10)
+                bar.update(10)
         self.assertTrue(1 < len(bars) <= 5, bars)
         self.assertEqual(bars, sorted(bars))
         self.assertTrue(all(isinstance(x, int) and 0 <= x <= 99 for x in bars), bars)
@@ -1027,16 +1064,34 @@ class Password(Phase2):
         self.assertRefused(answer, notes, before, "wrong password")
         self.assertNoLeak("Zq7!wrong-pw", "wrong-pw")
 
-    def test_no_answer_or_an_empty_one_is_no_password_given(self):  # R14
+    def test_an_empty_password_is_no_password_given(self):  # R14
         self.password_zip()
         before = self.tree()
-        for result in ({"eof": True}, {"values": {"password": ""}}):
-            with self.subTest(result):
-                p, lines, req = self.start({"file": "p.zip"})
-                self.reply(p, req, **result)
-                answer, notes = self.collect(p, lines)
-                self.assertRefused(answer, notes, before, "no password given")
-                self.assertNoLeak("s3cret")
+        p, lines, req = self.start({"file": "p.zip"})
+        self.reply(p, req, values={"password": ""})
+        answer, notes = self.collect(p, lines)
+        self.assertRefused(answer, notes, before, "no password given")
+        self.assertNoLeak("s3cret")
+
+    def test_an_eof_answer_to_the_form_stops_the_run_like_a_cancel(self):  # R14, R18
+        # Bug caught: eof is read as an empty password (exit 1) or, worse, the run goes on without one.
+        self.password_zip()
+        before = self.tree()
+        p, lines, req = self.start({"file": "p.zip"})
+        self.reply(p, req, eof=True)
+        answer, _ = self.collect(p, lines)
+        self.assertEqual(answer["error"]["code"], -32800, answer)
+        self.assertEqual(self.tree(), before)
+
+    def test_a_password_is_not_in_the_output_when_the_run_fails_after_it(self):  # R14
+        # Bug caught: a failure after the form (a name collision here) is reported with the password in its text.
+        self.put("p.zip", zipcrypto([("a.txt", b"x"), ("A.TXT", b"y")], "s3cret"))
+        before = self.tree()
+        p, lines, req = self.start({"file": "p.zip"})
+        self.reply(p, req, values={"password": "s3cret"})
+        answer, notes = self.collect(p, lines)
+        self.assertRefused(answer, notes, before, "collides")
+        self.assertNoLeak("s3cret")
 
     def test_a_password_with_a_lone_surrogate_is_no_password_and_is_never_echoed(self):  # R14
         # Bug caught: encoding the password fails and the error text ("'utf-8' codec can't encode character
