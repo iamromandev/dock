@@ -22,26 +22,26 @@ Result: `{"exit_code": 0, "outputs": {"files": [path], "units": n}}`, where `uni
 
 ## Limits and retry
 
-Each call sends at most 12,000 characters or about 3,000 estimated tokens (1 per 4 ASCII characters, 1 per other character) of text, so the answer has room in the model's 8,192-token context. Longer texts are cut into chunks at paragraph breaks, then sentence ends, then spaces. If Ollama reports 7,680 or more prompt tokens, or stops an answer at its length limit, the run fails instead of writing a cut-off translation.
+Each call sends at most 12,000 characters or about 3,000 estimated tokens (1 per 4 ASCII characters, 1 per other character) of text, so the answer has room in the model's 8,192-token context. Longer texts are cut into chunks at paragraph breaks, then sentence ends, then spaces. The model is asked through `dev.dock.llm`, which fails the run instead of returning a cut-off answer or one whose prompt filled the context.
 
 An answer that does not return the cue numbers (or Markdown placeholders) it was sent is asked for once more; a second miss fails with a message naming the batch (`cues 41–80`) or chunk. A single cue too long for one call fails with `cue N is too long to translate`.
 
 ## Errors
 
-Wrong input types or a missing input are JSON-RPC errors (`-32602`), an unknown command is `-32601`, a cancel is `-32800` and an unexpected error is `-32603` (told by its type only). Anything else (bad language, file, name or URL, Ollama not running, a missing model, a timeout after 600 s, a mismatched answer) is logged as an error and the result is `{"exit_code": 1}`. Error messages never hold source or translated text; Ollama's own error text is quoted up to 300 characters. Closing stdin or a cancel stops the run within a second and leaves no file. The text is data for the model: instructions inside it are told to be ignored (each call wraps it in markers with a random nonce), which makes steering harder but does not prevent it.
+Wrong input types or a missing input are JSON-RPC errors (`-32602`), an unknown command is `-32601`, a cancel is `-32800` and an unexpected error is `-32603` (told by its type only). Anything else (bad language, file or name, a failed model call such as Ollama not running, a missing model or a timeout, a mismatched answer) is logged as an error and the result is `{"exit_code": 1}`; a model failure is reported with the `dev.dock.llm` message. Error messages never hold source or translated text. Closing stdin or a cancel stops the run within a second and leaves no file. The text is data for the model: instructions inside it are told to be ignored (`dev.dock.llm` wraps it in markers with a random nonce), which makes steering harder but does not prevent it.
 
 ## Setup
 
-Run Ollama on the host and pull the model once: `ollama pull qwen2.5:7b`.
+The model calls go through the `dev.dock.llm` plugin, which must be installed (`dock plugin install plugins/llm`) and is configured with `DOCK_LLM_URL` and `DOCK_LLM_MODEL` (see its README). Run Ollama on the host and pull the model once: `ollama pull qwen2.5:7b`.
+
+Breaking change: `DOCK_TRANSLATE_URL` and `DOCK_TRANSLATE_MODEL` are gone; set `DOCK_LLM_URL` and `DOCK_LLM_MODEL` instead.
 
 | Env var | Default |
 |---|---|
-| `DOCK_TRANSLATE_URL` | `http://host.docker.internal:11434` |
-| `DOCK_TRANSLATE_MODEL` | `qwen2.5:7b` |
 | `DOCK_TRANSLATE_MAX_BYTES` | `5000000` |
 
-Permissions: `network`, `fs:read:in`, `fs:write:cwd`.
+Permissions: `llm` (no network), `fs:read:in`, `fs:write:cwd`.
 
 ## Develop
 
-`make translate-test`, `make translate-check-ci` (tests use a local stand-in Ollama server; no Docker or model needed).
+`make translate-test`, `make translate-check-ci` (tests answer the plugin's `llm.chat` requests from the test driver; no Docker, Ollama or llm plugin needed).

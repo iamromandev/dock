@@ -8,8 +8,8 @@ description = "Translate a text, Markdown or subtitle file with a local Ollama m
 container = { cmd = "python3", args = ["/plugin/main.py"] }
 
 [capabilities]
-permissions = ["network", "fs:read:in", "fs:write:cwd"]
-env = ["DOCK_TRANSLATE_URL", "DOCK_TRANSLATE_MODEL", "DOCK_TRANSLATE_MAX_BYTES"]
+permissions = ["llm", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_TRANSLATE_MAX_BYTES"]
 
 [[commands]]
 name = "translate"

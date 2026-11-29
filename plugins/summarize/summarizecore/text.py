@@ -5,7 +5,7 @@ import re
 from dock_plugin.cancel import Failure
 
 LIMIT = 20_000  # characters of text sent in one call
-BUDGET = 5_000  # estimated tokens of text sent in one call (the model's context is client.NUM_CTX)
+BUDGET = 5_000  # estimated tokens of text sent in one call (the model's context is run.NUM_CTX)
 VTT_TAG = re.compile(r"</?(c|v|b|i|u|ruby|rt|lang)(\.[\w.-]*)?(\s[^>]*)?>|<\d{2}:\d{2}(:\d{2})?\.\d{3}>")
 
 

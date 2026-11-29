@@ -125,7 +125,7 @@ story-check: # Lint + typecheck the story plugin (fixes what ruff can)
 story-check-ci: # Lint + typecheck the story plugin without fixing anything. For CI.
 	$(MOON) run story:check-ci
 
-story-test: # Run the story plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+story-test: # Run the story plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run story:test
 
 story-clean: # Remove the story plugin's Python caches
@@ -192,7 +192,7 @@ summarize-check: # Lint + typecheck the summarize plugin (fixes what ruff can)
 summarize-check-ci: # Lint + typecheck the summarize plugin without fixing anything. For CI.
 	$(MOON) run summarize:check-ci
 
-summarize-test: # Run the summarize plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+summarize-test: # Run the summarize plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run summarize:test
 
 summarize-clean: # Remove the summarize plugin's Python caches
@@ -208,7 +208,7 @@ translate-check: # Lint + typecheck the translate plugin (fixes what ruff can)
 translate-check-ci: # Lint + typecheck the translate plugin without fixing anything. For CI.
 	$(MOON) run translate:check-ci
 
-translate-test: # Run the translate plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+translate-test: # Run the translate plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run translate:test
 
 translate-clean: # Remove the translate plugin's Python caches
@@ -224,7 +224,7 @@ llm-check: # Lint + typecheck the llm plugin (fixes what ruff can)
 llm-check-ci: # Lint + typecheck the llm plugin without fixing anything. For CI.
 	$(MOON) run llm:check-ci
 
-llm-test: # Run the llm plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+llm-test: # Run the llm plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run llm:test
 
 llm-clean: # Remove the llm plugin's Python caches

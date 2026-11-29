@@ -4,15 +4,14 @@ import os
 import re
 import stat
 
-from dock_plugin import cancel, env, files, rpc, ui
+from dock_plugin import cancel, env, files, llm, rpc, ui
 from dock_plugin.cancel import Cancelled, Failure
 
-from . import client, subs
+from . import subs
 from .text import decode
 from .translate import translate_cues, translate_markdown, translate_text
 
-DEFAULT_URL = "http://host.docker.internal:11434"
-DEFAULT_MODEL = "qwen2.5:7b"
+NUM_CTX = 8192  # the model's context for one call (text.BUDGET is sized to fit it)
 DEFAULT_MAX_BYTES = 5_000_000
 MAX_VAR = "DOCK_TRANSLATE_MAX_BYTES"
 SUFFIXES = (".txt", ".md", ".srt", ".vtt")
@@ -88,10 +87,7 @@ def checked_run(inputs, ctx):
     to = rpc.require_str(inputs, "to")
     source = rpc.optional_str(inputs, "from")
     output = rpc.optional_str(inputs, "output")
-    base = (os.environ.get("DOCK_TRANSLATE_URL") or DEFAULT_URL).rstrip("/")
-    model = os.environ.get("DOCK_TRANSLATE_MODEL") or DEFAULT_MODEL
     name = os.path.basename(file.rstrip("/")) or "document"
-    client.check_url(base)
     for key, value in (("to", to), ("from", source)):
         if value is not None and not LANGUAGE.fullmatch(value):
             raise Failure(f"--{key} must be a language name: letters, spaces and hyphens, at most 40 characters")
@@ -121,17 +117,14 @@ def checked_run(inputs, ctx):
             raise Failure("nothing to translate")
         unit = "cue"
 
-    def ask_with(call):
+    def ask_with(ctx):
         def ask(system, part):
-            answer, reason = client.post(base, model, system, part, call)
-            if reason == "length":
-                raise Failure("the model's answer was cut off; nothing was written")
-            return answer
+            return llm.chat(ctx, system, part, num_ctx=NUM_CTX)["content"]
 
         return ask
 
     def translate(tick):
-        ask = ask_with(ctx.call)
+        ask = ask_with(ctx)
         if doc is None:
             body, units = (translate_markdown if suffix == ".md" else translate_text)(text, to, source, ask, tick)
             return body + "\n" * final_newline, units

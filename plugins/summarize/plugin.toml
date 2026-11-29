@@ -8,8 +8,8 @@ description = "Summarize a text, Markdown or subtitle file with a local Ollama m
 container = { cmd = "python3", args = ["/plugin/main.py"] }
 
 [capabilities]
-permissions = ["network", "fs:read:in", "fs:write:cwd"]
-env = ["DOCK_SUMMARIZE_URL", "DOCK_SUMMARIZE_MODEL", "DOCK_SUMMARIZE_MAX_BYTES"]
+permissions = ["llm", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_SUMMARIZE_MAX_BYTES"]
 
 [[commands]]
 name = "summarize"

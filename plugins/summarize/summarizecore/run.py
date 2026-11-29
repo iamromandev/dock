@@ -3,16 +3,14 @@
 import os
 import stat
 
-from dock_plugin import cancel, env, files, ui
+from dock_plugin import cancel, env, files, llm, ui
 from dock_plugin.cancel import Cancelled, Failure
 
-from . import client
-from .prompts import INSTRUCTIONS
+from .prompts import INSTRUCTIONS, SYSTEM_BASE
 from .rounds import summarize_text
 from .text import clean, decode
 
-DEFAULT_URL = "http://host.docker.internal:11434"
-DEFAULT_MODEL = "qwen2.5:7b"
+NUM_CTX = 8192  # the model's context for one call (text.BUDGET is sized to fit it)
 DEFAULT_MAX_BYTES = 5_000_000
 MAX_VAR = "DOCK_SUMMARIZE_MAX_BYTES"
 SUFFIXES = (".txt", ".md", ".srt", ".vtt")
@@ -65,15 +63,12 @@ def target_path(output, source_name, cwd):
     return path
 
 
-def summarize_file(text, name, base, model, style, target, call, outputs):
+def summarize_file(text, name, ctx, style, target, outputs):
     """Runs in a thread: asks the model and publishes the file. Returns the outputs dict.
     Raises Failure (told to the user) or Cancelled."""
 
     def ask(instruction, part):
-        answer, reason = client.post(base, model, instruction, part, call)
-        if reason == "length":
-            ui.say("warn", "Ollama stopped an answer at its length limit; the summary may be cut short")
-        return answer
+        return llm.chat(ctx, SYSTEM_BASE + instruction, part, num_ctx=NUM_CTX)["content"]  # llm fails a cut-off
 
     shown_percent = 0
 
@@ -86,10 +81,10 @@ def summarize_file(text, name, base, model, style, target, call, outputs):
     answer, chunks = summarize_text(text, style, ask, tick)
     title = "".join(c if c.isprintable() else " " for c in name)
     body = f"# Summary of {title}\n\n{answer}\n".encode("utf-8", "replace").decode()  # a lone surrogate becomes ?
-    outputs.publish([(target, body)], call)
+    outputs.publish([(target, body)], ctx.call)
     ui.bar(100, done=True)
-    ui.say("info", f"summarized {name} ({chunks} chunk{'' if chunks == 1 else 's'}, {model}) into {os.path.basename(target)}")
-    return {"file": target, "chunks": chunks, "model": model}
+    ui.say("info", f"summarized {name} ({chunks} chunk{'' if chunks == 1 else 's'}) into {os.path.basename(target)}")
+    return {"file": target, "chunks": chunks}
 
 
 def guarded(*args):
@@ -119,10 +114,7 @@ def checked_run(inputs, ctx):
         raise Failure("summarize needs the input file", -32602)
     if any(not isinstance(inputs.get(k), str | None) for k in ("style", "output")):
         raise Failure("style and output must be strings", -32602)
-    base = (os.environ.get("DOCK_SUMMARIZE_URL") or DEFAULT_URL).rstrip("/")
-    model = os.environ.get("DOCK_SUMMARIZE_MODEL") or DEFAULT_MODEL
     name = os.path.basename(inputs["file"].rstrip("/")) or "document"
-    client.check_url(base)
     style = inputs.get("style") or "bullets"
     if style not in INSTRUCTIONS:
         raise Failure(f"style must be one of {', '.join(INSTRUCTIONS)}")
@@ -134,5 +126,5 @@ def checked_run(inputs, ctx):
     path = resolve_source(inputs["file"], ctx.in_dir, ctx.work)
     text = clean(decode(read_file(path, name, limit)), suffix)
     with files.Outputs() as outputs:  # a failure or a cancel leaves no file of this run behind
-        return cancel.run_worker(guarded, (text, name, base, model, style, target, ctx.call, outputs), ctx.call,
+        return cancel.run_worker(guarded, (text, name, ctx, style, target, outputs), ctx.call,
                                  "summarize")
