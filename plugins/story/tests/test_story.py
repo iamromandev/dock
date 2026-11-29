@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -231,9 +232,11 @@ class Story(unittest.TestCase):
             if s.requests:
                 break
             time.sleep(0.05)
+        began = time.monotonic()
         self.send(p, method="cancel", params={})
         self.send(p, id=3, method="shutdown", params={})
         answer, _ = self.collect(p)
+        self.assertLess(time.monotonic() - began, 1.5)
         self.assertEqual(answer["error"]["code"], -32800)
         self.assertEqual(self.files(), [])
 
@@ -345,6 +348,74 @@ class Story(unittest.TestCase):
         p.stdin.close()
         p.communicate(timeout=10)
         self.assertEqual(self.files(), [])
+
+    def failed(self, url, inputs=None, timeout=None):
+        p = self.start(url, timeout=timeout)
+        self.send(p, id=2, method="invoke", params={"command": "write", "cwd": str(self.dir),
+                                                    "inputs": {"prompt": "x"} if inputs is None else inputs})
+        self.send(p, id=3, method="shutdown", params={})
+        return self.collect(p)
+
+    def silent(self, headers):
+        """A listener that accepts connections and never answers (after `headers`, if any)."""
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        held = []
+
+        def accept():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                held.append(conn)
+                if headers:
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n")
+
+        threading.Thread(target=accept, daemon=True).start()
+        self.addCleanup(lambda: [srv.close(), *(c.close() for c in held)])
+        return f"http://127.0.0.1:{srv.getsockname()[1]}"
+
+    def test_cancel_is_quick_when_the_server_never_answers_or_stalls_after_headers(self):
+        for headers in (False, True):
+            with self.subTest(headers=headers):
+                p = self.begin(self.silent(headers))
+                time.sleep(0.5)
+                began = time.monotonic()
+                self.send(p, method="cancel", params={})
+                self.send(p, id=3, method="shutdown", params={})
+                answer, _ = self.collect(p)
+                self.assertLess(time.monotonic() - began, 2)
+                self.assertEqual(answer["error"]["code"], -32800)
+                self.assertEqual(self.files(), [])
+
+    def test_a_failure_leaves_no_part_file_even_a_hidden_one(self):
+        self.invoke(self.server([chunk("a"), "{not json"]).url)
+        self.assertEqual(self.files(), [])
+
+    def test_a_lone_surrogate_in_the_prompt_still_saves_the_story(self):
+        s = self.server(stream(["Once upon a time."]))
+        answer, _ = self.invoke(s.url, {"prompt": "\ud800 x"})
+        self.assertEqual(answer["result"]["exit_code"], 0)
+        [name] = self.files()
+        self.assertIn("?", (self.dir / name).read_text(encoding="utf-8"))
+
+    def test_an_invalid_url_or_timeout_is_exit_1_with_an_error_log(self):
+        for url, timeout in (("http://a..b:1", None), ("ftp://x", None), ("http://127.0.0.1:1", "abc"),
+                             ("http://127.0.0.1:1", "-1")):
+            with self.subTest(url=url, timeout=timeout):
+                answer, notes = self.failed(url, timeout=timeout)
+                self.assertEqual(answer["result"], {"exit_code": 1})
+                self.assertTrue(self.said(notes))
+                self.assertNotIn("broken answer", self.said(notes))
+
+    def test_no_message_quotes_the_prompt(self):  # privacy
+        prompt = "zebra-secret-prompt"
+        for lines in ([chunk("a"), "{not json"], [{"error": "boom"}], [chunk("  ", True)]):
+            answer, notes = self.invoke(self.server(lines).url, {"prompt": prompt})
+            self.assertNotIn(prompt, json.dumps([answer, notes]))
 
     def test_the_manifest_asks_for_exactly_network_and_cwd_write(self):  # NFR2
         manifest = tomllib.loads((PLUGIN / "plugin.toml").read_text(encoding="utf-8"))
