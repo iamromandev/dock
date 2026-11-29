@@ -67,8 +67,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
-| `make plugin-kit-install`, `plugin-kit-check`, `plugin-kit-check-ci`, `plugin-kit-test`, `plugin-kit-clean` | The same for the plugin kit; `plugin-kit-check` also checks the vendored copies. How to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
-| `make plugin-kit-sync` | Copy the kit into every plugin listed in `packages/plugin-kit/plugins.txt` |
+| `make plugin-kit-install`, `plugin-kit-check`, `plugin-kit-check-ci`, `plugin-kit-test`, `plugin-kit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
 | `make install-hooks` | Install pre-commit and its git hook (runs `cli:check` on staged `apps/cli/**/*.py`, `dm:check` on staged `plugins/dm/**/*.py`); once per clone |
 | `make install`, `check`, `check-ci`, `test`, `clean` | The same task in every project (`install` runs `cli:sync` for the CLI) |

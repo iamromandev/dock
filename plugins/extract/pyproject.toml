@@ -5,10 +5,13 @@ requires-python = "==3.15.2"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
+dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86", "dock-plugin"]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+dock-plugin = { path = "../../packages/plugin-kit", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

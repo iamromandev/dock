@@ -101,6 +101,7 @@ class Manifest:
     commands: list[Command] = field(default_factory=list)
     permissions: list[str] = field(default_factory=list)
     env: list[str] = field(default_factory=list)  # host variables passed into the container, by name
+    kit: str | None = None  # "dock_plugin": dock adds the kit to the plugin when it installs it
 
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
@@ -128,6 +129,10 @@ class Manifest:
                 f"{path}: id '{data['id']}' may only hold letters, digits, '.', '_' and '-', "
                 "and must start with a letter or digit (it names folders in the store)"
             )
+
+        kit = data.get("kit")
+        if "kit" in data and kit != "dock_plugin":
+            raise ManifestError(f"{path}: kit must be the string \"dock_plugin\"")
 
         run = data["run"]
         if not isinstance(run, dict):
@@ -202,6 +207,7 @@ class Manifest:
             commands=commands,
             permissions=list(permissions),
             env=env,
+            kit=kit,
         )
 
     def command(self, name: str) -> Command | None:

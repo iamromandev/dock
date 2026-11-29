@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import pytest
-
 from conformance import checks
 from conformance.runtime import require_runtime
 from conformance.session import PluginSession

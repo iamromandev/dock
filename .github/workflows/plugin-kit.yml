@@ -1,15 +1,15 @@
-# Lints, type-checks and tests the plugin kit (packages/plugin-kit/) and checks that every plugin's vendored copy of
-# dock_plugin matches it, on every push and pull request to dev and main that touches the kit or a plugin. The steps
+# Lints, type-checks and tests the plugin kit (packages/plugin-kit/) on every push and pull request to dev and main
+# that touches the kit. The steps
 # call uv and python directly, the same commands as packages/plugin-kit/moon.yml's check-ci and test.
 name: plugin-kit
 
 on:
   push:
     branches: [dev, main]
-    paths: ["packages/plugin-kit/**", "plugins/**", ".github/workflows/plugin-kit.yml"]
+    paths: ["packages/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
   pull_request:
     branches: [dev, main]
-    paths: ["packages/plugin-kit/**", "plugins/**", ".github/workflows/plugin-kit.yml"]
+    paths: ["packages/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
 
 permissions:
   contents: read
@@ -35,5 +35,3 @@ jobs:
       - run: uv run ruff check
       - run: uv run ty check
       - run: uv run pytest
-      # Every plugin listed in plugins.txt must carry a byte-identical copy of dock_plugin/.
-      - run: python3 -I tools/vendor.py check

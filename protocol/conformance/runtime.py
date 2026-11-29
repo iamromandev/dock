@@ -7,8 +7,12 @@ from __future__ import annotations
 
 import itertools
 import os
+import shutil
 import subprocess
+import tempfile
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
@@ -55,6 +59,7 @@ class Manifest:
     cmd: str
     args: list[str]
     dockerfile: str
+    kit: str | None = None
 
 
 def load_manifest(plugin_dir: Path) -> Manifest:
@@ -63,17 +68,69 @@ def load_manifest(plugin_dir: Path) -> Manifest:
     container = data.get("run", {}).get("container")
     if not data.get("id") or not data.get("version") or not isinstance(container, dict) or "cmd" not in container:
         raise ValueError(f"{plugin_dir}/plugin.toml: needs id, version and [run].container with a cmd")
+    if "kit" in data and data["kit"] != "dock_plugin":
+        raise ValueError(f'{plugin_dir}/plugin.toml: kit must be the string "dock_plugin"')
     return Manifest(
         id=data["id"],
         version=data["version"],
         cmd=container["cmd"],
         args=list(container.get("args", [])),
         dockerfile=container.get("dockerfile", "Dockerfile"),
+        kit=data.get("kit"),
     )
 
 
 def image_tag(m: Manifest) -> str:
     return f"dock-conformance/{m.id}:{m.version}"
+
+
+KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "plugin-kit" / "dock_plugin"  # protocol does not depend on dock_host
+KIT_NOTE = (  # the same text dock_host.kit writes: this is how dock installs a plugin that declares the kit
+    "dock added this folder from packages/plugin-kit/dock_plugin when it installed the plugin.\n"
+    "Do not edit it here: edit the kit and install the plugin again.\n"
+)
+_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as dock_host.store
+
+
+def _make_writable(path: Path) -> None:
+    """Give the owner access to a folder tree so it can be removed; links are never followed."""
+    if path.is_symlink() or not path.exists():
+        return
+    path.chmod(path.stat().st_mode | (0o700 if path.is_dir() else 0o200))
+    if path.is_dir():
+        for entry in path.iterdir():
+            _make_writable(entry)
+
+
+def _add_kit(ctx: Path) -> None:
+    target = ctx / "dock_plugin"
+    if os.path.lexists(target):
+        raise ValueError(f"{target}: a plugin that declares the kit must not ship dock_plugin/")
+    target.mkdir()
+    for path in sorted(KIT_DIR.rglob("*.py")):
+        rel = path.relative_to(KIT_DIR)
+        if path.is_file() and not path.is_symlink() and "__pycache__" not in rel.parts:
+            (target / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target / rel)
+    (target / "VENDORED").write_text(KIT_NOTE, encoding="utf-8")
+
+
+@contextmanager
+def build_context(plugin_dir: Path) -> Generator[Path]:
+    """The folder to build from: the plugin itself, or (kit = "dock_plugin") a temp copy plus the kit, as dock installs it."""
+    plugin_dir = Path(plugin_dir)
+    if load_manifest(plugin_dir).kit != "dock_plugin":
+        yield plugin_dir
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="dock-conformance-"))
+    try:
+        ctx = tmp / "plugin"
+        shutil.copytree(plugin_dir, ctx, symlinks=True, ignore=_IGNORE)
+        _add_kit(ctx)
+        yield ctx
+    finally:
+        _make_writable(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def build(rt: str, plugin_dir: Path) -> str:
@@ -82,13 +139,14 @@ def build(rt: str, plugin_dir: Path) -> str:
     m = load_manifest(plugin_dir)
     tag = image_tag(m)
     if (rt, tag) not in _built:
-        r = subprocess.run(
-            [rt, "build", "-t", tag, "-f", str(plugin_dir / m.dockerfile), str(plugin_dir)],
-            capture_output=True,
-            text=True,
-            timeout=BUILD_TIMEOUT,
-            check=False,
-        )
+        with build_context(plugin_dir) as ctx:
+            r = subprocess.run(
+                [rt, "build", "-t", tag, "-f", str(ctx / m.dockerfile), str(ctx)],
+                capture_output=True,
+                text=True,
+                timeout=BUILD_TIMEOUT,
+                check=False,
+            )
         if r.returncode != 0:
             raise RuntimeError(f"build of {tag} failed: {r.stderr[-2000:]}{r.stdout[-2000:]}")
         _built.add((rt, tag))
