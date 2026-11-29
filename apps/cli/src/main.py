@@ -324,13 +324,13 @@ def main(argv: list[str] | None = None) -> int:
         if argv[0] == "search":
             return cmd_search(store, argv[1:])
         if argv[0] == "flow":
-            from src import flow_cli
+            from src import flow
 
-            return flow_cli.cmd_flow(store, argv[1:], verbose=verbose)
+            return flow.cmd_flow(store, argv[1:], verbose=verbose)
         if argv[0] == "do":
-            from src import flow_cli
+            from src import flow
 
-            return flow_cli.cmd_do(store, argv[1:], verbose=verbose)
+            return flow.cmd_do(store, argv[1:], verbose=verbose)
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process
