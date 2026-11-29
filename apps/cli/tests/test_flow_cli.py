@@ -219,7 +219,7 @@ class Do(unittest.TestCase):
         plan = Command(
             "plan", "", [InputSpec("prompt", "string", True), InputSpec("catalog", "string", True)]
         )
-        self.store.by_id["dev.dock.brain"] = manifest("dev.dock.brain", [plan], ["network"])
+        self.store.by_id["dev.dock.brain"] = manifest("dev.dock.brain", [plan], ["llm"])
         patcher = mock.patch.object(
             catalog, "load", return_value=[]
         )  # these tests plan with installed plugins only

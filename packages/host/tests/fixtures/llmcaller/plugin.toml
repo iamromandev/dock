@@ -1,0 +1,14 @@
+id = "dev.dock.llmcaller"
+version = "0.0.1"
+api_version = "2"
+description = "Test fixture: sends llm.chat requests to the host and records the answers"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm"]
+
+[[commands]]
+name = "go"
+summary = "Send the llm.chat calls of the inputs: go"

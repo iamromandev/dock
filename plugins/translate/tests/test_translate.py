@@ -10,7 +10,6 @@ import threading
 import time
 import tomllib
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -156,76 +155,49 @@ class Chunks(unittest.TestCase):
             textmod.decode(b"caf\xe9")
 
 
-def chat(content, **kw):
-    return {"message": {"role": "assistant", "content": content}, "done": True, "done_reason": "stop", **kw}
-
-
-def split_user(user):
-    """(nonce, text) of a user message `<<<TEXT-<nonce>\\n<text>\\nTEXT-<nonce>>>>`."""
-    m = re.fullmatch(r"<<<TEXT-([0-9a-f]{16})\n(.*)\nTEXT-\1>>>", user, re.S)
-    assert m, user[:80]
-    return m.group(1), m.group(2)
-
-
 def fake(text):
     """The stand-in translation: every text line gets the prefix "X ", the [[n]] markers and blank lines stay."""
     return "\n".join(x if not x.strip() or re.fullmatch(r"\[\[\d+\]\]", x) else f"X {x}" for x in text.split("\n"))
 
 
-class Server:
-    """A local HTTP server answering POST /api/chat. Request n gets `replies[n-1]` when there is one (a dict with
-    optional status, json, raw, block, drop), else a translation by `fn(text)` (default: fake). A blocking reply waits
-    until `release` is set."""
+def ok(content, **kw):
+    """An llm.chat result."""
+    return {"result": {"content": content, "done_reason": "stop", "prompt_tokens": 10, "answer_tokens": 5, **kw}}
 
-    def __init__(self, replies=(), fn=fake, **chat_extra):
+
+def refusal(message):
+    """An llm.chat error answer: the host's -32000 with the llm plugin's message."""
+    return {"error": {"code": -32000, "message": message}}
+
+
+class Llm:
+    """Answers the plugin's llm.chat requests. Request n gets `replies[n-1]` when there is one (an llm.chat answer,
+    or {"block": True} to never answer), else a translation by `fn(text)` (default: fake)."""
+
+    def __init__(self, replies=(), fn=fake):
         self.requests: list[dict] = []
+        self.replies = replies
+        self.fn = fn
         self.cond = threading.Condition()
-        self.release = threading.Event()
-        outer = self
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                body = json.loads(raw)
-                with outer.cond:
-                    outer.requests.append({"path": self.path, "body": body})
-                    n = len(outer.requests)
-                    outer.cond.notify_all()
-                one = replies[n - 1] if n <= len(replies) and replies[n - 1] else {"json": chat(fn(split_user(body["messages"][1]["content"])[1]),
-                                                                              **chat_extra)}
-                if one.get("drop"):
-                    return
-                if one.get("block"):
-                    outer.release.wait(30)
-                data = one["raw"] if "raw" in one else json.dumps(one["json"]).encode()
-                try:
-                    self.send_response(one.get("status", 200))
-                    self.send_header("Content-Length", str(len(data)))
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    self.wfile.write(data)
-                except OSError:
-                    pass
-
-            def log_message(self, format, *args):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def reply_to(self, params):
+        """The answer to one llm.chat request, or None for none."""
+        with self.cond:
+            self.requests.append(params)
+            n = len(self.requests)
+            self.cond.notify_all()
+        one = self.replies[n - 1] if n <= len(self.replies) and self.replies[n - 1] else None
+        if one is None:
+            return ok(self.fn(params["text"]))
+        return None if one.get("block") else one
 
     def wait_for(self, n):
         with self.cond:
             if not self.cond.wait_for(lambda: len(self.requests) >= n, 30):
-                raise AssertionError(f"server saw {len(self.requests)} requests, wanted {n}")
+                raise AssertionError(f"saw {len(self.requests)} requests, wanted {n}")
 
     def texts(self):
-        return [split_user(r["body"]["messages"][1]["content"])[1] for r in self.requests]
-
-    def close(self):
-        self.release.set()
-        self.server.shutdown()
-        self.server.server_close()
+        return [r["text"] for r in self.requests]
 
 
 class Base(unittest.TestCase):
@@ -235,65 +207,89 @@ class Base(unittest.TestCase):
         self.dir.mkdir()
         self.inn = root / "in"
         self.inn.mkdir()
-        self.servers: list[Server] = []
         self.procs: list[subprocess.Popen] = []
+        self.out = {}  # process -> the lines it wrote that are not llm.chat requests
+        self.out_cond = threading.Condition()
+        self.write_lock = threading.Lock()
 
     def tearDown(self):
         for p in self.procs:
             p.kill()
             p.wait()
-        for s in self.servers:
-            s.close()
 
-    def server(self, *a, **kw) -> Server:
-        s = Server(*a, **kw)
-        self.servers.append(s)
-        return s
+    def llm(self, *a, **kw) -> Llm:
+        return Llm(*a, **kw)
 
     def doc(self, name="talk.txt", text="Hello world, this is a talk."):
         (self.inn / name).write_bytes(text.encode() if isinstance(text, str) else text)
         return name
 
-    def begin(self, url, inputs, env=None, command="translate"):
+    def begin(self, llm, inputs, env=None, command="translate"):
         e = {k: v for k, v in os.environ.items() if not k.startswith("DOCK_TRANSLATE")}
-        e["DOCK_TRANSLATE_URL"] = url
         e.update(env or {})
         p = subprocess.Popen([sys.executable, str(MAIN)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, env=e)
         self.procs.append(p)
+        self.out[p] = []
+        threading.Thread(target=self.pump, args=(p, llm), daemon=True).start()
         self.send(p, id=1, method="initialize", params={})
         self.send(p, id=2, method="invoke", params={"command": command, "args": [], "cwd": str(self.dir),
                                                     "in_dir": str(self.inn), "inputs": inputs})
         return p
 
-    @staticmethod
-    def send(p, **msg):
-        p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
-        p.stdin.flush()
-
-    @staticmethod
-    def collect(p):
-        # Read until the shutdown answer before closing stdin: closing it mid-invoke cancels the invoke.
-        lines = []
+    def pump(self, p, llm):
+        """Reads the plugin's stdout: answers its llm.chat requests, keeps every other message."""
         for line in p.stdout:
-            lines.append(line)
-            if line.startswith("{") and json.loads(line).get("id") == 3:
-                break
-        rest, err = p.communicate(timeout=60)
-        msgs = [json.loads(x) for x in "".join(lines).splitlines() + rest.splitlines() if x.startswith("{")]
+            msg = json.loads(line) if line.startswith("{") else None
+            if msg and msg.get("method") == "llm.chat":
+                reply = llm.reply_to(msg["params"]) if llm else None
+                if reply is not None:
+                    self.send(p, id=msg["id"], **reply)
+                continue
+            with self.out_cond:
+                self.out[p].append(msg)
+                self.out_cond.notify_all()
+        with self.out_cond:
+            self.out[p].append({"eof": True})
+            self.out_cond.notify_all()
+
+    def send(self, p, **msg):
+        with self.write_lock:
+            try:
+                p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+                p.stdin.flush()
+            except OSError:
+                pass
+
+    def wait_msg(self, p, ident):
+        """The message with `id` from the plugin."""
+        with self.out_cond:
+            def found():
+                return next((m for m in self.out[p] if m and (m.get("id") == ident or m.get("eof"))), None)
+
+            if not self.out_cond.wait_for(found, 60):
+                raise AssertionError("no answer")
+            return found()
+
+    def collect(self, p):
+        # Wait for the shutdown answer before closing stdin: closing it mid-invoke cancels the invoke.
+        self.wait_msg(p, 3)
+        _, err = p.communicate(timeout=60)
+        with self.out_cond:
+            msgs = [m for m in self.out[p] if m and not m.get("eof")]
         return next(m for m in msgs if m.get("id") == 2), [m for m in msgs if "method" in m], err
 
-    def invoke(self, url, inputs, **kw):
+    def invoke(self, llm, inputs, **kw):
         """(the invoke answer, the notifications before it, stderr)."""
-        p = self.begin(url, inputs, **kw)
+        p = self.begin(llm, inputs, **kw)
         self.send(p, id=3, method="shutdown", params={})
         return self.collect(p)
 
-    def run_one(self, text="Hello world, this is a talk.", name="talk.txt", inputs=None, server=None, **kw):
-        """Translates a fresh `name`; returns (server, answer, notes)."""
-        s = server or self.server()
-        answer, notes, _ = self.invoke(s.url, {"file": self.doc(name, text), "to": "Portuguese", **(inputs or {})}, **kw)
-        return s, answer, notes
+    def run_one(self, text="Hello world, this is a talk.", name="talk.txt", inputs=None, llm=None, **kw):
+        """Translates a fresh `name`; returns (llm, answer, notes)."""
+        llm = llm or self.llm()
+        result, notes, _ = self.invoke(llm, {"file": self.doc(name, text), "to": "Portuguese", **(inputs or {})}, **kw)
+        return llm, result, notes
 
     def said(self, notes, level="error"):
         return " ".join(n["params"]["message"] for n in notes if n["method"] == "log" and n["params"]["level"] == level)
@@ -334,16 +330,16 @@ class Subtitles(Base):
         self.assertEqual(self.read("big.portuguese.vtt"), vtt_cues(120).replace("cue ", "X cue "))
 
     def test_a_reply_that_drops_a_cue_is_asked_again_once(self):
-        drop = {"json": chat("[[1]]\nOla.")}
+        drop = ok("[[1]]\nOla.")
         s, answer, _ = self.run_one("1\n00:00:01,000 --> 00:00:02,000\nHi\n\n2\n00:00:02,000 --> 00:00:03,000\nBye\n", "a.srt",
-                                    server=self.server([drop]))
+                                    llm=self.llm([drop]))
         self.assertEqual(len(s.requests), 2)
         self.assertEqual(answer["result"]["exit_code"], 0)
         self.assertEqual(self.read("a.portuguese.srt").count("X "), 2)
 
     def test_a_batch_that_never_matches_fails_naming_its_cues_and_leaves_no_file(self):
-        empty = {"json": chat("")}  # an empty reply counts as a mismatch
-        s, answer, notes = self.run_one(vtt_cues(80), "big.vtt", server=self.server([None, empty, empty]))
+        empty = ok("")  # an empty reply counts as a mismatch
+        s, answer, notes = self.run_one(vtt_cues(80), "big.vtt", llm=self.llm([None, empty, empty]))
         self.assertEqual(answer["result"], {"exit_code": 1})
         self.assertIn("cues 41\u201380", self.said(notes))
         self.assertEqual(len(s.requests), 3)
@@ -378,48 +374,23 @@ class Plain(Base):
 
 
 class Requests(Base):
-    def test_one_request_is_the_documented_chat_call_with_a_fresh_nonce_each_time(self):
-        s = self.server()
-        for _ in range(2):
-            self.invoke(s.url, {"file": self.doc(), "to": "French", "from": "German", "output": f"o{_}.txt"})
-        first, second = s.requests
-        self.assertEqual(first["path"], "/api/chat")
-        body = first["body"]
-        self.assertEqual((body["model"], body["stream"], body["options"]), ("qwen2.5:7b", False, {"num_ctx": 8192}))
-        system, user = (m["content"] for m in body["messages"])
-        self.assertEqual([m["role"] for m in body["messages"]], ["system", "user"])
-        nonce = split_user(user)[0]
-        self.assertIn(nonce, system)
-        self.assertRegex(system, r"(?i)French")
-        self.assertRegex(system, r"(?i)German")
-        self.assertRegex(system, r"(?i)not instructions")
-        self.assertNotEqual(nonce, split_user(second["body"]["messages"][1]["content"])[0])
-
-    def test_the_model_and_url_come_from_the_environment(self):
-        s = self.server()
-        self.invoke(s.url, {"file": self.doc(), "to": "French"}, env={"DOCK_TRANSLATE_MODEL": "other:1b"})
-        self.assertEqual(s.requests[0]["body"]["model"], "other:1b")
-
-    def test_think_blocks_are_removed_from_the_answer(self):
-        s = self.server(fn=lambda t: "<think>hmm " + t + "</think>\nBonjour")
-        self.run_one(server=s)
-        self.assertEqual(self.read("talk.portuguese.txt"), "\nBonjour".lstrip())
-
-    def test_a_prompt_that_fills_the_context_fails_but_one_below_it_is_fine(self):
-        _, answer, notes = self.run_one(server=self.server(prompt_eval_count=7680))
-        self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertIn("context", self.said(notes))
-        self.assertEqual(self.files(), [])
-        _, answer, _ = self.run_one(server=self.server(prompt_eval_count=7679))
-        self.assertEqual(answer["result"]["exit_code"], 0)
+    def test_one_request_is_the_llm_chat_call_with_the_prompt_the_text_and_the_context_size(self):
+        s = self.llm()
+        self.invoke(s, {"file": self.doc(), "to": "French", "from": "German"})
+        [params] = s.requests
+        self.assertEqual(set(params), {"system", "text", "num_ctx"})
+        self.assertEqual((params["text"], params["num_ctx"]), ("Hello world, this is a talk.", 8192))
+        self.assertRegex(params["system"], r"(?i)French")
+        self.assertRegex(params["system"], r"(?i)German")
+        self.assertNotIn("{nonce}", params["system"])  # the llm plugin owns the delimiter
 
 
 class Refusals(Base):
     def refused(self, inputs, doc=("talk.txt", "Hello world"), contains="", env=None):
-        s = self.server()
+        s = self.llm()
         if doc:
             self.doc(*doc)
-        answer, notes, _ = self.invoke(s.url, inputs, env=env)
+        answer, notes, _ = self.invoke(s, inputs, env=env)
         self.assertEqual(answer["result"], {"exit_code": 1}, notes)
         self.assertIn(contains, self.said(notes))
         self.assertTrue(self.said(notes))
@@ -448,9 +419,9 @@ class Refusals(Base):
         for out in ("a/b.txt", "x.srt", "noext", ".."):
             with self.subTest(out=out):
                 self.refused({"file": "talk.txt", "to": "French", "output": out})
-        s = self.server()
+        s = self.llm()
         (self.dir / "talk.french.txt").write_text("mine")
-        answer, notes, _ = self.invoke(s.url, {"file": self.doc(), "to": "French"})
+        answer, notes, _ = self.invoke(s, {"file": self.doc(), "to": "French"})
         self.assertEqual(answer["result"], {"exit_code": 1})
         self.assertIn("already exists", self.said(notes))
         self.assertEqual((self.dir / "talk.french.txt").read_text(), "mine")
@@ -464,9 +435,9 @@ class Refusals(Base):
         for inputs in ({"to": "French"}, {"file": "talk.txt"}, {"file": 5, "to": "French"}, {"file": "a.txt", "to": 5}, {"file": "a.txt", "to": ""},
                        {"file": "a.txt", "to": "French", "from": 5}, {"file": "a.txt", "to": "French", "output": 5}):
             with self.subTest(inputs=inputs):
-                answer, _, _ = self.invoke("http://127.0.0.1:1", inputs)
+                answer, _, _ = self.invoke(None, inputs)
                 self.assertEqual(answer["error"]["code"], -32602)
-        answer, _, _ = self.invoke("http://127.0.0.1:1", {}, command="nope")
+        answer, _, _ = self.invoke(None, {}, command="nope")
         self.assertEqual(answer["error"]["code"], -32601)
 
 
@@ -515,7 +486,7 @@ class Markup(Base):
                 markdown.unmask(reply, spans)
 
     def test_a_markdown_file_is_translated_without_sending_code_or_urls_and_keeps_its_formatting(self):
-        s, answer, notes = self.run_one(MD, "NOTES.MD", server=self.server(fn=lambda t: t.replace("Hello", "Hallo")))
+        s, answer, notes = self.run_one(MD, "NOTES.MD", llm=self.llm(fn=lambda t: t.replace("Hello", "Hallo")))
         self.assertEqual(answer["result"]["exit_code"], 0, notes)
         self.assertEqual(self.read("NOTES.portuguese.MD"), MD.replace("Hello", "Hallo").replace('= "Hallo"', '= "Hello"'))  # the code keeps its Hello
         self.assertEqual(answer["result"]["outputs"]["units"], 1)
@@ -523,20 +494,20 @@ class Markup(Base):
         request = json.dumps(s.requests)
         for secret in SECRETS:
             self.assertNotIn(secret, request)
-        self.assertRegex(s.requests[0]["body"]["messages"][0]["content"], r"(?i)markdown")
+        self.assertRegex(s.requests[0]["system"], r"(?i)markdown")
 
     def test_crlf_line_endings_stay_byte_for_byte_also_inside_code(self):
         text = "# Hello\r\n\r\n```\r\ncode\r\nHello\r\n```\r\n\r\nHello there\r\n"
-        s, answer, _ = self.run_one(text, "a.md", server=self.server(fn=lambda t: t.replace("Hello", "Hallo")))
+        s, answer, _ = self.run_one(text, "a.md", llm=self.llm(fn=lambda t: t.replace("Hello", "Hallo")))
         self.assertEqual(self.read("a.portuguese.md"), text.replace("# Hello", "# Hallo").replace("Hello there", "Hallo there"))
 
     def test_a_reply_that_drops_a_placeholder_is_asked_again_once_then_fails_naming_the_chunk(self):
         text = "Hello `a` world"
-        drop = {"json": chat("Hallo welt")}
-        s, answer, _ = self.run_one(text, "a.md", server=self.server([drop]))
+        drop = ok("Hallo welt")
+        s, answer, _ = self.run_one(text, "a.md", llm=self.llm([drop]))
         self.assertEqual((len(s.requests), answer["result"]["exit_code"], self.read("a.portuguese.md")),
                          (2, 0, "X Hello `a` world"))
-        s, answer, notes = self.run_one(text, "b.md", server=self.server([drop, drop, drop]))
+        s, answer, notes = self.run_one(text, "b.md", llm=self.llm([drop, drop, drop]))
         self.assertEqual((len(s.requests), answer["result"]), (2, {"exit_code": 1}))
         self.assertIn("chunk 1 of 1", self.said(notes))
         self.assertEqual(self.files(), ["a.portuguese.md"])
@@ -597,46 +568,24 @@ class Masking(unittest.TestCase):
 
 
 class Failures(Base):
-    def test_an_answer_cut_off_at_the_length_limit_fails_and_leaves_no_file(self):
+    def test_a_failed_chat_is_exit_1_with_the_llm_message_and_leaves_no_file(self):
         srt = "1\n00:00:01,000 --> 00:00:02,000\nHi\n"
+        message = "the model's answer was cut off"
         for name, text in (("a.txt", "Hello"), ("a.srt", srt)):
             with self.subTest(name=name):
-                s, answer, notes = self.run_one(text, name, server=self.server(done_reason="length"))
-                self.assertEqual(answer["result"], {"exit_code": 1})
-                self.assertIn("the model's answer was cut off; nothing was written", self.said(notes))
+                s, result, notes = self.run_one(text, name, llm=self.llm([refusal(message)]))
+                self.assertEqual(result["result"], {"exit_code": 1})
+                self.assertIn(message, self.said(notes))
                 self.assertEqual(os.listdir(self.dir), [])
-
-    def test_an_unreachable_server_names_the_url_variable(self):
-        _, answer, notes = self.run_one(server=mock_server_closed(self))
-        self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertRegex(self.said(notes), r"cannot reach Ollama.*DOCK_TRANSLATE_URL")
-
-    def test_a_missing_model_says_to_pull_it_and_other_errors_are_capped_at_300_characters(self):
-        err = {"status": 404, "json": {"error": "model 'qwen2.5:7b' not found"}}
-        _, answer, notes = self.run_one(server=self.server([err]))
-        self.assertIn('ollama pull qwen2.5:7b', self.said(notes))
-        _, answer, notes = self.run_one(server=self.server([{"status": 500, "json": {"error": "e" * 1000}}]))
-        self.assertIn("e" * 300, self.said(notes))
-        self.assertNotIn("e" * 301, self.said(notes))
-
-    def test_bad_replies_and_urls_are_exit_1(self):
-        for reply in ({"raw": b"{not json"}, {"json": {"message": 5}}, {"json": chat("<think>only</think>")}):
-            with self.subTest(reply=reply):
-                _, answer, _ = self.run_one(server=self.server([reply]))
-                self.assertEqual(answer["result"], {"exit_code": 1})
-        answer, notes, _ = self.invoke("ftp://x", {"file": self.doc(), "to": "French"})
-        self.assertIn("DOCK_TRANSLATE_URL", self.said(notes))
 
     def test_neither_the_document_nor_its_translation_is_in_any_log_or_error(self):
         srt = f"1\n00:00:01,000 --> 00:00:02,000\n{SECRET} says hello\n"
-        for replies in ([{"json": {"error": "boom"}, "status": 500}], [{"raw": b"{not json"}],
-                        [{"json": chat(f"{SECRET} translated")}], [{"json": chat("")}] * 2):
+        for replies in ([refusal("boom")], [ok(f"{SECRET} translated")], [ok("")] * 2):
             for name, text in (("a.srt", srt), ("a.txt", f"{SECRET} says hello")):
                 with self.subTest(replies=replies, name=name):
-                    s = self.server(replies)
-                    answer, notes, err = self.invoke(s.url, {"file": self.doc(name, text), "to": "French",
-                                                             "output": f"o{len(self.files())}{name[1:]}"})
-                    self.assertNotIn(SECRET, json.dumps([answer, notes]) + err)
+                    result, notes, err = self.invoke(self.llm(replies), {"file": self.doc(name, text), "to": "French",
+                                                                         "output": f"o{len(self.files())}{name[1:]}"})
+                    self.assertNotIn(SECRET, json.dumps([result, notes]) + err)
 
     def test_an_unexpected_error_is_told_by_its_type_only_with_code_32603(self):
         from unittest import mock
@@ -654,37 +603,7 @@ class Failures(Base):
         self.assertEqual(os.listdir(self.dir), [])
 
 
-def mock_server_closed(case):
-    s = case.server()
-    s.close()
-    return s
-
-
 class Cancel(Base):
-    def silent(self, headers):
-        """A listener that accepts connections and never answers (after `headers`, if any)."""
-        import socket
-
-        srv = socket.socket()
-        srv.bind(("127.0.0.1", 0))
-        srv.listen()
-        held = []
-
-        def accept():
-            while True:
-                try:
-                    conn, _ = srv.accept()
-                except OSError:
-                    return
-                held.append(conn)
-                if headers:
-                    conn.recv(65536)
-                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
-
-        threading.Thread(target=accept, daemon=True).start()
-        self.addCleanup(lambda: [srv.close(), *(c.close() for c in held)])
-        return f"http://127.0.0.1:{srv.getsockname()[1]}"
-
     def cancelled_fast(self, p, how):
         began = time.monotonic()
         if how == "cancel":
@@ -692,34 +611,25 @@ class Cancel(Base):
             self.send(p, id=3, method="shutdown", params={})
         else:
             p.stdin.close()
-        answer = self.collect(p)[0] if how == "cancel" else next(
-            json.loads(x) for x in p.stdout if x.startswith("{") and json.loads(x).get("id") == 2)
+        result = self.wait_msg(p, 2)
         self.assertLess(time.monotonic() - began, 1)
-        self.assertEqual(answer["error"]["code"], -32800)
+        self.assertEqual(result["error"]["code"], -32800)
         self.assertEqual(os.listdir(self.dir), [])
 
     def test_cancel_or_stdin_close_during_a_call_answers_within_a_second_and_leaves_nothing(self):
         for how in ("cancel", "stdin"):
-            for kind in ("block", "silent", "stall"):
-                with self.subTest(how=how, kind=kind):
-                    if kind == "block":
-                        s = self.server([None, {"block": True}])  # the second chunk's call hangs
-                        url = s.url
-                    else:
-                        url = self.silent(kind == "stall")
-                    text = " ".join(f"w{i}" for i in range(12_000)) if kind == "block" else "Hello"
-                    p = self.begin(url, {"file": self.doc("c.txt", text), "to": "French", "output": f"{how}{kind}.txt"})
-                    if kind == "block":
-                        s.wait_for(2)
-                    else:
-                        time.sleep(0.4)
-                    self.cancelled_fast(p, how)
+            with self.subTest(how=how):
+                s = self.llm([None, {"block": True}])  # the second chunk's call is never answered
+                text = " ".join(f"w{i}" for i in range(12_000))
+                p = self.begin(s, {"file": self.doc("c.txt", text), "to": "French", "output": f"{how}.txt"})
+                s.wait_for(2)
+                self.cancelled_fast(p, how)
 
     def test_the_manifest_matches_the_spec(self):
         m = tomllib.loads((PLUGIN / "plugin.toml").read_text())
         self.assertEqual((m["id"], m["api_version"]), ("dev.dock.translate", "2"))
-        self.assertEqual(m["capabilities"]["permissions"], ["network", "fs:read:in", "fs:write:cwd"])
-        self.assertEqual(m["capabilities"]["env"], ["DOCK_TRANSLATE_URL", "DOCK_TRANSLATE_MODEL", "DOCK_TRANSLATE_MAX_BYTES"])
+        self.assertEqual(m["capabilities"]["permissions"], ["llm", "fs:read:in", "fs:write:cwd"])
+        self.assertEqual(m["capabilities"]["env"], ["DOCK_TRANSLATE_MAX_BYTES"])
         [cmd] = m["commands"]
         self.assertIn(".md", m["description"] + cmd["summary"])
         self.assertIn(".md", cmd["summary"])

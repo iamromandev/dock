@@ -1,0 +1,25 @@
+kit = "dock_plugin"
+id = "dev.dock.llm"
+version = "0.1.0"
+api_version = "2"
+description = "Ask the local Ollama model: the one plugin that talks to Ollama"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network"]
+env = ["DOCK_LLM_URL", "DOCK_LLM_MODEL"]
+
+[[commands]]
+name = "chat"
+summary = "Ask the local Ollama model: chat --system <text> --text <text> [--model <name>] [--num-ctx <tokens>] [--format <json schema>] [--timeout <seconds>]"
+keywords = ["llm", "ollama", "chat", "model"]
+inputs = [
+  { name = "system", type = "string", required = true, flag = "--system" },
+  { name = "text", type = "string", required = true, flag = "--text" },
+  { name = "model", type = "string", flag = "--model" },
+  { name = "num_ctx", type = "int", flag = "--num-ctx" },
+  { name = "format", type = "string", flag = "--format" },
+  { name = "timeout", type = "int", flag = "--timeout" },
+]

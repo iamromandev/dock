@@ -1,54 +1,45 @@
-"""The brain plugin driven over its stdio protocol, against a local stand-in for the model's HTTP endpoint."""
+"""The brain plugin driven over its stdio protocol; the test driver answers its llm.chat requests."""
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import threading
-import time
+import tomllib
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BRAIN = Path(__file__).resolve().parent.parent / "main.py"
 FLOW = {"params": {}, "steps": [{"plugin": "dev.dock.dm", "command": "dm", "inputs": {"url": "http://x", "dir": "{work}"}}]}
 
 
-class Model:
-    """A local HTTP server that answers /api/chat with `reply` (status, body) after `delay` seconds."""
+def ok(content):
+    """An llm.chat result."""
+    return {"result": {"content": content, "done_reason": "stop", "prompt_tokens": 10, "answer_tokens": 5}}
 
-    def __init__(self, status=200, body=b"", delay=0.0):
+
+def refusal(message, code=-32000):
+    return {"error": {"code": code, "message": message}}
+
+
+class Llm:
+    """Answers the plugin's llm.chat requests with `reply` ({"block": True}: never)."""
+
+    def __init__(self, reply):
         self.requests: list[dict] = []
-        outer = self
+        self.reply = reply
+        self.cond = threading.Condition()
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                size = int(self.headers.get("Content-Length", 0))
-                outer.requests.append({"path": self.path, "body": json.loads(self.rfile.read(size))})
-                time.sleep(delay)
-                try:
-                    self.send_response(status)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                except OSError:
-                    pass
+    def reply_to(self, params):
+        with self.cond:
+            self.requests.append(params)
+            self.cond.notify_all()
+        return None if self.reply.get("block") else self.reply
 
-            def log_message(self, format, *args):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-
-
-def chat(content) -> bytes:
-    return json.dumps({"message": {"role": "assistant", "content": content}}).encode()
+    def wait_for_request(self):
+        with self.cond:
+            if not self.cond.wait_for(lambda: self.requests, 30):
+                raise AssertionError("no llm.chat request")
 
 
 class Brain(unittest.TestCase):
@@ -56,114 +47,160 @@ class Brain(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="dock-brain-"))
         self.catalog = self.dir / "catalog.json"
         self.catalog.write_text(json.dumps({"plugins": [{"id": "dev.dock.dm", "commands": []}]}), encoding="utf-8")
-        self.models: list[Model] = []
+        self.msgs: list[dict] = []
+        self.cond = threading.Condition()
+        self.procs: list[subprocess.Popen] = []
 
     def tearDown(self):
-        for m in self.models:
-            m.close()
+        for p in self.procs:
+            p.kill()
+            p.wait()
 
-    def model(self, **kw) -> Model:
-        m = Model(**kw)
-        self.models.append(m)
-        return m
+    def llm(self, reply) -> Llm:
+        return Llm(reply)
 
-    def start(self, url, model_name=None):
-        env = {**os.environ, "DOCK_BRAIN_URL": url}
-        env.pop("DOCK_BRAIN_MODEL", None)
-        if model_name:
-            env["DOCK_BRAIN_MODEL"] = model_name
-        return subprocess.Popen([sys.executable, str(BRAIN)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=env)
+    def start(self, llm):
+        p = subprocess.Popen([sys.executable, str(BRAIN)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        self.procs.append(p)
+        threading.Thread(target=self.pump, args=(p, llm), daemon=True).start()
+        return p
+
+    def pump(self, p, llm):
+        for line in p.stdout:
+            msg = json.loads(line) if line.startswith("{") else None
+            if msg and msg.get("method") == "llm.chat":
+                reply = llm.reply_to(msg["params"])
+                if reply is not None:
+                    self.send(p, id=msg["id"], **reply)
+                continue
+            with self.cond:
+                self.msgs.append(msg or {})
+                self.cond.notify_all()
+        with self.cond:
+            self.msgs.append({"eof": True})
+            self.cond.notify_all()
 
     @staticmethod
     def send(p, **msg):
-        p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
-        p.stdin.flush()
+        try:
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+            p.stdin.flush()
+        except OSError:
+            pass
 
-    def invoke(self, url, inputs=None, model_name=None):
-        """Returns (the invoke answer, the notifications seen before it)."""
-        p = self.start(url, model_name)
+    def answers(self, ident=2):
+        """Waits for the answer with `ident` (or the end of output) and returns the answers by id."""
+        with self.cond:
+            self.cond.wait_for(lambda: any(m.get("id") == ident or m.get("eof") for m in self.msgs), 30)
+            return {m["id"]: m for m in self.msgs if "id" in m}
+
+    def begin(self, llm, inputs=None):
+        p = self.start(llm)
         inputs = {"prompt": "get x", "catalog": str(self.catalog)} if inputs is None else inputs
         self.send(p, id=1, method="initialize", params={})
         self.send(p, id=2, method="invoke", params={"command": "plan", "args": [], "cwd": "/", "inputs": inputs})
-        self.send(p, id=3, method="shutdown", params={})
-        out, _ = p.communicate(timeout=30)
-        msgs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
-        return next(m for m in msgs if m.get("id") == 2), [m for m in msgs if "method" in m]
+        return p
 
-    def test_success_answers_with_the_flow_and_sends_the_catalog_and_prompt_to_the_model(self):
-        m = self.model(body=chat(json.dumps(FLOW)))
-        answer, _ = self.invoke(m.url, model_name="tiny:1b")
+    def invoke(self, llm, inputs=None):
+        """Returns (the invoke answer, the notifications seen before it)."""
+        p = self.begin(llm, inputs)
+        self.send(p, id=3, method="shutdown", params={})
+        self.answers(3)
+        p.communicate(timeout=30)
+        return self.answers()[2], [m for m in self.msgs if "method" in m]
+
+    def said(self, notes):
+        return " ".join(json.dumps(n["params"]) for n in notes)
+
+    def test_success_answers_with_the_flow_and_asks_llm_chat_with_the_flow_schema_the_catalog_and_the_prompt(self):
+        m = self.llm(ok(json.dumps(FLOW)))
+        answer, _ = self.invoke(m)
         self.assertEqual(answer["result"], {"exit_code": 0, "outputs": {}, "flow": FLOW})
-        req = m.requests[0]
-        self.assertEqual(req["path"], "/api/chat")
-        body = req["body"]
-        self.assertEqual((body["model"], body["stream"]), ("tiny:1b", False))
-        self.assertIn("steps", body["format"]["properties"])
-        text = json.dumps(body["messages"])
-        self.assertIn("get x", text)
-        self.assertIn("dev.dock.dm", text)
+        [req] = m.requests
+        self.assertIn("steps", req["format"]["properties"])
+        self.assertEqual(req["text"], "get x")
+        self.assertIn("dev.dock.dm", req["system"])
 
     def test_the_model_is_told_a_not_installed_plugin_may_be_used(self):
-        m = self.model(body=chat(json.dumps(FLOW)))
-        self.invoke(m.url)
-        system = next(x["content"] for x in m.requests[0]["body"]["messages"] if x["role"] == "system")
-        self.assertIn('"installed": false', system)
-        self.assertIn("dock installs it after the user approves", system)
+        m = self.llm(ok(json.dumps(FLOW)))
+        self.invoke(m)
+        self.assertIn('"installed": false', m.requests[0]["system"])
+        self.assertIn("dock installs it after the user approves", m.requests[0]["system"])
 
     def test_the_model_is_told_results_go_to_the_current_folder_and_work_is_scratch(self):
         # {work} is deleted after a successful run: a download put there is lost, and a step the request did not ask
         # for runs unseen with --yes
-        m = self.model(body=chat(json.dumps(FLOW)))
-        self.invoke(m.url)
-        system = next(x["content"] for x in m.requests[0]["body"]["messages"] if x["role"] == "system")
+        m = self.llm(ok(json.dumps(FLOW)))
+        self.invoke(m)
+        system = m.requests[0]["system"]
         self.assertIn("deleted", system)
         self.assertIn("current folder", system)
         self.assertNotIn("must go into {work}", system)
         self.assertIn("Do not add steps", system)
 
-    def test_unreachable_model_says_where_and_gives_no_flow(self):
-        dead = Model()
-        url = dead.url
-        dead.close()
-        answer, notes = self.invoke(url)
+    def test_a_failed_model_call_gives_no_flow_and_logs_the_llm_message(self):
+        answer, notes = self.invoke(self.llm(refusal("cannot reach Ollama at http://x")))
         self.assertEqual(answer["result"], {"exit_code": 1})
-        said = " ".join(json.dumps(n["params"]) for n in notes)
-        self.assertIn("cannot reach the model at " + url, said)
+        self.assertIn("cannot reach Ollama at http://x", self.said(notes))
 
     def test_a_reply_that_is_not_json_gives_no_flow(self):
-        m = self.model(body=chat("sure, here is your flow"))
-        answer, notes = self.invoke(m.url)
+        answer, notes = self.invoke(self.llm(ok("sure, here is your flow")))
         self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertIn("not JSON", " ".join(json.dumps(n["params"]) for n in notes))
-
-    def test_an_http_error_gives_no_flow(self):
-        m = self.model(status=404, body=b'{"error":"model not found"}')
-        answer, notes = self.invoke(m.url)
-        self.assertEqual(answer["result"], {"exit_code": 1})
-        self.assertIn("404", " ".join(json.dumps(n["params"]) for n in notes))
+        self.assertIn("not JSON", self.said(notes))
 
     def test_an_unreadable_catalog_gives_no_flow(self):
-        m = self.model(body=chat(json.dumps(FLOW)))
-        answer, _ = self.invoke(m.url, {"prompt": "x", "catalog": str(self.dir / "missing.json")})
+        m = self.llm(ok(json.dumps(FLOW)))
+        answer, _ = self.invoke(m, {"prompt": "x", "catalog": str(self.dir / "missing.json")})
         self.assertEqual(answer["result"], {"exit_code": 1})
         self.assertEqual(m.requests, [])
 
     def test_cancel_during_the_model_call_ends_with_32800(self):
-        m = self.model(body=chat(json.dumps(FLOW)), delay=5)
-        p = self.start(m.url)
-        self.send(p, id=1, method="initialize", params={})
-        self.send(p, id=2, method="invoke", params={"command": "plan", "args": [], "cwd": "/",
-                                                    "inputs": {"prompt": "x", "catalog": str(self.catalog)}})
-        for _ in range(100):
-            if m.requests:
-                break
-            time.sleep(0.05)
+        m = self.llm({"block": True})
+        p = self.begin(m)
+        m.wait_for_request()
         self.send(p, method="cancel", params={})
         self.send(p, id=3, method="shutdown", params={})
-        out, _ = p.communicate(timeout=3)
-        answers = {json.loads(x).get("id"): json.loads(x) for x in out.splitlines() if x.startswith("{")}
-        self.assertEqual(answers[2]["error"]["code"], -32800)
+        self.assertEqual(self.answers()[2]["error"]["code"], -32800)
+
+    def test_a_cancelled_llm_answer_or_stdin_closing_during_the_call_is_a_cancel(self):
+        p = self.begin(self.llm(refusal("cancelled", -32800)))
+        self.assertEqual(self.answers()[2]["error"]["code"], -32800)
+        p.stdin.close()
+        p.wait(timeout=10)
+        self.msgs.clear()
+        m = self.llm({"block": True})
+        p = self.begin(m)
+        m.wait_for_request()
+        p.stdin.close()
+        self.assertEqual(self.answers()[2]["error"]["code"], -32800)
+        self.assertEqual(p.wait(timeout=10), 0)
+
+    def test_messages_read_while_waiting_for_the_model_are_held_and_handled_in_order(self):
+        # bug caught: ask_model drops (or answers early) a stray answer, an invoke or a shutdown read while it waits
+        m = self.llm({"block": True})
+        p = self.begin(m)
+        m.wait_for_request()
+        self.send(p, id="zzz", result={})
+        self.send(p, id=4, method="invoke", params={"command": "nope", "inputs": {}})
+        self.send(p, id=5, method="shutdown", params={})
+        self.send(p, id="b1", **ok(json.dumps(FLOW)))
+        got = self.answers(5)
+        self.assertEqual(got[2]["result"]["flow"], FLOW)
+        self.assertEqual(got[4]["error"]["code"], -32601)
+        self.assertEqual([x["id"] for x in self.msgs if "id" in x], [1, 2, 4, 5])
+
+    def test_a_cancel_with_nothing_running_is_ignored_and_the_next_invoke_works(self):
+        # bug caught: a stale cancel kills the next invoke
+        p = self.start(self.llm(ok(json.dumps(FLOW))))
+        self.send(p, method="cancel", params={})
+        self.send(p, id=2, method="invoke", params={"command": "plan", "inputs": {"prompt": "x", "catalog": str(self.catalog)}})
+        self.assertEqual(self.answers()[2]["result"]["flow"], FLOW)
+
+    def test_the_manifest_asks_for_llm_only(self):
+        m = tomllib.loads((BRAIN.parent / "plugin.toml").read_text(encoding="utf-8"))
+        self.assertEqual(m["capabilities"]["permissions"], ["llm"])
+        self.assertEqual(m["capabilities"].get("env", []), [])
 
 
 if __name__ == "__main__":

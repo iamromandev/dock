@@ -30,7 +30,45 @@ class Cancelled(KeyboardInterrupt):
     """`Session.cancel()` reached a host that is waiting: it ends the wait exactly as Ctrl-C does."""
 
 
+class Deferred:
+    """The answer to a plugin's request that comes later (llm.chat): a handler returns one, and the process sends
+    {"result"} or {"error"} once it is resolved or failed. Done once; later calls do nothing. Thread-safe."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._reply: dict | None = None
+        self._callbacks: list[Callable[[dict], None]] = []
+
+    @property
+    def done(self) -> bool:
+        return self._reply is not None
+
+    def resolve(self, result) -> None:
+        self._finish({"result": result})
+
+    def fail(self, code: int, message: str) -> None:
+        self._finish({"error": {"code": code, "message": message}})
+
+    def _finish(self, reply: dict) -> None:
+        with self._lock:
+            if self._reply is not None:
+                return
+            self._reply, callbacks, self._callbacks = reply, self._callbacks, []
+        for callback in callbacks:
+            callback(reply)
+
+    def on_done(self, callback: Callable[[dict], None]) -> None:
+        """Call `callback(reply)` when done: now, if it is already."""
+        with self._lock:
+            if self._reply is None:
+                self._callbacks.append(callback)
+                return
+            reply = self._reply
+        callback(reply)
+
+
 LOG_TEXT_MAX = 120
+REQUESTS_ONLY = {"llm.chat"}  # sent without an id, it is ignored: nobody could take its answer
 
 
 def _printable(name) -> str:
@@ -69,17 +107,27 @@ class Hub:
             if self.waiting and msg > self.floor:
                 raise Cancelled
             return True
+        if kind == "call":  # work the host queued for itself (LlmBroker): done here, on the thread that pumps
+            msg()
+            return True
         if kind == "eof":
             proc.exited = True
+            proc.gone()
         elif proc.forgotten:
             pass  # the host already stopped it; nobody waits for what it said
         elif kind == "junk":
             proc._log.write(f"[non-protocol stdout] {msg}\n")
         elif "method" in msg:
             proc._handle_incoming(msg)  # may itself wait (e.g. prompt_user, for the user): re-entrant by design
+        elif isinstance(msg.get("id"), bool) or not isinstance(msg.get("id"), int):  # our requests' ids are ints
+            proc._log.write("[reply with an id the host never sent]\n")
         else:
             proc.pending.discard(msg.get("id"))
-            self.replies[(proc, msg.get("id"))] = msg  # ours, or someone else's: picked up by its waiter
+            callback = proc.on_reply.pop(msg.get("id"), None)
+            if callback is not None:  # a request nobody waits for in wait_for (LlmBroker's invoke)
+                callback(msg)
+            else:
+                self.replies[(proc, msg.get("id"))] = msg  # ours, or someone else's: picked up by its waiter
         return True
 
 
@@ -97,6 +145,10 @@ class PluginProcess:
         self.exited = False
         self.forgotten = False          # the session dropped it: its late messages are ignored
         self.pending: set[int] = set()  # ids of requests sent and not yet answered
+        self.on_reply: dict[int, Callable[[dict], None]] = {}  # request id -> who takes its reply instead of wait_for
+        self.on_gone: Callable[[PluginProcess], None] | None = None  # told once, when it exits or is stopped
+        self._gone_told = False
+        self.name: str | None = None    # the name its initialize answered (the dock_plugin kit's bar id)
         self._ids = itertools.count(1)
         # Everything for the plugin's stdin goes through this queue to one writer thread, so a plugin that stops
         # reading can block that thread only: the hub (cancel, shutdown, replies) just queues and carries on.
@@ -315,6 +367,9 @@ class PluginProcess:
         method, params, msg_id = msg["method"], msg.get("params") or {}, msg.get("id")
         handler = self.handlers.get(method)
         if msg_id is None:  # notification
+            if method in REQUESTS_ONLY:
+                self._log.write(f"[{method} without an id] ignored\n")
+                return
             if handler is None:
                 self._log.write(f"[unknown notification] {_printable(method)}\n")
                 return
@@ -328,6 +383,9 @@ class PluginProcess:
             except Exception as e:  # nothing a plugin sends may take the host down
                 self._log.write(f"[invalid {_printable(method)}] {type(e).__name__}\n")  # not {e}: a plugin shapes it
             return
+        if isinstance(msg_id, bool) or not isinstance(msg_id, (str, int)):
+            self._send({"id": None, "error": {"code": -32600, "message": "the id must be a string or an integer"}})
+            return
         if handler is None:
             self._send({"id": msg_id, "error": {"code": -32601, "message": f"host has no '{method}'"}})
             return
@@ -335,7 +393,27 @@ class PluginProcess:
             self._send({"id": msg_id, "error": {"code": -32602, "message": "params must be an object"}})
             return
         try:
-            self._send({"id": msg_id, "result": handler(params)})
+            result = handler(params)
+            if isinstance(result, Deferred):  # answered once it is done, if this plugin is still there then
+                result.on_done(lambda reply: self._answer_later(msg_id, reply))
+                return
+            self._send({"id": msg_id, "result": result})
         except Exception as e:  # report any host-side failure to the plugin
             code = e.code if isinstance(e, PluginError) else -32000
             self._send({"id": msg_id, "error": {"code": code, "message": str(e)}})
+
+    def _answer_later(self, msg_id, reply: dict) -> None:
+        if self.exited or self.forgotten or not self.proc:
+            return
+        try:
+            self._send({"id": msg_id, **reply})
+        except PluginError:
+            pass  # it stopped reading or is stopping: nobody to answer
+
+    def gone(self) -> None:
+        """It exited or the session stopped it: tell on_gone, once."""
+        if self._gone_told:
+            return
+        self._gone_told = True
+        if self.on_gone is not None:
+            self.on_gone(self)

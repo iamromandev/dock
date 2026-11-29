@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -79,3 +80,24 @@ def run_invoke(s: PluginSession, fixture: Path) -> dict:
     s.step = "invoke"
     s.areas.reset()
     return _expect(s, "invoke", s.request("invoke", params), "invoke_result")
+
+
+def llm_chat_through(llm: PluginSession) -> Callable[[dict], dict]:
+    """An llm.chat answerer that routes each request to a running dev.dock.llm, as the host does: its chat result,
+    or error -32000 with its error log's message when chat answers exit_code 1."""
+
+    def answer(params: dict) -> dict:
+        inputs = dict(params)
+        if isinstance(inputs.get("format"), dict):
+            inputs["format"] = json.dumps(inputs["format"])  # the llm's format input is a JSON string
+        llm.step = "llm.chat"
+        llm.errors.clear()
+        resp = _expect(llm, "llm.chat", llm.request("invoke", {"command": "chat", "inputs": inputs, "cwd": "/tmp"},
+                                                    timeout=30), "invoke_result")
+        if "error" in resp:
+            return {"error": resp["error"]}
+        if resp["result"]["exit_code"] == 0:
+            return {"result": resp["result"].get("outputs", {})}
+        return {"error": {"code": -32000, "message": llm.errors[-1] if llm.errors else "the llm plugin failed"}}
+
+    return answer

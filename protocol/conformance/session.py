@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .checks import CheckFailed
@@ -35,6 +36,10 @@ class PluginSession:
         self._reader_done = False
         self._next_id = 0
         self.areas = Areas()
+        self.errors: list[str] = []  # the messages of its error log lines, in order
+        # Answers an llm.chat request: params -> {"result": ...} or {"error": ...}. None: -32601, as for a plugin
+        # without the llm permission.
+        self.llm: Callable[[dict], dict] | None = None
         self._lines: queue.Queue = queue.Queue(maxsize=MAX_LINES)
         tag = build(rt, plugin_dir)
         self.data_dir = tempfile.mkdtemp(prefix="dock-conformance-")
@@ -162,12 +167,17 @@ class PluginSession:
             errors = check_form(msg["params"])
             if errors:
                 raise self.fail(self.step, "; ".join(errors), line)
+        if msg.get("method") == "log" and msg["params"].get("level") == "error":
+            self.errors.append(str(msg["params"].get("message")))
         if "method" in msg and "id" not in msg:
             problem = self.areas.see(msg)
             if problem:
                 raise self.fail(self.step, problem, line)
-        if "method" in msg and "id" in msg:  # a prompt_user or form request
-            # validate() only lets those two through, so there is nothing else to refuse
+        if msg.get("method") == "llm.chat":
+            answer = self.llm(msg["params"]) if self.llm else {"error": {"code": -32601, "message": "no llm.chat"}}
+            self._send({"jsonrpc": "2.0", "id": msg["id"], **answer})
+        elif "method" in msg and "id" in msg:  # a prompt_user or form request
+            # validate() lets only these through, so there is nothing else to refuse
             self._reply(msg["id"], {"eof": True}, msg["method"])
         return msg
 

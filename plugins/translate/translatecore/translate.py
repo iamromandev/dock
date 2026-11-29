@@ -15,8 +15,6 @@ def translate_text(text, to, source, ask, tick):
     tick(0, len(parts))
     for part in parts:
         answer = ask(system, part).strip()
-        if not answer:
-            raise Failure("Ollama sent an empty answer")
         out.append(answer)
         tick(len(out), len(parts))
     return "\n\n".join(out), len(parts)
@@ -39,8 +37,6 @@ def translate_markdown(text, to, source, ask, tick):
         indent = part[:len(part) - len(part.lstrip())]
         for attempt in (1, 2):
             answer = ask(system, part).strip()
-            if not answer:
-                raise Failure("Ollama sent an empty answer")
             try:
                 out.append(markdown.unmask(indent + answer, spans, expected, eol))
                 break

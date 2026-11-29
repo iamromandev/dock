@@ -406,7 +406,7 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
             shutil.rmtree(work, ignore_errors=True)  # no step ran: it only held catalog.json
             _err(f"dock: do: brain could not make a flow: {uimsg.sanitize(str(e))}")
             return 1
-        _stop_brain(session)  # it has network and the work mount: not while the steps run
+        _stop_brain(session)  # it has the llm permission and the work mount: not while the steps run
         missing = _missing(f, store)
         with contextlib.ExitStack() as stack:  # the staged copies live until the install is done
             try:

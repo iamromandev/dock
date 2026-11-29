@@ -24,7 +24,7 @@ tasks:
     deps: ["install"]
     inputs: ["@group(sources)", "@group(configs)", "tests/**/*"]
   test:
-    # The Ollama server is a local stand-in HTTP server: no container runtime or GPU needed.
+    # The test driver answers llm.chat itself: no container runtime, GPU or llm plugin needed.
     command: "uv run pytest"
     deps: ["install"]
     inputs: ["@group(sources)", "@group(configs)", "tests/**/*"]

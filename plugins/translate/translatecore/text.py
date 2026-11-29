@@ -5,7 +5,7 @@ import re
 from dock_plugin.cancel import Failure
 
 LIMIT = 12_000  # characters of text sent in one call
-BUDGET = 3_000  # estimated tokens of text sent in one call (the model's context is client.NUM_CTX)
+BUDGET = 3_000  # estimated tokens of text sent in one call (the model's context is run.NUM_CTX)
 
 
 def decode(raw):

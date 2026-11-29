@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "x1",
+  "method": "llm.chat",
+  "params": {
+    "system": "Translate to German.",
+    "text": "Hello",
+    "format": "{}"
+  }
+}

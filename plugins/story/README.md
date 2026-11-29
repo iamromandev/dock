@@ -1,6 +1,6 @@
 # dev.dock.story
 
-Writes a text story from a prompt with a local Ollama model and saves it as a new Markdown file in the current folder. Text only. Python standard library only.
+Writes a text story from a prompt with a local Ollama model (through `dev.dock.llm`) and saves it as a new Markdown file in the current folder. Text only. Python standard library only, plus the kit.
 
 ## Use
 
@@ -19,15 +19,12 @@ Errors: an invalid prompt or wrong input types are JSON-RPC errors (`-32602`). A
 
 ## Setup
 
-Run Ollama on the host and pull the model once: `ollama pull qwen2.5:7b`.
+The model call goes through the `dev.dock.llm` plugin, which must be installed (`dock plugin install plugins/llm`) and is configured with `DOCK_LLM_URL` and `DOCK_LLM_MODEL` (see its README). Run Ollama on the host and pull the model once: `ollama pull qwen2.5:7b`.
 
-| Env var | Default |
-|---|---|
-| `DOCK_STORY_URL` | `http://host.docker.internal:11434` |
-| `DOCK_STORY_MODEL` | `qwen2.5:7b` |
+Breaking change: `DOCK_STORY_URL`, `DOCK_STORY_MODEL` and `DOCK_STORY_TIMEOUT` are gone; set `DOCK_LLM_URL` and `DOCK_LLM_MODEL` instead. The story is no longer streamed: the progress bar is a "writing" bar with no percentage, and a story cut off at the model's length limit now fails instead of being saved with a warning. Story no longer sends `num_predict` (it was twice the requested length), so a runaway answer is not capped by length: it runs until the context fills or llm's 600 s default timeout.
 
-Permissions: `network`, `fs:write:cwd`.
+Permissions: `llm` (no network), `fs:write:cwd`.
 
 ## Develop
 
-`make story-test`, `make story-check-ci` (tests use a local stand-in Ollama server; no Docker or model needed).
+`make story-test`, `make story-check-ci` (the test driver answers `llm.chat`; no Docker, Ollama or llm plugin needed).

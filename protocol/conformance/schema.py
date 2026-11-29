@@ -22,7 +22,7 @@ _registry = Registry().with_resources(
 
 # message name -> schema file; common.json only holds shared definitions.
 MESSAGES = sorted(p.stem for p in SCHEMA_DIR.glob("*.json") if p.stem != "common")
-PLUGIN_METHODS = {"output", "log", "bar", "table", "panel", "clear", "prompt_user", "form"}
+PLUGIN_METHODS = {"output", "log", "bar", "table", "panel", "clear", "prompt_user", "form", "llm.chat"}
 _validators: dict[str, Validator] = {}
 
 

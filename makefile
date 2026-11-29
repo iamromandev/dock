@@ -18,6 +18,7 @@ UV := uv
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
+	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugin-kit-install plugin-kit-check plugin-kit-check-ci plugin-kit-test plugin-kit-clean
 
 ## repo setup
@@ -27,7 +28,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install plugin-kit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install llm:install plugin-kit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -92,7 +93,7 @@ brain-check: # Lint + typecheck the brain (fixes what ruff can)
 brain-check-ci: # Lint + typecheck the brain without fixing anything. For CI.
 	$(MOON) run brain:check-ci
 
-brain-test: # Run the brain's tests (a local stand-in model server; no Docker or model needed)
+brain-test: # Run the brain's tests (the test driver answers llm.chat; no Docker, model or llm plugin needed)
 	$(MOON) run brain:test
 
 brain-clean: # Remove the brain's Python caches
@@ -124,7 +125,7 @@ story-check: # Lint + typecheck the story plugin (fixes what ruff can)
 story-check-ci: # Lint + typecheck the story plugin without fixing anything. For CI.
 	$(MOON) run story:check-ci
 
-story-test: # Run the story plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+story-test: # Run the story plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run story:test
 
 story-clean: # Remove the story plugin's Python caches
@@ -191,7 +192,7 @@ summarize-check: # Lint + typecheck the summarize plugin (fixes what ruff can)
 summarize-check-ci: # Lint + typecheck the summarize plugin without fixing anything. For CI.
 	$(MOON) run summarize:check-ci
 
-summarize-test: # Run the summarize plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+summarize-test: # Run the summarize plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run summarize:test
 
 summarize-clean: # Remove the summarize plugin's Python caches
@@ -207,11 +208,27 @@ translate-check: # Lint + typecheck the translate plugin (fixes what ruff can)
 translate-check-ci: # Lint + typecheck the translate plugin without fixing anything. For CI.
 	$(MOON) run translate:check-ci
 
-translate-test: # Run the translate plugin's tests (a local stand-in Ollama server; no Docker or GPU needed)
+translate-test: # Run the translate plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
 	$(MOON) run translate:test
 
 translate-clean: # Remove the translate plugin's Python caches
 	$(MOON) run translate:clean
+
+## llm - delegates to plugins/llm/moon.yml
+llm-install: # Install the llm plugin's dev tools
+	$(MOON) run llm:install
+
+llm-check: # Lint + typecheck the llm plugin (fixes what ruff can)
+	$(MOON) run llm:check
+
+llm-check-ci: # Lint + typecheck the llm plugin without fixing anything. For CI.
+	$(MOON) run llm:check-ci
+
+llm-test: # Run the llm plugin's tests (the test driver answers llm.chat; no Docker, GPU or llm plugin needed)
+	$(MOON) run llm:test
+
+llm-clean: # Remove the llm plugin's Python caches
+	$(MOON) run llm:clean
 
 # help
 help:
