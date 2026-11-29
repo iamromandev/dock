@@ -1,0 +1,22 @@
+id = "dev.dock.translate"
+version = "0.1.0"
+api_version = "2"
+description = "Translate a text, Markdown or subtitle file with a local Ollama model"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_TRANSLATE_URL", "DOCK_TRANSLATE_MODEL", "DOCK_TRANSLATE_MAX_BYTES"]
+
+[[commands]]
+name = "translate"
+summary = "Translate a .txt, .md, .srt or .vtt file into another language (new file in the current folder): translate <file> --to <language> [--from <language>] [-o name]"
+keywords = ["translate", "translation", "subtitles", "language", "subs", "localize"]
+inputs = [
+  { name = "file", type = "string", required = true },
+  { name = "to", type = "string", required = true, flag = "--to" },
+  { name = "from", type = "string", flag = "--from" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

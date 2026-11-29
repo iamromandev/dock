@@ -6,3 +6,4 @@ story
 image
 narrate
 extract
+translate
