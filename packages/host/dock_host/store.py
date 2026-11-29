@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from dock_host import catalog, isolation
+from dock_host import catalog, isolation, kit
 from dock_host.manifest import Manifest, ManifestError, NotAContainerPlugin, check_removed_tables
 from dock_host.notice import default_notice
 
@@ -58,6 +58,16 @@ def _copy_plugin(root: Path, dest: Path) -> None:
     shutil.copytree(root, dest, ignore=_IGNORE, symlinks=True)
 
 
+def _refuse_own_kit(manifest: Manifest, allow_copy: bool = False) -> None:
+    """A plugin that declares the kit must not ship one: dock adds it, so the two cannot drift.
+
+    allow_copy: a staged copy already holds the kit dock added; that exact copy is accepted.
+    """
+    own = manifest.root / kit.KIT
+    if manifest.kit and os.path.lexists(own) and not (allow_copy and kit.is_kit_copy(own)):
+        raise ManifestError(f"{own}: remove it; dock adds the kit when it installs the plugin")
+
+
 @contextmanager
 def staged(src: Path) -> Iterator[Path]:
     """A private copy of the plugin folder `src`, removed on exit.
@@ -65,11 +75,15 @@ def staged(src: Path) -> Iterator[Path]:
     What the user approves is read from the copy and installed from the copy, so a change to `src` in between
     cannot add anything. The copy lives outside $DOCK_HOME: a declined install leaves the store untouched.
     """
-    root = Manifest.load(src).root  # the same errors as an install: no manifest, a broken one
+    manifest = Manifest.load(src)  # the same errors as an install: no manifest, a broken one
+    root = manifest.root
+    _refuse_own_kit(manifest)
     stage = Path(tempfile.mkdtemp(prefix="dock-stage-"))  # mode 0700
     try:
         copy = stage / "plugin"
         _copy_plugin(root, copy)
+        if manifest.kit:
+            kit.add_kit(copy)  # what is approved and built is what is installed
         yield copy
     finally:
         _make_writable(stage)  # a read-only plugin file or folder would stop the removal
@@ -121,11 +135,32 @@ class Store:
     def install(self, src: Path) -> Manifest:
         manifest = Manifest.load(src)
         dest = child(child(self.plugin_dir, manifest.id, "plugin id"), manifest.version, "plugin version")
-        _refuse_escaping_symlinks(manifest.root, _IGNORE)  # before anything is replaced
-        if dest.exists():
-            _make_writable(dest)  # an old install may have left the folder read-only
-            shutil.rmtree(dest)
-        _copy_plugin(manifest.root, dest)
+        _refuse_own_kit(manifest, allow_copy=True)  # before anything is replaced
+        _refuse_escaping_symlinks(manifest.root, _IGNORE)
+        plugin_root = dest.parent
+        if plugin_root.is_symlink():
+            raise ManifestError(f"{plugin_root} is a symlink; not installing through it")
+        plugin_root.mkdir(parents=True, exist_ok=True)
+        # Copy, then swap, in a private hidden folder beside dest (versions cannot start with "."): a failure
+        # leaves the old install as it was, and a link at dest is moved aside, never followed.
+        stage = Path(tempfile.mkdtemp(dir=plugin_root, prefix=".new-"))
+        try:
+            new, old = stage / "new", stage / "old"
+            _copy_plugin(manifest.root, new)
+            if Manifest.load(new).kit and not os.path.lexists(new / kit.KIT):
+                kit.add_kit(new)
+            moved = os.path.lexists(dest)
+            if moved:
+                dest.rename(old)
+            try:
+                new.rename(dest)
+            except BaseException:
+                if moved:
+                    old.rename(dest)
+                raise
+        finally:
+            _make_writable(stage)  # a read-only old install would stop the removal
+            shutil.rmtree(stage, ignore_errors=True)  # never follows a link
         installed = Manifest.load(dest)
 
         idx = self.index()

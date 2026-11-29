@@ -7,7 +7,7 @@ fileGroups:
   sources: ["schema/**/*", "fixtures/**/*", "conformance/**/*"]
   configs: ["pyproject.toml", "uv.lock", "ruff.toml"]
   # The suite builds and runs every plugin's image, so a plugin change must rerun it.
-  plugins: ["/plugins/**/*"]
+  plugins: ["/plugins/**/*", "/packages/plugin-kit/dock_plugin/**/*"]
 
 tasks:
   # python tools (uv)
