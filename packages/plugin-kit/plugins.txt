@@ -4,3 +4,4 @@ transcribe
 summarize
 story
 image
+narrate
