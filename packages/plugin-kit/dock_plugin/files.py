@@ -96,7 +96,7 @@ class Outputs:
         self.parts.append(part)
         try:
             with os.fdopen(fd, "wb") as fh:
-                fh.write(text.encode("utf-8"))
+                fh.write(text if isinstance(text, bytes) else text.encode("utf-8"))
             os.link(part, path)
         except FileExistsError:
             raise Failure(f"{name} already exists") from None
