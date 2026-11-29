@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from dock_host import catalog, flow
-from src import flow_cli, paths
+from src import flow as cli_flow
+from src import paths
 from src.main import main
 
 from dock_host.inputs import InputSpec
@@ -42,7 +43,7 @@ class FlowCli(unittest.TestCase):
 
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = flow_cli.cmd_flow(
+            code = cli_flow.cmd_flow(
                 make_store(self.home),
                 args,
                 runner=self.runner if runner == "default" else runner,
@@ -63,7 +64,7 @@ class FlowCli(unittest.TestCase):
         store.dirs = paths.Dirs(None, Path.home() / "o", "--out", "--out")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            flow_cli.cmd_flow(store, ["check", str(self.file)], cwd=self.dir)
+            cli_flow.cmd_flow(store, ["check", str(self.file)], cwd=self.dir)
         self.assertIn("fs:write:cwd → ~/o", out.getvalue())
 
     def test_in_ignored_is_said_once_when_no_step_reads_it(self):
@@ -77,7 +78,7 @@ class FlowCli(unittest.TestCase):
                 self.runner = Recorder({"exit_code": 0, "outputs": {"files": ["/w/a.zip"]}}, {"exit_code": 0})
                 err = io.StringIO()
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-                    flow_cli.cmd_flow(
+                    cli_flow.cmd_flow(
                         store,
                         self.run_args("url=u", "--yes"),
                         runner=self.runner,
@@ -117,8 +118,8 @@ class FlowCli(unittest.TestCase):
                 pass
 
         with (
-            mock.patch.object(flow_cli, "Session", FakeSession),
-            mock.patch.object(flow_cli.isolation, "sweep"),
+            mock.patch.object(cli_flow, "Session", FakeSession),
+            mock.patch.object(cli_flow.isolation, "sweep"),
         ):
             code, _, err, _ = self.go(self.run_args("url=u", "--yes", "--keep"), runner=None)
         self.assertEqual(code, 0)
@@ -153,7 +154,7 @@ class FlowCli(unittest.TestCase):
         (self.dir / "orig.flow.toml").symlink_to(dest)
         answers = ["s\n", "n\n"]
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            flow_cli.cmd_flow(
+            cli_flow.cmd_flow(
                 make_store(),
                 ["run", str(src_file), "url=u"],
                 runner=self.runner,
@@ -171,7 +172,7 @@ class FlowCli(unittest.TestCase):
                 self.assertIn("flow interrupted at step 1", err)
                 self.assertNotIn("flow failed", err)
         with self.subTest("cancel between steps"):  # bug: a cancel() between two steps is lost and the rest runs
-            f = flow_cli._load(self.file)
+            f = cli_flow._load(self.file)
             cancelled, calls = [], []
 
             def step_one_then_cancel(plugin_id, command, inputs):
@@ -234,7 +235,7 @@ class Do(unittest.TestCase):
         answers = list(answers)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = flow_cli.cmd_do(
+            code = cli_flow.cmd_do(
                 self.store,
                 args,
                 runner=self.runner,
@@ -357,7 +358,7 @@ class Available(unittest.TestCase):
 
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = flow_cli.cmd_do(
+            code = cli_flow.cmd_do(
                 self.store, args, runner=self.runner, interactive=interactive, ask=ask, cwd=self.dir
             )
         return code, out.getvalue(), err.getvalue()
@@ -448,7 +449,7 @@ class RealStoreInstall(unittest.TestCase):
         self.runner = Recorder({"exit_code": 0, "flow": DM_PLAN}, *steps)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = flow_cli.cmd_do(
+            code = cli_flow.cmd_do(
                 self.store, args, runner=self.runner, interactive=True, ask=ask, cwd=self.dir
             )
         return code, err.getvalue()
