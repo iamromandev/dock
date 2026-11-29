@@ -32,7 +32,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
 │  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
 │  ├─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
-│  └─ llm/         the only plugin that talks to Ollama: one chat call (moon project `llm`)
+│  └─ llm/         the only plugin that talks to Ollama: one chat call that story, brain, summarize and translate reach through the host's `llm.chat` (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
 
@@ -110,10 +110,11 @@ inputs = { file = "{steps.1.files[0]}" }
 (`y`, `N`, or `s` to save it as `plan.flow.toml`), the same way as `dock flow run`. Flags: `--yes`, `--keep`. A request that starts with `-` goes after `--`: `dock do -- "-5 degrees"`.
 
 - Install the brain once: `dock plugin install plugins/brain`.
+- Install the llm plugin too, which does the model calls: `dock plugin install plugins/llm`. The brain itself has no network.
 - It needs a local [Ollama](https://ollama.com) with a model pulled (default `qwen2.5:7b`).
-- `DOCK_BRAIN_URL` sets the endpoint (default `http://host.docker.internal:11434`) and `DOCK_BRAIN_MODEL` the
-  model. Both are read from your environment.
-- On Linux, or with podman, `host.docker.internal` may not resolve inside the container: set `DOCK_BRAIN_URL` to an
+- `DOCK_LLM_URL` sets the endpoint (default `http://host.docker.internal:11434`) and `DOCK_LLM_MODEL` the
+  model. Both are read from your environment. `DOCK_BRAIN_URL` and `DOCK_BRAIN_MODEL` no longer exist.
+- On Linux, or with podman, `host.docker.internal` may not resolve inside the container: set `DOCK_LLM_URL` to an
   address that does (for example the host's LAN address).
 - The brain sees only the catalog of your installed plugins (ids, descriptions, commands, inputs), never your files.
 

@@ -1,18 +1,13 @@
-"""brain plugin for dock: turns a request into a flow with a local Ollama model (stdlib only).
+"""brain plugin for dock: turns a request into a flow with a local Ollama model, asked through the host's llm.chat (stdlib only).
 JSON-RPC 2.0, one JSON object per line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
 import json
-import os
 import queue
 import sys
 import threading
-import urllib.error
-import urllib.request
 
-DEFAULT_URL = "http://host.docker.internal:11434"
-DEFAULT_MODEL = "qwen2.5:7b"
-TIMEOUT = 120  # seconds for the model call
+TIMEOUT = 120  # seconds for the model call (llm.chat's timeout)
 MAX_STEPS = 16
 
 
@@ -31,7 +26,11 @@ class PlanError(Exception):
 
 
 inbox: queue.Queue = queue.Queue()
+held: list = []  # messages read while waiting for an llm.chat answer, for the main loop to handle next
+request_count = 0
 cancelled = threading.Event()
+state_lock = threading.Lock()
+pending = 0  # invokes read from stdin and not yet finished; guarded by state_lock. A cancel with none is ignored.
 
 VALUE = {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "boolean"}]}
 FLOW_SCHEMA = {
@@ -107,40 +106,39 @@ def read_catalog(path):
         raise PlanError(f"cannot read the catalog {path}: {e}") from e
 
 
-def ask_model(prompt, catalog, result):
-    """Runs in a thread: puts ("flow", obj) or ("error", text) into `result`."""
-    base = (os.environ.get("DOCK_BRAIN_URL") or DEFAULT_URL).rstrip("/")
-    model = os.environ.get("DOCK_BRAIN_MODEL") or DEFAULT_MODEL
-    body = {
-        "model": model,
-        "stream": False,
-        "format": FLOW_SCHEMA,
-        "messages": [
-            {"role": "system", "content": SYSTEM + json.dumps(catalog, indent=1)},
-            {"role": "user", "content": prompt},
-        ],
-    }
-    req = urllib.request.Request(base + "/api/chat", data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
+def ask_model(prompt, catalog):
+    """One llm.chat request to the host, waiting for its answer. Returns the flow, or raises PlanError (told to the
+    user) or Cancelled. The answer is the only message read here; others wait in `held` for the main loop."""
+    global request_count
+    request_count += 1
+    req_id = f"b{request_count}"
+    send({"id": req_id, "method": "llm.chat", "params": {"system": SYSTEM + json.dumps(catalog, indent=1),
+                                                           "text": prompt, "format": FLOW_SCHEMA, "timeout": TIMEOUT}})
+    while True:
+        if cancelled.is_set():
+            raise Cancelled()
+        try:
+            msg = inbox.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if msg is None:  # stdin closed: the main loop must stop too
+            held.append(None)
+            raise Cancelled()
+        if msg.get("id") != req_id or msg.get("method"):
+            held.append(msg)
+            continue
+        break
+    error = msg.get("error")
+    if error is not None:
+        code = error.get("code") if isinstance(error, dict) else None
+        if code == -32800:
+            raise Cancelled()
+        text = error.get("message") if isinstance(error, dict) else error
+        raise PlanError(str(text)[:500])
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            reply = json.loads(resp.read())
-        content = reply["message"]["content"]
-    except urllib.error.HTTPError as e:
-        result.put(("error", f"the model at {base} answered HTTP {e.code} for model {model}"))
-        return
-    except (OSError, urllib.error.URLError) as e:
-        result.put(("error", f"cannot reach the model at {base}: {getattr(e, 'reason', e)}"))
-        return
+        return json.loads(msg["result"]["content"])
     except (ValueError, KeyError, TypeError):
-        result.put(("error", f"the model at {base} sent an answer that is not a chat reply"))
-        return
-    try:
-        flow = json.loads(content)
-    except (ValueError, TypeError):
-        result.put(("error", "the model's answer is not JSON"))
-        return
-    result.put(("flow", flow))
+        raise PlanError("the model's answer is not JSON") from None
 
 
 def plan(inputs):
@@ -148,27 +146,15 @@ def plan(inputs):
     if not isinstance(prompt, str) or not isinstance(catalog_path, str):
         raise Failure("plan needs the inputs prompt and catalog", -32602)
     try:
-        catalog = read_catalog(catalog_path)
+        flow = ask_model(prompt, read_catalog(catalog_path))
     except PlanError as e:
         say_error(str(e))
         return {"exit_code": 1}
-    result: queue.Queue = queue.Queue()
-    threading.Thread(target=ask_model, args=(prompt, catalog, result), daemon=True).start()
-    while True:
-        if cancelled.is_set():
-            raise Cancelled()
-        try:
-            kind, value = result.get(timeout=0.1)
-            break
-        except queue.Empty:
-            pass
-    if kind == "error":
-        say_error(value)
-        return {"exit_code": 1}
-    return {"exit_code": 0, "outputs": {}, "flow": value}
+    return {"exit_code": 0, "outputs": {}, "flow": flow}
 
 
 def handle(msg):
+    global pending
     method, msg_id, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
     if method is None or msg_id is None:
         return False
@@ -178,7 +164,6 @@ def handle(msg):
         elif method == "invoke":
             if params.get("command") != "plan":
                 raise Failure(f"unknown command {params.get('command')}", -32601)
-            cancelled.clear()
             result = plan(params.get("inputs") or {})
         elif method == "shutdown":
             send({"id": msg_id, "result": {}})
@@ -190,10 +175,16 @@ def handle(msg):
         send({"id": msg_id, "error": {"code": -32800, "message": "cancelled"}})
     except Failure as e:
         send({"id": msg_id, "error": {"code": e.code, "message": str(e)}})
+    finally:
+        if method == "invoke":
+            with state_lock:
+                pending -= 1
+                cancelled.clear()
     return False
 
 
 def read_stdin():
+    global pending
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -202,14 +193,19 @@ def read_stdin():
         except json.JSONDecodeError:
             continue
         if msg.get("method") == "cancel":
-            cancelled.set()  # seen at once, even while the model call is busy
+            with state_lock:
+                if pending:  # a cancel with nothing pending or running is ignored
+                    cancelled.set()  # seen at once, even while the model call is busy
             continue
+        if msg.get("method") == "invoke" and msg.get("id") is not None:
+            with state_lock:
+                pending += 1
         inbox.put(msg)
     inbox.put(None)
 
 
 threading.Thread(target=read_stdin, daemon=True).start()
 while True:
-    message = inbox.get()
+    message = held.pop(0) if held else inbox.get()
     if message is None or handle(message):
         break

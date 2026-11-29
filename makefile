@@ -93,7 +93,7 @@ brain-check: # Lint + typecheck the brain (fixes what ruff can)
 brain-check-ci: # Lint + typecheck the brain without fixing anything. For CI.
 	$(MOON) run brain:check-ci
 
-brain-test: # Run the brain's tests (a local stand-in model server; no Docker or model needed)
+brain-test: # Run the brain's tests (the test driver answers llm.chat; no Docker, model or llm plugin needed)
 	$(MOON) run brain:test
 
 brain-clean: # Remove the brain's Python caches

@@ -58,12 +58,12 @@ What the container gets:
   again at launch. If it is the cwd of a plugin that also has `fs:write:cwd`, the one read-write mount covers it;
   folders nested in each other are both mounted, the inner one after the outer. The read-only mount is recursive only on
   Docker 25+ with kernel 5.12+; on older systems submounts inside the in folder may stay writable.
-- Network: none, unless the plugin declares the `network` permission. `network` is all or nothing: the brain plugin
-  (`dev.dock.brain`, used by `dock do`) declares plain `network` in v1, so it is not limited to the model endpoint
-  (a known gap).
+- Network: none, unless the plugin declares the `network` permission. `network` is all or nothing: it is not limited
+  to one endpoint. Model calls need no network: a plugin with the `llm` permission sends `llm.chat` and only
+  `dev.dock.llm` reaches Ollama.
 - Privileges: all capabilities dropped, `no-new-privileges`, run as the host user's uid:gid.
 
-Permissions are `network`, `fs:write:cwd` and `fs:read:in`, under `[capabilities] permissions`.
+Permissions are `network`, `llm`, `fs:write:cwd` and `fs:read:in`, under `[capabilities] permissions`.
 A plugin that needs more of the host's environment (say an API key) declares the
 variable names in `[capabilities]`:
 
