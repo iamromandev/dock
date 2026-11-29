@@ -41,7 +41,7 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 - `rpc.require_str(inputs, name)`, `rpc.optional_str(inputs, name)`: -32602 when missing or not a string.
 - `ui`: `say(level, text)`, `bar(percent, **extra)`, `table(id, title, columns, rows)`, `notify(method, **params)`, `send(msg)`.
 - `cancel`: `Call` (`register(sock)`, `track(proc)`, `stop()`, `cancelled()`; the lock is never held across I/O), `open_socket(host, port, call, timeout, read_timeout=None)`, `run_worker(target, args, call, name)` (runs in a thread, returns the result, raises `Cancelled` fast on a cancel).
-- `files`: `resolve_source(name, in_dir, work, who)` (inside the in or work folder, regular file, no escaping link, no FIFO), `plain_name(name, what, max_bytes=200)`, `Outputs` (`check(targets)` before the work; `publish(files, call)` writes `.name.part` and links it, never replacing; `with Outputs() as out:` discards what the run made when the block raises, a cancel included).
+- `files`: `resolve_source(name, in_dir, work, who)` (inside the in or work folder, regular file, no escaping link, no FIFO), `plain_name(name, what, max_bytes=200)`, `Outputs` (`check(targets)` before the work; `publish(files, call)` takes `(path, content)` pairs, content `str` (UTF-8) or `bytes` (as is), writes `.name.part` and links it, never replacing; `with Outputs() as out:` discards what the run made when the block raises, a cancel included).
 - `net`: `check_url(base, var)`, `request(base, path, body, call, service=, var=, start=, read_timeout=, max_reply=)` returns `(status, data)` and raises `Failure` with a message that names the service and how to start it.
 - `env`: `positive_int(var, default)`.
 
@@ -67,4 +67,4 @@ Edit `packages/plugin-kit/dock_plugin/`, never a plugin's copy. Then `make plugi
 
 ## Not yet on the kit
 
-transcribe, summarize and story are on the kit. These plugins still carry their own copy of the plumbing and have no `dock_plugin/`: extract, narrate, image, brain, dm. They move over one at a time.
+transcribe, summarize, story and image are on the kit. These plugins still carry their own copy of the plumbing and have no `dock_plugin/`: extract, narrate, brain, dm. They move over one at a time.

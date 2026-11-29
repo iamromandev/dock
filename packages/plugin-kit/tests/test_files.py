@@ -89,6 +89,13 @@ def test_publish_writes_every_file_and_leaves_no_part(dirs):
     assert Path(a).read_text(encoding="utf-8") == "héllo"
 
 
+def test_publish_writes_bytes_as_they_are(dirs):
+    data = b"\x89PNG\r\n\x1a\n\xff\x00\xfe"
+    Outputs().publish([(str(dirs["out"] / "a.png"), data)], Call())
+    assert (dirs["out"] / "a.png").read_bytes() == data
+    assert os.listdir(dirs["out"]) == ["a.png"]
+
+
 def test_a_file_that_appears_meanwhile_is_never_replaced_and_this_runs_files_go(dirs):
     a, b = dirs["out"] / "a.txt", dirs["out"] / "b.txt"
     b.write_text("theirs")
