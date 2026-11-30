@@ -85,11 +85,11 @@ def image_tag(m: Manifest) -> str:
 
 
 KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "py" / "plugkit" / "src" / "plugkit"  # protocol does not depend on the host
-KIT_NOTE = (  # the same text the host's kit.py writes: this is how dock installs a plugin that declares the kit
+KIT_NOTE = (  # the same text the host's hostkit/kit.py writes: this is how dock installs a plugin that declares the kit
     "dock added this folder from packages/py/plugkit/src/plugkit when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"
 )
-_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as the host's store.py
+_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as the host's hostkit/store.py
 
 
 def _make_writable(path: Path) -> None:

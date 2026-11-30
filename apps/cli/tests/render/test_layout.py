@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import uimsg
+from hostkit import uimsg
 from src.ui.areas import Area
 from src.ui.live import layout
 from src.terminal.textwidth import width

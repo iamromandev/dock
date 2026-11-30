@@ -11,15 +11,10 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-import approve
-import catalog
-import isolation
-import lifecycle
-import uimsg
-from inputs import UsageError, parse_for
-from manifest import Manifest, ManifestError
-from store import Store, staged
-from version import __version__
+from hostkit import __version__, approve, catalog, isolation, lifecycle, uimsg
+from hostkit.inputs import UsageError, parse_for
+from hostkit.manifest import Manifest, ManifestError
+from hostkit.store import Store, staged
 
 from src import paths
 from src.terminal.stdio import ask_stdin, tty

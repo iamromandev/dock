@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
-from uimsg import sanitize
+from hostkit.uimsg import sanitize
 
 from src.terminal import keys
 from src.terminal.term import Terminal

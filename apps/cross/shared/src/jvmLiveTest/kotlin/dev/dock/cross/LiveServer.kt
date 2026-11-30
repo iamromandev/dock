@@ -44,7 +44,7 @@ class LiveServer : AutoCloseable {
     private fun install() {
         for (fixture in listOf("probe", "uiprobe")) {
             val dir = File(serverDir, "tests/fixtures/$fixture").absolutePath
-            val code = "import sys; from store import Store; Store(sys.argv[1]).install(sys.argv[2])"
+            val code = "import sys; from hostkit.store import Store; Store(sys.argv[1]).install(sys.argv[2])"
             val out = File(home.parentFile, "${home.name}.install.log")
             try {
                 // Output goes to a file so waitFor can time out (reading the pipe would block until exit).

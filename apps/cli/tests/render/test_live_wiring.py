@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src import main, shell
-from store import Store
+from hostkit.store import Store
 from src.ui.ui import PlainUI
 
 

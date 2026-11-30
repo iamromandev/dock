@@ -13,8 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("DOCK_CANCEL_GRACE", "1")  # read when the host is imported: a stuck plugin is killed after 1 s
 import dockenv
-import isolation
-from store import Store
+from hostkit import isolation
+from hostkit.store import Store
 from websockets.sync.client import connect
 from websockets.typing import Origin
 

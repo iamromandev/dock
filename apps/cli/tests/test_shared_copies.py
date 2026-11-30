@@ -5,7 +5,7 @@ import ast
 from pathlib import Path
 
 CLI_TESTS = Path(__file__).resolve().parent
-HOST_TESTS = CLI_TESTS.parent.parent.parent / "packages" / "py" / "host" / "tests"
+HOST_TESTS = CLI_TESTS.parent.parent.parent / "packages" / "py" / "hostkit" / "tests"
 
 # The parts that differ on purpose: the CLI builds images through `python -m src`, and its CliCase runs dock.
 MEANT_TO_DIFFER = {"dockenv.py": {"prebuild"}, "catalogkit.py": {"CliCase"}}

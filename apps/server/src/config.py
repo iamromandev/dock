@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from manifest import ManifestError
+from hostkit.manifest import ManifestError
 
 from src import paths
 

@@ -14,15 +14,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import catalog
-import flow
+from hostkit import catalog
+from hostkit import flow
 from src import flow as cli_flow
 from src import paths
 from src.main import main
 
-from inputs import InputSpec
-from manifest import Command, Manifest, ManifestError
-from process import PluginError
+from hostkit.inputs import InputSpec
+from hostkit.manifest import Command, Manifest, ManifestError
+from hostkit.process import PluginError
 from flowkit import GOOD, Recorder, make_store, manifest
 
 
@@ -422,7 +422,7 @@ class RealStoreInstall(unittest.TestCase):
     """dock do with a real Store, real staging and a real plugin folder copied from plugins/dm."""
 
     def setUp(self):
-        from store import Store
+        from hostkit.store import Store
 
         self.dir = Path(tempfile.mkdtemp(prefix="dock-real-")).resolve()
         self.addCleanup(__import__("shutil").rmtree, self.dir, ignore_errors=True)

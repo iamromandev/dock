@@ -6,12 +6,10 @@ import getpass
 import os
 import sys
 
-import uimsg
+from hostkit import uimsg
+from hostkit.ui import UI
 
 from src.ui.areas import Areas, plain_lines
-
-# the HOST's top-level module, not this CLI module: apps/cli/src must never be on sys.path (it would import itself); see tests/test_host_names.py
-from ui import UI
 
 FORM_TRIES = 3  # answers a plain form takes per field before it gives up
 

@@ -1,13 +1,13 @@
-"""apps/cli/src keeps no copy or re-export of what moved to the host (packages/py/host/src)."""
+"""apps/cli/src keeps no copy or re-export of what moved to the host (packages/py/hostkit/src/hostkit)."""
 
 import ast
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 TESTS = SRC.parent / "tests"
-HOST_SRC = SRC.parents[2] / "packages" / "py" / "host" / "src"
+HOST_SRC = SRC.parents[2] / "packages" / "py" / "hostkit" / "src" / "hostkit"
 
-HOST = {p.stem for p in HOST_SRC.glob("*.py")}
+HOST = {p.stem for p in HOST_SRC.glob("*.py")} - {"__init__"}
 # The CLI's own modules that happen to share a name with a host module: they hold real code (and are
 # imported as `src.flow` / `src.ui`); anything else with a host name is a copy or a shim.
 OWN = {"src/flow.py", "src/ui/ui.py"}
@@ -24,10 +24,10 @@ def _name(path: Path) -> str:
 
 
 def _host_import(n: ast.AST) -> bool:
-    """A top-level import of a host module (`from store import X`, `import store`, `from lifecycle.x import Y`)."""
+    """An import of the host package (`from hostkit.store import X`, `from hostkit import store`, `import hostkit.store`)."""
     if isinstance(n, ast.ImportFrom):
-        return n.level == 0 and (n.module or "").split(".")[0] in HOST
-    return isinstance(n, ast.Import) and any(a.name.split(".")[0] in HOST for a in n.names)
+        return n.level == 0 and (n.module or "").split(".")[0] == "hostkit"
+    return isinstance(n, ast.Import) and any(a.name.split(".")[0] == "hostkit" for a in n.names)
 
 
 def _shims(src: Path) -> list[str]:
@@ -81,7 +81,7 @@ def _own_copies(src: Path, host_src: Path) -> list[str]:
 
 
 def test_no_src_module_reexports_the_host():
-    # bug: a leftover shim (`from store import *` or a module of only host imports) hides the move
+    # bug: a leftover shim (`from hostkit.store import *` or a module of only host imports) hides the move
     assert _shims(SRC) == []
 
 
@@ -121,7 +121,7 @@ def test_planted_package_named_like_a_host_module_is_flagged(tmp_path):
 
 def test_planted_nested_star_import_of_a_host_module_is_flagged(tmp_path):
     # bug: `try: from store import *` / inside `if` escapes a top-level-only scan
-    src = _plant(tmp_path, {"a.py": "try:\n    from store import *\nexcept ImportError:\n    pass\n"})
+    src = _plant(tmp_path, {"a.py": "try:\n    from hostkit.store import *\nexcept ImportError:\n    pass\n"})
     assert any("star import" in x for x in _shims(src))
 
 
@@ -143,7 +143,7 @@ def test_nothing_imports_a_moved_module_from_src():
 
 
 def test_no_src_module_reexports_through_all():
-    # bug: `from store import Store` plus `__all__ = ["Store"]` turns a CLI module into a shim
+    # bug: `from hostkit.store import Store` plus `__all__ = ["Store"]` turns a CLI module into a shim
     problems = []
     for path in _py(SRC):
         tree = ast.parse(path.read_text(encoding="utf-8"))

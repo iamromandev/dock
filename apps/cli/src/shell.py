@@ -6,13 +6,12 @@ import os
 import shlex
 import sys
 
-import isolation
-from inputs import UsageError
-from lifecycle import Session
-from manifest import ManifestError
-from store import Store
-from uimsg import sanitize
-from version import __version__
+from hostkit import __version__, isolation
+from hostkit.inputs import UsageError
+from hostkit.lifecycle import Session
+from hostkit.manifest import ManifestError
+from hostkit.store import Store
+from hostkit.uimsg import sanitize
 
 from src.terminal.editor import LineEditor
 from src.terminal.term import Terminal

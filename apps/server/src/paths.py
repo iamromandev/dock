@@ -7,8 +7,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import isolation
-from manifest import ManifestError
+from hostkit import isolation
+from hostkit.manifest import ManifestError
 
 KNOWN_KEYS = ("in", "out")
 _NAME = "paths"

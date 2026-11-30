@@ -171,7 +171,7 @@ def make_home(prefix: str, *plugin_dirs: Path) -> Path:
     import tempfile
 
     sys.path.insert(0, str(ROOT))
-    from store import Store
+    from hostkit.store import Store
 
     home = Path(tempfile.mkdtemp(prefix=prefix))
     store = Store(home)
@@ -193,7 +193,7 @@ def prebuild_plugins(*plugin_dirs: Path) -> None:
     home = make_home("dock-prebuild-", *plugin_dirs)
     try:
         sys.path.insert(0, str(ROOT))
-        from manifest import Manifest
+        from hostkit.manifest import Manifest
 
         prebuild(home, [Manifest.load(p).id for p in plugin_dirs])
     finally:
