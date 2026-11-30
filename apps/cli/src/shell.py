@@ -6,12 +6,13 @@ import os
 import shlex
 import sys
 
-from dock_host import __version__, isolation
-from dock_host.inputs import UsageError
-from dock_host.lifecycle import Session
-from dock_host.manifest import ManifestError
-from dock_host.store import Store
-from dock_host.uimsg import sanitize
+import isolation
+from inputs import UsageError
+from lifecycle import Session
+from manifest import ManifestError
+from store import Store
+from uimsg import sanitize
+from version import __version__
 
 from src.terminal.editor import LineEditor
 from src.terminal.term import Terminal

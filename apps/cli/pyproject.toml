@@ -12,7 +12,7 @@ dock = "src.main:main"
 dev = ["coverage==7.17.5", "pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
 
 [tool.uv.sources]
-dock-host = { path = "../../packages/host", editable = true }
+dock-host = { path = "../../packages/py/host", editable = true }
 
 [build-system]
 requires = ["hatchling"]

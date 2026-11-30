@@ -6,10 +6,12 @@ import getpass
 import os
 import sys
 
-from dock_host import uimsg
-from dock_host.ui import UI
+import uimsg
 
 from src.ui.areas import Areas, plain_lines
+
+# the HOST's top-level module, not this CLI module: apps/cli/src must never be on sys.path (it would import itself); see tests/test_host_names.py
+from ui import UI
 
 FORM_TRIES = 3  # answers a plain form takes per field before it gives up
 

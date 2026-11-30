@@ -57,7 +57,7 @@ wheels = [
 [[package]]
 name = "dock-host"
 version = "0.2.0"
-source = { editable = "../../packages/host" }
+source = { editable = "../../packages/py/host" }
 
 [package.metadata]
 
@@ -88,7 +88,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dock-host", editable = "../../packages/host" },
+    { name = "dock-host", editable = "../../packages/py/host" },
     { name = "websockets", specifier = "==17.4" },
 ]
 

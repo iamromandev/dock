@@ -9,10 +9,10 @@ import logging
 import re
 import threading
 
-from dock_host.inputs import UsageError, check_values
-from dock_host.lifecycle import Session
-from dock_host.manifest import ManifestError
-from dock_host.process import PluginError
+from inputs import UsageError, check_values
+from lifecycle import Session
+from manifest import ManifestError
+from process import PluginError
 from websockets.exceptions import ConnectionClosed
 
 from src import protocol

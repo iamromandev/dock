@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src import main
-from dock_host.store import Store
+from store import Store
 
 EVIL = "go\x1b]0;pwned\x07\x9b2J\ud800"
 

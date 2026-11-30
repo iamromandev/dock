@@ -133,9 +133,9 @@ def wait_container_gone(cid: str, timeout: float = 15.0, rt: str | None = None) 
 
 
 def prebuild(home: Path, plugin_ids: list[str]) -> None:
-    """Build the image of each installed plugin through dock_host, once per process and image: tests then never wait for a build."""
-    from dock_host import isolation
-    from dock_host.store import Store
+    """Build the image of each installed plugin through the host, once per process and image: tests then never wait for a build."""
+    import isolation
+    from store import Store
 
     store = Store(Path(home), notice=lambda _message: None)
     for plugin_id in plugin_ids:
@@ -166,7 +166,7 @@ def make_home(prefix: str, *plugin_dirs: Path) -> Path:
     import tempfile
 
     sys.path.insert(0, str(ROOT))
-    from dock_host.store import Store
+    from store import Store
 
     home = Path(tempfile.mkdtemp(prefix=prefix))
     store = Store(home)
@@ -188,7 +188,7 @@ def prebuild_plugins(*plugin_dirs: Path) -> None:
     home = make_home("dock-prebuild-", *plugin_dirs)
     try:
         sys.path.insert(0, str(ROOT))
-        from dock_host.manifest import Manifest
+        from manifest import Manifest
 
         prebuild(home, [Manifest.load(p).id for p in plugin_dirs])
     finally:

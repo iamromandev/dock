@@ -11,10 +11,15 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from dock_host import __version__, approve, catalog, isolation, lifecycle, uimsg
-from dock_host.inputs import UsageError, parse_for
-from dock_host.manifest import Manifest, ManifestError
-from dock_host.store import Store, staged
+import approve
+import catalog
+import isolation
+import lifecycle
+import uimsg
+from inputs import UsageError, parse_for
+from manifest import Manifest, ManifestError
+from store import Store, staged
+from version import __version__
 
 from src import paths
 from src.terminal.stdio import ask_stdin, tty

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from dock_host.manifest import ManifestError
+from manifest import ManifestError
 
 from src import paths
 
