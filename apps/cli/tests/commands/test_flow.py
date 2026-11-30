@@ -10,14 +10,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from hostkit import catalog
 from hostkit import flow
-from src import flow as cli_flow
-from src import paths
+from src.commands import flow as cli_flow
+from src.config import paths
 from src.main import main
 
 from hostkit.inputs import InputSpec

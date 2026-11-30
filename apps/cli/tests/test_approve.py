@@ -19,7 +19,7 @@ from src import main
 from src.terminal import stdio
 from hostkit import store as store_mod
 from hostkit.manifest import Manifest
-from src.shell import Shell
+from src.commands.shell import Shell
 
 PID = "dev.t.g"
 

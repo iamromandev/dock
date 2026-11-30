@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 PROBE = ROOT / "tests" / "fixtures" / "probe"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
@@ -213,7 +213,7 @@ class ShellE2E(unittest.TestCase):
     # AC13
     def _shell_obj(self):
         sys.path.insert(0, str(ROOT))
-        from src.shell import Shell
+        from src.commands.shell import Shell
         from hostkit.store import Store
 
         return Shell(Store(Path(self.home)), None)
@@ -270,7 +270,7 @@ class ShellUnit(unittest.TestCase):
         self.store = Store(self.home)
 
     def run_loop(self, reap_results, lines):
-        from src.shell import Shell
+        from src.commands.shell import Shell
 
         session = mock.Mock()
         session.reap_idle.side_effect = list(reap_results) + [[]] * 10

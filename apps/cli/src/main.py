@@ -16,7 +16,7 @@ from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import Manifest, ManifestError
 from hostkit.store import Store, staged
 
-from src import paths
+from src.config import paths
 from src.terminal.stdio import ask_stdin, tty
 from src.terminal.term import Terminal
 from src.ui.ui import live_mode, make_ui
@@ -308,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     command = ""
     try:
         if argv[:1] == ["shell"] or (not argv and sys.stdin.isatty()):
-            from src import shell
+            from src.commands import shell
 
             return shell.start(store, verbose)
         if argv[:1] == ["serve"]:
@@ -324,11 +324,11 @@ def main(argv: list[str] | None = None) -> int:
         if argv[0] == "search":
             return cmd_search(store, argv[1:])
         if argv[0] == "flow":
-            from src import flow
+            from src.commands import flow
 
             return flow.cmd_flow(store, argv[1:], verbose=verbose)
         if argv[0] == "do":
-            from src import flow
+            from src.commands import flow
 
             return flow.cmd_do(store, argv[1:], verbose=verbose)
 

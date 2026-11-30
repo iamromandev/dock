@@ -17,7 +17,7 @@ from src.ui.live import LiveUI
 from hostkit.process import PluginProcess
 from hostkit.store import Store
 from src.ui.ui import PlainUI
-from render.test_live_unit import FakeTerm
+from ui.test_live_unit import FakeTerm
 
 
 class FakeProc:

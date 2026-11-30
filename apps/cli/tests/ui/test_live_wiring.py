@@ -10,7 +10,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src import main, shell
+from src import main
+from src.commands import shell
 from hostkit.store import Store
 from src.ui.ui import PlainUI
 
