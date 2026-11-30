@@ -84,7 +84,7 @@ def image_tag(m: Manifest) -> str:
     return f"dock-conformance/{m.id}:{m.version}"
 
 
-KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "py" / "plugin-kit" / "dock_plugin"  # protocol does not depend on the host
+KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "py" / "plugin-kit" / "src" / "dock_plugin"  # protocol does not depend on the host
 KIT_NOTE = (  # the same text the host's kit.py writes: this is how dock installs a plugin that declares the kit
     "dock added this folder from packages/py/plugin-kit/dock_plugin when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"

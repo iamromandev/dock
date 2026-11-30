@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import kit
 from manifest import Manifest, ManifestError
 
-SOURCE = ROOT.parent / "plugin-kit" / "dock_plugin"
+SOURCE = ROOT.parent / "plugin-kit" / "src" / "dock_plugin"
 
 
 class Kit(unittest.TestCase):
