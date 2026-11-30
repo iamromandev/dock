@@ -2,8 +2,8 @@
 JSON-RPC 2.0, one JSON object per line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
+from commands.run import run
 from plugkit import rpc
-from imagecore.run import run
 
 COMMANDS = {"image": run}
 

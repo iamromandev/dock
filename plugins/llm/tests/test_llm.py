@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-MAIN = PLUGIN / "main.py"
+MAIN = PLUGIN / "src" / "main.py"
 SECRET = "SECRETTEXTWORD"
 SYSTEM_SECRET = "SECRETSYSTEMWORD"
 

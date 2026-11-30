@@ -6,19 +6,30 @@ A plugin is a container that speaks the JSON-RPC protocol of [protocol/PROTOCOL.
 
 ```
 plugins/<name>/
-  main.py          thin: imports, a command table, rpc.run (about 60 lines at most)
   plugin.toml      the manifest; kit = "plugkit" at the top asks dock to add the kit
-  <name>core/      the plugin's own logic, one module per concern
+  src/             the import root: main.py plus the group folders below (no package named after the plugin)
+    main.py        thin: imports, a command table, rpc.run (about 60 lines at most)
+    <group>/       the plugin's own logic, one module per concern, only the groups it has modules for
   (no plugkit/ here: dock adds the kit when it installs the plugin)
-  tests/           unit tests on <name>core, a few end-to-end tests over stdio
+  tests/           unit tests on src/, a few end-to-end tests over stdio, test_layout.py
   Dockerfile, moon.yml, pyproject.toml, ruff.toml, uv.lock, README.md
 ```
 
-`main.py` holds no logic:
+Modules go in these shared group folders (each has an `__init__.py` with a one-line docstring), imported as `from <group>.<module> import ...`:
+
+| Group | Modules |
+| --- | --- |
+| `commands/` | run, check |
+| `clients/` | client, fetch |
+| `text/` | text, prompts, render, markdown, subs, fmt, names, view |
+| `files/` | source, readers, writer, listing, media, wav, resume, target |
+| `work/` | checker, progress, translate, rounds, seams, windows |
+
+`src/main.py` holds no logic:
 
 ```python
 from plugkit import rpc
-from greetcore.commands import greet
+from commands.run import greet
 
 rpc.run({"greet": greet}, "greet", "greeting")
 
@@ -27,7 +38,7 @@ rpc.run({"greet": greet}, "greet", "greeting")
 
 ## Kit or plugin core
 
-A piece belongs in the kit when it is protocol, cancel, file, network plumbing or env parsing and at least two plugins use it. Everything about the plugin's domain (formats, parsing, prompts, algorithms) belongs in its `<name>core/`. Do not add a kit feature for one plugin.
+A piece belongs in the kit when it is protocol, cancel, file, network plumbing or env parsing and at least two plugins use it. Everything about the plugin's domain (formats, parsing, prompts, algorithms) belongs in its `src/` groups. Do not add a kit feature for one plugin.
 
 Every kit module is optional: `rpc` imports only `ui` and `cancel`, never `net` or `files`, and the kit imports nothing outside the standard library (both are tested).
 
@@ -52,10 +63,10 @@ A plugin that needs a model answer declares `llm` in `[capabilities].permissions
 
 ## Start a new plugin
 
-1. Create `plugins/<name>/` with `main.py`, `plugin.toml`, `<name>core/`, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
-2. Add `kit = "plugkit"` at the top of `plugin.toml`, and in `pyproject.toml` the dev dependency `plugkit` with `[tool.uv.sources] plugkit = { path = "../../packages/py/plugkit", editable = true }`, then `uv lock`. Add `known-first-party = ["plugkit"]` under `[lint.isort]` in `ruff.toml`. Do not create a `plugkit/` folder (it is git-ignored): dock adds it on install.
-3. Dockerfile: `COPY main.py plugin.toml /plugin/`, then `COPY <name>core/ /plugin/<name>core/` and `COPY plugkit/ /plugin/plugkit/` (a directory is copied by its contents, so each gets its own line).
-4. `moon.yml`: put `main.py`, `plugin.toml`, `Dockerfile`, `<name>core/**/*` and `/packages/py/plugkit/src/plugkit/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
+1. Create `plugins/<name>/` with `plugin.toml`, `src/main.py`, the `src/<group>/` folders, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
+2. Add `kit = "plugkit"` at the top of `plugin.toml`, and in `pyproject.toml` `pythonpath = ["src"]` under `[tool.pytest.ini_options]` and the dev dependency `plugkit` with `[tool.uv.sources] plugkit = { path = "../../packages/py/plugkit", editable = true }`, then `uv lock`. Add `known-first-party = ["plugkit", "commands", "clients", "text", "files", "work"]` under `[lint.isort]` in `ruff.toml`. Do not create a `plugkit/` folder (it is git-ignored): dock adds it on install.
+3. Dockerfile: `COPY plugin.toml /plugin/`, then `COPY src/ /plugin/` and `COPY plugkit/ /plugin/plugkit/` (a directory is copied by its contents, so each gets its own line).
+4. `moon.yml`: put `src/**/*`, `plugin.toml`, `Dockerfile` and `/packages/py/plugkit/src/plugkit/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
 5. Write the tests, `make <name>-check` and `make <name>-test`.
 
 ## Changing the kit
@@ -67,7 +78,7 @@ A plain `docker build plugins/<name>` no longer works, because the folder has no
 ## Test rules
 
 - At most 100 tests per test folder.
-- Unit tests on the core, plus a few end-to-end tests that drive `main.py` over stdio.
+- Unit tests on the core, plus a few end-to-end tests that drive `src/main.py` over stdio.
 - Fakes for servers (a localhost HTTP server) and binaries (scripts on `PATH`); no Docker, GPU or model in unit tests.
 - No sleep-based races: wait on an event, a message or a join with a timeout.
 

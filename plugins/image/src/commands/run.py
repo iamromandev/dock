@@ -2,10 +2,10 @@
 
 import os
 
+from clients import client
 from plugkit import cancel, files, net, ui
 from plugkit.cancel import Failure
 
-from . import client
 from .check import check
 
 DEFAULT_URL = "http://host.docker.internal:7860"

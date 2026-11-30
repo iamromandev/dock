@@ -4,9 +4,9 @@ import os
 
 from plugkit import cancel, files, llm, ui
 from plugkit.cancel import Failure
+from text.render import to_markdown
 
 from .check import LENGTHS, check, system_prompt
-from .render import to_markdown
 
 NUM_CTX = 8192  # the model's context for the call (the longest story is about 3000 words)
 MAX_PROMPT = 2000

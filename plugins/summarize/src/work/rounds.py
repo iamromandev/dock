@@ -1,9 +1,8 @@
 """Rounds of partial summaries until the text fits one call, then the final call."""
 
 from plugkit.cancel import Failure
-
-from .prompts import INSTRUCTIONS, PARTIAL
-from .text import chunk, fits
+from text.prompts import INSTRUCTIONS, PARTIAL
+from text.text import chunk, fits
 
 MAX_ROUNDS = 3  # rounds of partial summaries before giving up
 
