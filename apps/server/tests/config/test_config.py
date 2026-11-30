@@ -3,7 +3,7 @@ import os
 import pytest
 from hostkit.store import Store
 
-from src import config
+from src.config import config
 
 
 @pytest.fixture

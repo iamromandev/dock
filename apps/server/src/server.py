@@ -9,7 +9,7 @@ from websockets.http11 import Response
 from websockets.sync.server import Server
 from websockets.sync.server import serve as ws_serve
 
-from src.conn import Connection, origin_allowed
+from src.client.conn import Connection, origin_allowed
 
 
 def serve(cfg, store) -> Server:

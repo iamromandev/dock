@@ -10,8 +10,8 @@ from collections.abc import Callable
 
 from hostkit import uimsg
 
-from src import protocol
-from src.asks import Asks
+from src.client.asks import Asks
+from src.wire import protocol
 
 
 class RemoteUI:

@@ -8,7 +8,8 @@ import sys
 
 from hostkit.store import Store
 
-from src import config, server
+from src import server
+from src.config import config
 
 
 def main(argv: list[str] | None = None) -> int:

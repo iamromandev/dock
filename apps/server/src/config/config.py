@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from hostkit.manifest import ManifestError
 
-from src import paths
+from src.config import paths
 
 DEFAULT_PORT = 7464
 DEFAULT_MAX_RUNS = 4
