@@ -19,11 +19,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN))
-MAIN = PLUGIN / "main.py"
+MAIN = PLUGIN / "src" / "main.py"
 
 from plugkit import cancel, files, rpc
-from transcribecore import client, render, run
+from clients import client
+from commands import run
+from text import render
 
 rpc.setup({"transcribe": run.run}, "transcribe", "transcribing")  # so rpc.invoke can run the command in this process
 
@@ -525,7 +526,7 @@ class Transcribe(Base):
         answer, notes = self.invoke(url, {"file": self.media()})
         self.assertRefused(answer, notes, None, url, decoded=True)
         said = self.said(notes)
-        self.assertIn("uv run --project plugins/transcribe/server python plugins/transcribe/server/serve.py", said)
+        self.assertIn("uv run --project plugins/transcribe/server python plugins/transcribe/server/src/serve.py", said)
         self.assertIn("DOCK_TRANSCRIBE_URL", said)
 
     def test_wrong_input_types_are_invalid_params(self):  # R14

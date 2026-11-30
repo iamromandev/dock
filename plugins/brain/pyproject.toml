@@ -11,6 +11,6 @@ dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
 package = false
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

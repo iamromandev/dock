@@ -25,7 +25,7 @@ Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, voice, spe
 Start the server on the host (Apple Silicon only):
 
 ```
-uv run --project plugins/narrate/server python plugins/narrate/server/serve.py
+uv run --project plugins/narrate/server python plugins/narrate/server/src/serve.py
 ```
 
 | Env var | Default |

@@ -30,7 +30,7 @@ Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, format, la
 Start the server on the host (Apple Silicon only):
 
 ```
-uv run --project plugins/transcribe/server python plugins/transcribe/server/serve.py
+uv run --project plugins/transcribe/server python plugins/transcribe/server/src/serve.py
 ```
 
 (or `make transcribe-server`)
@@ -48,4 +48,4 @@ Permissions: `network`, `fs:read:in`, `fs:write:cwd`.
 
 ## Layout
 
-`main.py` is the command table and `rpc.run`. The logic is in `transcribecore/`: `media.py` (ffprobe, the ffmpeg decoder), `windows.py` (windows, silence gate), `seams.py` (splice), `render.py` (times, txt/srt/vtt), `client.py` (the Whisper POST and its answer), `run.py` (input checks and the command). The plugin kit (`plugkit`) is not in this folder: dock adds it when it installs the plugin, and dev tools use `packages/py/plugkit` (see [docs/PLUGINS.md](../../docs/PLUGINS.md)).
+`src/main.py` is the command table and `rpc.run`. The logic is in `src/` groups: `files/media.py` (ffprobe, the ffmpeg decoder), `windows.py` (windows, silence gate), `seams.py` (splice), `render.py` (times, txt/srt/vtt), `client.py` (the Whisper POST and its answer), `run.py` (input checks and the command). The plugin kit (`plugkit`) is not in this folder: dock adds it when it installs the plugin, and dev tools use `packages/py/plugkit` (see [docs/PLUGINS.md](../../docs/PLUGINS.md)).

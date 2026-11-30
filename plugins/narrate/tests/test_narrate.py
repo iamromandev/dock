@@ -17,12 +17,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN))
-NARRATE = PLUGIN / "main.py"
+NARRATE = PLUGIN / "src" / "main.py"
 
 from plugkit import cancel
 from plugkit.cancel import Failure
-from narratecore import client, run as runner, text as speech
+from clients import client
+from commands import run as runner
+from text import text as speech
 
 
 def sentence(letter, size=299):
@@ -490,7 +491,7 @@ class Narrate(Base):
                 self.doc("Hi.")
                 answer, notes = self.invoke(url, {"file": "a.md"})
                 self.assertRefused(answer, notes, None, hint)
-        self.assertIn("plugins/narrate/server/serve.py", self.said(notes))
+        self.assertIn("plugins/narrate/server/src/serve.py", self.said(notes))
 
     def test_a_failure_on_the_second_chunk_leaves_no_wav_or_part(self):  # NFR2
         s = self.server([{"json": ok(pcm(10))}, {"status": 500, "json": {"error": "model died"}}])

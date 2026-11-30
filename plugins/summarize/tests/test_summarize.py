@@ -15,7 +15,6 @@ from pathlib import Path
 from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN / "src"))
 MAIN = PLUGIN / "src" / "main.py"
 
 import plugkit.llm as llm_module

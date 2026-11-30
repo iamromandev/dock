@@ -180,7 +180,7 @@ transcribe-clean: # Remove the transcribe plugin's Python caches
 	$(MOON) run transcribe:clean
 
 transcribe-server: # Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only; Ctrl-C stops it)
-	$(UV) run --project plugins/transcribe/server python plugins/transcribe/server/serve.py
+	$(UV) run --project plugins/transcribe/server python plugins/transcribe/server/src/serve.py
 
 ## summarize - delegates to plugins/summarize/moon.yml
 summarize-install: # Install the summarize plugin's dev tools
