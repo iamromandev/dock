@@ -12,12 +12,11 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
-from . import Cancelled
-from . import resume as resume_mod
-from .fmt import Throttle, display_url, human_size
-from .names import name_from
-from .target import DmError
-from .torrent.place import place_file
+from files import resume as resume_mod
+from files.target import Cancelled, DmError
+from text.fmt import Throttle, display_url, human_size
+from text.names import name_from
+from torrent.place import place_file
 
 CHUNK = 64 * 1024
 TIMEOUT = 30

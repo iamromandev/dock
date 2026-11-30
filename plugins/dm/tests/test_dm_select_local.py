@@ -7,15 +7,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_dm_torrent_local as local
 import torrentkit
-import dmcore
-from dmcore.target import DmError, Target
-from dmcore.torrent import select, session
-from dmcore.torrent.handle import TorrentHandle
+from commands.run import run
+from files.target import DmError, Target
+from torrent import select, session
+from torrent.handle import TorrentHandle
 
 PL = 16384
 A1 = torrentkit.content(20000, "a1")
@@ -66,7 +65,7 @@ class Magnet(Selected):
     """A selection on a magnet link: made once the metadata is there, before any piece is asked for."""
 
     def run_magnet(self, t, seeder, only=None, skip=None):
-        from dmcore.torrent import magnet
+        from torrent import magnet
 
         link = torrentkit.magnet_for(t, peers=[("127.0.0.1", seeder.port)])
         return session.run_magnet(
@@ -79,7 +78,7 @@ class Magnet(Selected):
         )
 
     def meta_name(self, t):
-        from dmcore import resume
+        from files import resume
 
         key = resume.torrent_key(t.info_hash, Target(self.cwd, None))
         return resume.meta_path(self.cwd, key).name
@@ -95,12 +94,12 @@ class Magnet(Selected):
 
 
 class Run(Selected):
-    """dmcore.run with a fake notify, the way the plugin calls it: --list, --only, --skip."""
+    """run with a fake notify, the way the plugin calls it: --list, --only, --skip."""
 
     def dm(self, arg, **inputs):
         events = []
         self.outputs = {}
-        code = dmcore.run(
+        code = run(
             {"url": arg, "no_dht": True, **inputs},
             str(self.cwd),
             lambda method, **p: events.append((method, p)),
@@ -183,8 +182,8 @@ class Run(Selected):
         self.assertEqual(self.listing(), [])
 
     def test_list_with_a_magnet_uses_the_stored_metadata_and_does_not_touch_it(self):
-        from dmcore import resume
-        from dmcore.torrent import bencode
+        from files import resume
+        from torrent import bencode
 
         t, tr, seeder = self.prepared()
         link = torrentkit.magnet_for(t, peers=[("127.0.0.1", seeder.port)])

@@ -11,12 +11,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import torrentkit
-from dmcore.torrent import bencode, magnet, metadata, metainfo, wire
-from dmcore.torrent.peer import PeerConn
+from torrent import bencode, magnet, metadata, metainfo, wire
+from torrent.peer import PeerConn
 
 HEX = "c9e15763f722f23e98a29decdfae341b98d53056"
 IH = bytes.fromhex(HEX)

@@ -2,16 +2,14 @@
 area."""
 
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-from dmcore.torrent import storage
-from dmcore.torrent.layout import FileSpec
+from torrent import storage
+from torrent.layout import FileSpec
 
 
 def tree(root):

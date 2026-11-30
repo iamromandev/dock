@@ -8,15 +8,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_dm_torrent_local as local
 import torrentkit
-from dmcore import Cancelled
-from dmcore.target import Target
-from dmcore.torrent import select, session
-from dmcore.torrent.handle import TorrentHandle
+from files.target import Cancelled
+from files.target import Target
+from torrent import select, session
+from torrent.handle import TorrentHandle
 
 PL = 16384
 FILES = [
@@ -136,13 +135,13 @@ class Unaligned(Base):
 CHILD = """
 import os, signal, sys, threading
 sys.path.insert(0, sys.argv[1])
-import dmcore
+from commands.run import run
 
 def notify(method, **p):  # killed outright from inside, mid-download: no handler, no cleanup runs
     if method == "bar" and p.get("id") == "total" and (p.get("percent") or 0) >= 25:
         os.kill(os.getpid(), signal.SIGKILL)
 
-dmcore.run({"url": sys.argv[2], "no_dht": True, "only": sys.argv[3]}, sys.argv[4], notify, threading.Event())
+run({"url": sys.argv[2], "no_dht": True, "only": sys.argv[3]}, sys.argv[4], notify, threading.Event())
 """
 
 

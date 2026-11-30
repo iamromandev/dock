@@ -14,15 +14,14 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import torrentkit
-import dmcore
-from dmcore import Cancelled
-from dmcore.target import Target
-from dmcore.torrent import bencode, layout, magnet, metadata, metainfo, session
-from dmcore.torrent.handle import TorrentHandle
+from commands.run import run
+from files.target import Cancelled
+from files.target import Target
+from torrent import bencode, layout, magnet, metadata, metainfo, session
+from torrent.handle import TorrentHandle
 from test_dm_torrent_local import FAST, PL, Harness
 
 
@@ -70,9 +69,9 @@ class MagnetHarness(Harness):
         return handle, result, thread
 
     def dm(self, link, **inputs):
-        """dmcore.run for a magnet: (exit code, events)."""
+        """run for a magnet: (exit code, events)."""
         events = []
-        code = dmcore.run(
+        code = run(
             {"url": link, "no_dht": True, **inputs},
             str(self.cwd),
             lambda method, **kw: events.append((method, kw)),
@@ -204,7 +203,7 @@ class StoredMetadata(MagnetHarness):
     """AC9, AC10 (R14, R15): the metadata is kept beside the partial and reused by the next run."""
 
     def paths(self, t):
-        from dmcore import resume
+        from files import resume
 
         meta = metainfo.load(t.write_torrent(self.dir / "k.torrent"))
         key = resume.torrent_key(meta.info_hash, Target(self.cwd, None))
@@ -294,7 +293,7 @@ class ServeMetadata(MagnetHarness):
 
 
 class Saved(MagnetHarness):
-    """AC3, AC4, AC11, AC12 through dmcore.run: output lines, the saved .torrent, its failure."""
+    """AC3, AC4, AC11, AC12 through run: output lines, the saved .torrent, its failure."""
 
     def seeded(self, **kw):
         tr = self.serve_tracker()
@@ -346,7 +345,7 @@ class Saved(MagnetHarness):
     # AC12
     def test_a_torrent_that_cannot_be_written_warns_and_still_succeeds(self):
         tr, t = self.seeded()
-        from dmcore.torrent import place
+        from torrent import place
 
         with mock.patch.object(place, "place_file", side_effect=OSError(errno.EACCES, "Permission denied")):
             code, events = self.dm(self.magnet(t, tr))

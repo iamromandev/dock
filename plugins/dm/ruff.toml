@@ -7,6 +7,9 @@ ignore = [
     "SIM105", # try/except/pass is deliberate best-effort cleanup; suppress() would hide the intent
 ]
 
+[lint.isort]
+known-first-party = ["clients", "commands", "files", "text", "torrent"]
+
 [lint.per-file-ignores]
 # Tests deliberately sys.path.insert(...) before importing, bind fixtures for readability, and
 # use test-only idioms.
@@ -25,8 +28,8 @@ ignore = [
     "SIM117", # nested with-blocks are kept for readability in the tests
     "UP031",  # %-formatting is used for byte strings and protocol text
 ]
-"dmcore/fetch.py" = ["B018"]  # bare parts.port access deliberately raises ValueError on a bad port
-"dmcore/torrent/dht/cache.py" = ["B905"]  # zip(range(N), entries) deliberately stops at the shorter one (a scan cap)
-"dmcore/torrent/metadata.py" = ["SIM102"]  # nested ifs kept for readability
-"dmcore/torrent/session.py" = ["E731"]  # a one-line lambda alias is clearer here
-"dmcore/torrent/storage.py" = ["RUF005"]  # tuple concatenation reads clearer than unpacking
+"src/clients/fetch.py" = ["B018"]  # bare parts.port access deliberately raises ValueError on a bad port
+"src/torrent/dht/cache.py" = ["B905"]  # zip(range(N), entries) deliberately stops at the shorter one (a scan cap)
+"src/torrent/metadata.py" = ["SIM102"]  # nested ifs kept for readability
+"src/torrent/session.py" = ["E731"]  # a one-line lambda alias is clearer here
+"src/torrent/storage.py" = ["RUF005"]  # tuple concatenation reads clearer than unpacking

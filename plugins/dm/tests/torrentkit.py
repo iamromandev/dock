@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DM_PATH = ROOT
+DM_PATH = ROOT / "src"
 if str(DM_PATH) not in sys.path:
     sys.path.insert(0, str(DM_PATH))
 
-from dmcore.torrent import bencode
+from torrent import bencode
 
 
 def content(size: int, tag: str = "") -> bytes:

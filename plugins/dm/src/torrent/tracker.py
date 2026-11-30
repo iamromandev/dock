@@ -17,7 +17,8 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, quote_from_bytes, unquote, urlsplit
 
-from ..target import DmError
+from files.target import DmError
+
 from .bencode import BencodeError, decode
 
 MAX_REPLY = 1 << 20
@@ -84,7 +85,7 @@ def _clean_text(raw):
 
 
 def _reason(exc):
-    from .. import fetch
+    from clients import fetch
 
     return fetch._reason(exc)
 
@@ -144,7 +145,7 @@ def _read_all(resp, call, deadline):
 
 
 def _http_fetch(url, req, timeout, call):
-    from .. import fetch
+    from clients import fetch
 
     deadline = time.monotonic() + timeout
     parts = urlsplit(url)

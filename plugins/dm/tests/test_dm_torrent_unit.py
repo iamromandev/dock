@@ -1,18 +1,16 @@
-"""Unit tests for the torrent support in the dm plugin (plugins/dm/dmcore/torrent)."""
+"""Unit tests for the torrent support in the dm plugin (plugins/dm/src/torrent)."""
 
 import errno
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-from dmcore.target import DmError
-from dmcore.torrent import bencode, layout, metainfo, place, storage
+from files.target import DmError
+from torrent import bencode, layout, metainfo, place, storage
 
 
 class Bencode(unittest.TestCase):

@@ -17,10 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import Cancelled
-from .. import resume as resume_mod
-from ..fmt import Throttle, human_size
-from ..target import DmError
+from files import resume as resume_mod
+from files.target import Cancelled, DmError
+from text.fmt import Throttle, human_size
+
 from . import layout, metainfo, select, stats, tracker, wire
 from .choker import choose
 from .dht.client import DhtClient

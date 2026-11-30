@@ -1,15 +1,13 @@
 """dm 0.5.0 stats model (phase C, step 16): per-file progress, rates, ETA, ratio and the peers list."""
 
-import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-from dmcore.torrent import metainfo, session
-from dmcore.torrent.handle import TorrentHandle
-from dmcore.torrent.peer import PeerConn
+from torrent import metainfo, session
+from torrent.handle import TorrentHandle
+from torrent.peer import PeerConn
 
 PL = 16384
 

@@ -12,13 +12,15 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "dmserver"))
 
-import dmcore
+from commands.run import run
+from files.target import Cancelled
 import server as dmserver
-from dmcore import fetch, fmt, resume
-from dmcore.target import DmError, Target
+from clients import fetch
+from files import resume
+from text import fmt
+from files.target import DmError, Target
 
 KEY = "a" * 24
 
@@ -113,7 +115,7 @@ class ResumeCase(Base):
     def cancel_at(self, percent, url=None, **kw):
         cancelled = threading.Event()
         with mock.patch.object(fetch, "CHUNK", 4096):
-            with self.assertRaises(dmcore.Cancelled):
+            with self.assertRaises(Cancelled):
                 self.get(
                     url,
                     cancelled=cancelled,
@@ -344,7 +346,7 @@ class ResumeHttp(ResumeCase):
 class ResumeRun(ResumeCase):
     def run_dm(self, **inputs):
         calls = []
-        code = dmcore.run(
+        code = run(
             {"url": self.url(), **inputs},
             str(self.dir),
             lambda m, **p: calls.append((m, p)),

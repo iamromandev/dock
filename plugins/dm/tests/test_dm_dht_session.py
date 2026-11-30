@@ -15,27 +15,26 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "torrent"))
 
 import dht as dhtfix
-import dmcore
+from commands.run import run
 import torrentkit
-from dmcore.target import DmError
-from dmcore.torrent import session
-from dmcore.torrent.dht import cache
-from dmcore.torrent.handle import TorrentHandle
+from files.target import DmError
+from torrent import session
+from torrent.dht import cache
+from torrent.handle import TorrentHandle
 from test_dm_magnet_local import MagnetHarness
 from test_dm_torrent_local import PL
 
 LINK = "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&tr=udp://203.0.113.9:1"
 BARE = "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056"
-MAIN = ROOT / "main.py"
+MAIN = ROOT / "src" / "main.py"
 
 
 class Wiring(unittest.TestCase):
-    """R4, R10, R13, R18: what dmcore.run hands the session."""
+    """R4, R10, R13, R18: what run hands the session."""
 
     def setUp(self):
         self.cwd = tempfile.mkdtemp(prefix="dm-dht-wire-")
@@ -49,7 +48,7 @@ class Wiring(unittest.TestCase):
 
         kw = {} if data_dir is None else {"data_dir": data_dir}
         with mock.patch.object(session, "run_magnet", fake):
-            return dmcore.run({"url": arg, **inputs}, self.cwd, lambda *a, **k: None, threading.Event(), **kw)
+            return run({"url": arg, **inputs}, self.cwd, lambda *a, **k: None, threading.Event(), **kw)
 
     def test_the_cache_is_named_in_the_data_dir_and_the_dht_is_on(self):
         self.dm(data_dir="/data/dm")
@@ -251,7 +250,7 @@ class Ending(DhtHarness):
 
 
 def bencode_info(t):
-    from dmcore.torrent import bencode
+    from torrent import bencode
 
     top, span = bencode.decode(t.data)
     return t.data[span[0] : span[1]]

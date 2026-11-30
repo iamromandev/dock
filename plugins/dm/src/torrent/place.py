@@ -3,8 +3,8 @@
 import errno
 import os
 
-from ..names import candidates
-from ..target import DmError
+from files.target import DmError
+from text.names import candidates
 
 # link() is unsupported on some filesystems; fall back to exclusive create + replace
 _NO_LINK = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV}

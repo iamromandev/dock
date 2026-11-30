@@ -8,9 +8,8 @@ import queue
 import sys
 import threading
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import dmcore
+from commands.run import run
+from files.target import Cancelled
 
 
 class Failure(Exception):
@@ -51,7 +50,7 @@ def handle(msg):
                 raise Failure(f"unknown command {params.get('command')}", -32601)
             cancelled.clear()
             outputs = {}
-            code = dmcore.run(params.get("inputs") or {}, params.get("cwd") or os.getcwd(), notify, cancelled,
+            code = run(params.get("inputs") or {}, params.get("cwd") or os.getcwd(), notify, cancelled,
                               data_dir=data_dir, outputs=outputs,
                               work_dir=params.get("work") if isinstance(params.get("work"), str) else None)
             result = {"exit_code": code, "outputs": {"files": outputs.get("files", [])}}
@@ -61,7 +60,7 @@ def handle(msg):
         else:
             raise Failure(f"unknown method {method}", -32601)
         send({"id": msg_id, "result": result})
-    except dmcore.Cancelled:
+    except Cancelled:
         send({"id": msg_id, "error": {"code": -32800, "message": "cancelled"}})
     except Failure as e:
         send({"id": msg_id, "error": {"code": e.code, "message": str(e)}})

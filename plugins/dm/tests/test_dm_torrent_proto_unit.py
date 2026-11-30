@@ -9,11 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import torrentkit
-from dmcore.torrent import picker, tracker, wire
+from torrent import picker, tracker, wire
 
 IH = b"\x11" * 20
 PID = b"-DM0200-" + b"x" * 12

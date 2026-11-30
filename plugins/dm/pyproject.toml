@@ -11,13 +11,13 @@ dev = ["coverage==7.17.5", "pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
 package = false
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 
 [tool.coverage.run]
 # Not `source`: main.py only runs as a script, never as an importable module.
-include = ["*/plugins/dm/main.py", "*/plugins/dm/dmcore/*"]
+include = ["*/plugins/dm/src/*"]
 patch = ["subprocess"]
 parallel = true
 dynamic_context = "test_function"
@@ -27,10 +27,10 @@ data_file = ".coverage"
 show_contexts = true
 
 [tool.ty.environment]
-extra-paths = ["tests"]
+extra-paths = ["src", "tests"]
 
 # The code base is untyped and relies on Optional attributes narrowed at runtime, so these rules
-# fire on correct code. Counts are the diagnostics each one hides in dmcore/ and main.py.
+# fire on correct code. Counts are the diagnostics each one hides in src/.
 [tool.ty.rules]
 invalid-argument-type = "ignore"    # 5: Optional values narrowed by runtime state
 invalid-assignment = "ignore"       # 2: untyped dict/attribute shapes

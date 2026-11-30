@@ -5,7 +5,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..target import DmError
+from files.target import DmError
+
 from .bencode import BencodeError, decode, encode
 
 MAX_TORRENT_BYTES = 10 * 1024 * 1024

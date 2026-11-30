@@ -4,7 +4,7 @@ layer: "application"
 tags: ["plugin"]
 
 fileGroups:
-  sources: ["main.py", "plugin.toml", "Dockerfile", "dmcore/**/*"]
+  sources: ["src/**/*", "plugin.toml", "Dockerfile"]
   configs: ["pyproject.toml", "uv.lock", "ruff.toml"]
 
 tasks:
