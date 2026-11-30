@@ -10,7 +10,7 @@ from manifest import ManifestError
 
 KIT = "dock_plugin"
 NOTE = (
-    "dock added this folder from packages/plugin-kit/dock_plugin when it installed the plugin.\n"
+    "dock added this folder from packages/py/plugin-kit/dock_plugin when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"
 )
 
@@ -26,7 +26,7 @@ def kit_path() -> Path:
     bundled = here.parent / "_kit" / KIT
     if (bundled / "__init__.py").is_file():
         return bundled
-    source = here.parents[3] / "plugin-kit" / KIT
+    source = here.parents[2] / "plugin-kit" / KIT
     if source.is_dir():
         return source
     raise KitMissing()

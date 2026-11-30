@@ -6,7 +6,7 @@ import pytest
 
 from conformance import runtime
 
-KIT = Path(runtime.__file__).resolve().parents[2] / "packages" / "plugin-kit" / "dock_plugin"
+KIT = Path(runtime.__file__).resolve().parents[2] / "packages" / "py" / "plugin-kit" / "dock_plugin"
 
 
 def test_kit_plugin_is_built_from_a_copy_with_the_kit_and_plain_ones_in_place(tmp_path):

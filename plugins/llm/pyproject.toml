@@ -11,7 +11,7 @@ dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86", "dock-plugin"]
 package = false
 
 [tool.uv.sources]
-dock-plugin = { path = "../../packages/plugin-kit", editable = true }
+dock-plugin = { path = "../../packages/py/plugin-kit", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
