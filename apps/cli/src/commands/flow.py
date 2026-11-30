@@ -18,7 +18,7 @@ from hostkit.manifest import Manifest, ManifestError
 from hostkit.process import PluginError
 from hostkit.store import Store, staged
 
-from src import paths
+from src.config import paths
 from src.terminal.stdio import ask_stdin
 from src.ui.ui import make_ui
 

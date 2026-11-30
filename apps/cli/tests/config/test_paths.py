@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src import paths
+from src.config import paths
 from src import main as main_mod
 from hostkit.manifest import ManifestError
 from hostkit.store import Store
@@ -95,7 +95,7 @@ class MainWiring(PathsCase):
 
         with (
             mock.patch.object(main_mod, "cmd_help", probe),
-            mock.patch("src.shell.start", probe),
+            mock.patch("src.commands.shell.start", probe),
             mock.patch("sys.stderr", new_callable=io.StringIO) as err,
         ):
             code = main_mod.main(argv)

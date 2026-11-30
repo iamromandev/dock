@@ -26,6 +26,6 @@ def test_dockenv_is_a_byte_copy_of_the_host_one():
 
 
 def test_paths_is_a_byte_copy_of_the_cli_one():
-    # bug: src/paths.py is fixed in the CLI only (or here only) and the two resolve folders differently
-    cli = SERVER_TESTS.parent.parent / "cli" / "src" / "paths.py"
+    # bug: src/config/paths.py is fixed in the CLI only (or here only) and the two resolve folders differently
+    cli = SERVER_TESTS.parent.parent / "cli" / "src" / "config" / "paths.py"
     assert (SERVER_TESTS.parent / "src" / "paths.py").read_bytes() == cli.read_bytes()

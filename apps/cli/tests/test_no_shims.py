@@ -9,9 +9,9 @@ HOST_SRC = SRC.parents[2] / "packages" / "py" / "hostkit" / "src" / "hostkit"
 
 HOST = {p.stem for p in HOST_SRC.glob("*.py")} - {"__init__"}
 # The CLI's own modules that happen to share a name with a host module: they hold real code (and are
-# imported as `src.flow` / `src.ui`); anything else with a host name is a copy or a shim.
-OWN = {"src/flow.py", "src/ui/ui.py"}
-OWN_DOTTED = {"src.flow", "src.ui", "src.ui.ui"}
+# imported as `src.commands.flow` / `src.ui`); anything else with a host name is a copy or a shim.
+OWN = {"src/commands/flow.py", "src/ui/ui.py"}
+OWN_DOTTED = {"src.commands.flow", "src.ui", "src.ui.ui"}
 
 
 def _py(root: Path) -> list[Path]:
@@ -104,12 +104,12 @@ def _plant(tmp_path: Path, files: dict[str, str]) -> Path:
 
 
 def test_planted_copy_of_a_host_module_over_an_own_module_is_flagged(tmp_path):
-    # bug: byte copy of the host's flow.py at src/flow.py is accepted
+    # bug: byte copy of the host's flow.py at src/commands/flow.py is accepted
     host = tmp_path / "host"
     host.mkdir()
     (host / "flow.py").write_text('"""doc"""\n\ndef run():\n    return 1\n', encoding="utf-8")
     (host / "ui.py").write_text("class UI: ...\n", encoding="utf-8")
-    src = _plant(tmp_path, {"flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "ui/ui.py": "class UI: ...\n"})
+    src = _plant(tmp_path, {"commands/flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "ui/ui.py": "class UI: ...\n"})
     assert len(_own_copies(src, host)) == 2
 
 
