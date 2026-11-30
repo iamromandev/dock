@@ -1,6 +1,6 @@
 # Writing a dock plugin
 
-A plugin is a container that speaks the JSON-RPC protocol of [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) over stdin and stdout. Python plugins share the kit `dock_plugin` (moon project `plugin-kit`, [packages/plugin-kit](../packages/plugin-kit)): the protocol loop, cancel, safe files and network plumbing. It is Python standard library only.
+A plugin is a container that speaks the JSON-RPC protocol of [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) over stdin and stdout. Python plugins share the kit `dock_plugin` (moon project `plugin-kit`, [packages/py/plugin-kit](../packages/py/plugin-kit)): the protocol loop, cancel, safe files and network plumbing. It is Python standard library only.
 
 ## Layout of a plugin
 
@@ -53,14 +53,14 @@ A plugin that needs a model answer declares `llm` in `[capabilities].permissions
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `main.py`, `plugin.toml`, `<name>core/`, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
-2. Add `kit = "dock_plugin"` at the top of `plugin.toml`, and in `pyproject.toml` the dev dependency `dock-plugin` with `[tool.uv.sources] dock-plugin = { path = "../../packages/plugin-kit", editable = true }`, then `uv lock`. Add `known-first-party = ["dock_plugin"]` under `[lint.isort]` in `ruff.toml`. Do not create a `dock_plugin/` folder (it is git-ignored): dock adds it on install.
+2. Add `kit = "dock_plugin"` at the top of `plugin.toml`, and in `pyproject.toml` the dev dependency `dock-plugin` with `[tool.uv.sources] dock-plugin = { path = "../../packages/py/plugin-kit", editable = true }`, then `uv lock`. Add `known-first-party = ["dock_plugin"]` under `[lint.isort]` in `ruff.toml`. Do not create a `dock_plugin/` folder (it is git-ignored): dock adds it on install.
 3. Dockerfile: `COPY main.py plugin.toml /plugin/`, then `COPY <name>core/ /plugin/<name>core/` and `COPY dock_plugin/ /plugin/dock_plugin/` (a directory is copied by its contents, so each gets its own line).
-4. `moon.yml`: put `main.py`, `plugin.toml`, `Dockerfile`, `<name>core/**/*` and `/packages/plugin-kit/dock_plugin/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
+4. `moon.yml`: put `main.py`, `plugin.toml`, `Dockerfile`, `<name>core/**/*` and `/packages/py/plugin-kit/dock_plugin/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
 5. Write the tests, `make <name>-check` and `make <name>-test`.
 
 ## Changing the kit
 
-Edit `packages/plugin-kit/dock_plugin/`. Run each plugin's tests (they use the kit through the path dependency), then reinstall the plugins so they get the new kit. A plugin that ships its own `dock_plugin/` folder is refused at install.
+Edit `packages/py/plugin-kit/dock_plugin/`. Run each plugin's tests (they use the kit through the path dependency), then reinstall the plugins so they get the new kit. A plugin that ships its own `dock_plugin/` folder is refused at install.
 
 A plain `docker build plugins/<name>` no longer works, because the folder has no kit. `dock plugin install` and the conformance checker (`protocol`) stage the kit next to the plugin before they build.
 

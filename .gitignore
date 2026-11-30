@@ -30,5 +30,5 @@ coverage.json
 coverage.txt
 
 ### plugins ###
-# dock adds the kit when it installs a plugin; plugins use packages/plugin-kit as a path dependency in dev.
+# dock adds the kit when it installs a plugin; plugins use packages/py/plugin-kit as a path dependency in dev.
 plugins/*/dock_plugin/

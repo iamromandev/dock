@@ -1,15 +1,15 @@
-# Lints, type-checks and tests the plugin kit (packages/plugin-kit/) on every push and pull request to dev and main
+# Lints, type-checks and tests the plugin kit (packages/py/plugin-kit/) on every push and pull request to dev and main
 # that touches the kit. The steps
-# call uv and python directly, the same commands as packages/plugin-kit/moon.yml's check-ci and test.
+# call uv and python directly, the same commands as packages/py/plugin-kit/moon.yml's check-ci and test.
 name: plugin-kit
 
 on:
   push:
     branches: [dev, main]
-    paths: ["packages/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
+    paths: ["packages/py/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
   pull_request:
     branches: [dev, main]
-    paths: ["packages/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
+    paths: ["packages/py/plugin-kit/**", ".github/workflows/plugin-kit.yml"]
 
 permissions:
   contents: read
@@ -20,12 +20,12 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: packages/plugin-kit
+        working-directory: packages/py/plugin-kit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # uv installs Python 3.15.2 from packages/plugin-kit/.python-version. Same uv as .prototools.
+      # uv installs Python 3.15.2 from packages/py/plugin-kit/.python-version. Same uv as .prototools.
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.13.10"

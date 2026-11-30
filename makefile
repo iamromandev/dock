@@ -234,7 +234,7 @@ llm-clean: # Remove the llm plugin's Python caches
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?#' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?#"}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
-## plugin-kit - delegates to packages/plugin-kit/moon.yml
+## plugin-kit - delegates to packages/py/plugin-kit/moon.yml
 plugin-kit-install: # Install the plugin kit's dev tools
 	$(MOON) run plugin-kit:install
 
