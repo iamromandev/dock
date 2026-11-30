@@ -4,7 +4,7 @@ layer: "library"
 tags: ["library"]
 
 fileGroups:
-  sources: ["dock_plugin/**/*"]
+  sources: ["src/dock_plugin/**/*"]
   configs: ["pyproject.toml", "uv.lock", "ruff.toml"]
 
 tasks:
