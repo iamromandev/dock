@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-BRAIN = Path(__file__).resolve().parent.parent / "main.py"
+BRAIN = Path(__file__).resolve().parent.parent / "src" / "main.py"
 FLOW = {"params": {}, "steps": [{"plugin": "dev.dock.dm", "command": "dm", "inputs": {"url": "http://x", "dir": "{work}"}}]}
 
 
@@ -198,7 +198,7 @@ class Brain(unittest.TestCase):
         self.assertEqual(self.answers()[2]["result"]["flow"], FLOW)
 
     def test_the_manifest_asks_for_llm_only(self):
-        m = tomllib.loads((BRAIN.parent / "plugin.toml").read_text(encoding="utf-8"))
+        m = tomllib.loads((BRAIN.parent.parent / "plugin.toml").read_text(encoding="utf-8"))
         self.assertEqual(m["capabilities"]["permissions"], ["llm"])
         self.assertEqual(m["capabilities"].get("env", []), [])
 

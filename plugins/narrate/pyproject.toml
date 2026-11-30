@@ -14,7 +14,7 @@ package = false
 plugkit = { path = "../../packages/py/plugkit", editable = true }
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 

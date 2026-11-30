@@ -7,7 +7,7 @@ Metal, so this cannot run in a container; the image plugin (in a container) call
 ## Start
 
 ```sh
-uv run --project plugins/image/server python plugins/image/server/serve.py
+uv run --project plugins/image/server python plugins/image/server/src/serve.py
 ```
 
 Binds `127.0.0.1` only; port from `DOCK_IMAGE_PORT` (default 7860). Apple Silicon only (the project

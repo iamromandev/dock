@@ -13,13 +13,13 @@ import unittest
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN))
-MAIN = PLUGIN / "main.py"
+MAIN = PLUGIN / "src" / "main.py"
 
 import main
 from plugkit.cancel import Failure
-from translatecore import markdown, subs, translate
-from translatecore import text as textmod
+from text import markdown, subs
+from text import text as textmod
+from work import translate
 
 SECRET = "SECRETDOCWORD"
 
@@ -591,7 +591,7 @@ class Failures(Base):
         from unittest import mock
 
         from plugkit import rpc
-        from translatecore import run as runmod
+        from commands import run as runmod
 
         rpc.setup(main.COMMANDS, "translate", "translating")
         (self.inn / "a.txt").write_text(SECRET)

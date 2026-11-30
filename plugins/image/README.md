@@ -14,7 +14,7 @@ dock plugin install plugins/image
 On the host, see [server/README.md](server/README.md):
 
 ```sh
-uv run --project plugins/image/server python plugins/image/server/serve.py
+uv run --project plugins/image/server python plugins/image/server/src/serve.py
 ```
 
 The model is Z-Image-Turbo 4-bit (`filipstrand/Z-Image-Turbo-mflux-4bit`). It is not gated: no Hugging Face

@@ -27,12 +27,14 @@ from pathlib import Path
 from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN))
-EXTRACT = PLUGIN / "main.py"
+EXTRACT = PLUGIN / "src" / "main.py"
 
 from plugkit import cancel
 from plugkit.cancel import Cancelled, Failure
-from extractcore import checker, names, progress, readers, run as runner, writer
+from commands import run as runner
+from files import readers, writer
+from text import names
+from work import checker, progress
 
 MIB = 1 << 20
 MTIME = 1_600_000_000

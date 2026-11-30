@@ -7,7 +7,7 @@ needs Metal, so this cannot run in a container; the narrate plugin (in a contain
 ## Start
 
 ```sh
-uv run --project plugins/narrate/server python plugins/narrate/server/serve.py
+uv run --project plugins/narrate/server python plugins/narrate/server/src/serve.py
 ```
 
 Binds `127.0.0.1` only; port from `DOCK_NARRATE_PORT` (default 7861). Apple Silicon only (the project resolves for

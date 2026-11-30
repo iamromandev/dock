@@ -241,7 +241,9 @@ def test_post_without_json_content_type_is_415(server, ctype):
     sock = socket.create_connection(("127.0.0.1", server[0].server_address[1]), timeout=5)
     ct = b"" if ctype is None else b"Content-Type: " + ctype.encode() + b"\r\n"
     sock.sendall(b"POST /speak HTTP/1.1\r\nHost: " + HOST.encode() + b"\r\n" + ct + b"Content-Length: 2\r\n\r\n{}")
-    data = sock.recv(4096)
+    data = b""
+    while chunk := sock.recv(4096):  # the server sends headers and body apart: read to the close
+        data += chunk
     sock.close()
     assert data.split()[1] == b"415"
     assert b"Content-Type must be application/json" in data

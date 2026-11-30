@@ -54,4 +54,4 @@ Permissions: `fs:read:in`, `fs:write:cwd`.
 
 ## Develop
 
-`make extract-test`, `make extract-check-ci` (the tests drive `main.py` over stdio; no Docker needed).
+`make extract-test`, `make extract-check-ci` (the tests drive `src/main.py` over stdio; no Docker needed).

@@ -8,7 +8,7 @@ transcribe plugin (in a container) decodes media with ffmpeg and posts PCM windo
 ## Start
 
 ```sh
-uv run --project plugins/transcribe/server python plugins/transcribe/server/serve.py
+uv run --project plugins/transcribe/server python plugins/transcribe/server/src/serve.py
 ```
 
 Binds `127.0.0.1` only; port from `DOCK_TRANSCRIBE_PORT` (default 7862). Apple Silicon only (the project resolves
