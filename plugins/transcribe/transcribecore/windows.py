@@ -2,7 +2,7 @@
 
 import math
 
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit.cancel import Cancelled, Failure
 
 from .render import clock
 

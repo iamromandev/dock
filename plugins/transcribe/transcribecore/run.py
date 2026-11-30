@@ -3,8 +3,8 @@
 import os
 import re
 
-from dock_plugin import cancel, env, files, net, rpc, ui
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit import cancel, env, files, net, rpc, ui
+from plugkit.cancel import Cancelled, Failure
 
 from .client import URL_VAR, post
 from .media import decode, probe

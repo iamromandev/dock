@@ -149,7 +149,7 @@ class PluginProcess:
         self.on_reply: dict[int, Callable[[dict], None]] = {}  # request id -> who takes its reply instead of wait_for
         self.on_gone: Callable[[PluginProcess], None] | None = None  # told once, when it exits or is stopped
         self._gone_told = False
-        self.name: str | None = None    # the name its initialize answered (the dock_plugin kit's bar id)
+        self.name: str | None = None    # the name its initialize answered (the plugkit kit's bar id)
         self._ids = itertools.count(1)
         # Everything for the plugin's stdin goes through this queue to one writer thread, so a plugin that stops
         # reading can block that thread only: the hub (cancel, shutdown, replies) just queues and carries on.

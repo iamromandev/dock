@@ -3,8 +3,8 @@
 import os
 import time
 
-from dock_plugin import files
-from dock_plugin.cancel import Failure
+from plugkit import files
+from plugkit.cancel import Failure
 
 LENGTHS = {"short": (300, 150, 600), "medium": (800, 400, 1500), "long": (1500, 800, 3000)}  # target, min, max words
 AUDIENCES = {

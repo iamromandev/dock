@@ -3,7 +3,7 @@
 import errno
 import os
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 from .checker import Checker, Entry
 from .names import check_name

@@ -18,7 +18,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  └─ cross/         a Kotlin Multiplatform desktop client for the server (moon project `cross`; see apps/cross/README.md)
 ├─ packages/
 │  ├─ host/          the host core the CLI and the server share (moon project `host`)
-│  └─ plugin-kit/    `dock_plugin`, the stdlib-only kit plugins vendor: stdio loop, cancel, files, network (moon project `plugin-kit`; see [docs/PLUGINS.md](docs/PLUGINS.md))
+│  └─ plugkit/    `plugkit`, the stdlib-only kit plugins vendor: stdio loop, cancel, files, network (moon project `plugkit`; see [docs/PLUGINS.md](docs/PLUGINS.md))
 ├─ plugins/          container plugins, usable by any host
 │  ├─ dm/            the downloader (moon project `dm`)
 │  │  ├─ tests/      dm's in-process tests (pytest, no container runtime) and the torrent fixtures
@@ -69,7 +69,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
 | `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
-| `make plugin-kit-install`, `plugin-kit-check`, `plugin-kit-check-ci`, `plugin-kit-test`, `plugin-kit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
+| `make plugkit-install`, `plugkit-check`, `plugkit-check-ci`, `plugkit-test`, `plugkit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
 | `make install-hooks` | Install pre-commit and its git hook (runs `cli:check` on staged `apps/cli/**/*.py`, `dm:check` on staged `plugins/dm/**/*.py`); once per clone |
 | `make install`, `check`, `check-ci`, `test`, `clean` | The same task in every project (`install` runs `cli:sync` for the CLI) |

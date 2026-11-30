@@ -18,10 +18,10 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 MAIN = PLUGIN / "main.py"
 
-import dock_plugin.llm as llm_module
+import plugkit.llm as llm_module
 import main  # the loop only runs under __main__, so the helpers can be tested directly
-from dock_plugin import cancel, files, rpc
-from dock_plugin.cancel import Failure
+from plugkit import cancel, files, rpc
+from plugkit.cancel import Failure
 from summarizecore import prompts, rounds
 from summarizecore import text as textmod
 

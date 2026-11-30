@@ -4,7 +4,7 @@ import json
 import math
 import subprocess
 
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit.cancel import Cancelled, Failure
 
 PROTOCOLS = "file,pipe"  # the only protocols ffmpeg and ffprobe may open: a crafted playlist cannot reach the network
 PROBE_TIMEOUT = 60  # seconds

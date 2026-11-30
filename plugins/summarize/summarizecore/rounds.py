@@ -1,6 +1,6 @@
 """Rounds of partial summaries until the text fits one call, then the final call."""
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 from .prompts import INSTRUCTIONS, PARTIAL
 from .text import chunk, fits

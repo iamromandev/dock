@@ -3,8 +3,8 @@
 import os
 import time
 
-from dock_plugin import files
-from dock_plugin.cancel import Failure
+from plugkit import files
+from plugkit.cancel import Failure
 
 MODELS = ("z-image-turbo",)
 

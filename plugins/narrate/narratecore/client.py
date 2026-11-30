@@ -5,8 +5,8 @@ import base64
 import binascii
 import json
 
-from dock_plugin import net
-from dock_plugin.cancel import Failure
+from plugkit import net
+from plugkit.cancel import Failure
 
 from .wav import SAMPLE_RATE
 

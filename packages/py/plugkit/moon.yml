@@ -1,10 +1,10 @@
-id: "plugin-kit"
+id: "plugkit"
 language: "python"
 layer: "library"
 tags: ["library"]
 
 fileGroups:
-  sources: ["src/dock_plugin/**/*"]
+  sources: ["src/plugkit/**/*"]
   configs: ["pyproject.toml", "uv.lock", "ruff.toml"]
 
 tasks:

@@ -2,7 +2,7 @@
 
 import time
 
-from dock_plugin import ui
+from plugkit import ui
 
 BAR_EVERY = 0.25  # seconds between progress bars (4 a second; the final bar makes it at most 5)
 

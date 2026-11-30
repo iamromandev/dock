@@ -2,7 +2,7 @@
 Long texts are summarized in chunks first. JSON-RPC 2.0, one JSON object line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
-from dock_plugin import rpc
+from plugkit import rpc
 from summarizecore.run import run
 
 COMMANDS = {"summarize": run}

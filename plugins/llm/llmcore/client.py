@@ -4,8 +4,8 @@ import json
 import re
 import secrets
 
-from dock_plugin import net
-from dock_plugin.cancel import Failure
+from plugkit import net
+from plugkit.cancel import Failure
 
 URL_VAR = "DOCK_LLM_URL"
 MAX_REPLY = 8_000_000  # bytes accepted in one answer

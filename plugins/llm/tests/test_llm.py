@@ -254,7 +254,7 @@ class Errors(Base):
             self.assertNotIn(SYSTEM_SECRET, everything)
 
     def test_the_manifest_asks_for_the_kit(self):
-        self.assertEqual(tomllib.loads((PLUGIN / "plugin.toml").read_text())["kit"], "dock_plugin")
+        self.assertEqual(tomllib.loads((PLUGIN / "plugin.toml").read_text())["kit"], "plugkit")
 
 
 class Cancel(Base):

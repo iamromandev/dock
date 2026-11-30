@@ -1,15 +1,15 @@
 # Writing a dock plugin
 
-A plugin is a container that speaks the JSON-RPC protocol of [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) over stdin and stdout. Python plugins share the kit `dock_plugin` (moon project `plugin-kit`, [packages/py/plugin-kit](../packages/py/plugin-kit)): the protocol loop, cancel, safe files and network plumbing. It is Python standard library only.
+A plugin is a container that speaks the JSON-RPC protocol of [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) over stdin and stdout. Python plugins share the kit `plugkit` (moon project `plugkit`, [packages/py/plugkit](../packages/py/plugkit)): the protocol loop, cancel, safe files and network plumbing. It is Python standard library only.
 
 ## Layout of a plugin
 
 ```
 plugins/<name>/
   main.py          thin: imports, a command table, rpc.run (about 60 lines at most)
-  plugin.toml      the manifest; kit = "dock_plugin" at the top asks dock to add the kit
+  plugin.toml      the manifest; kit = "plugkit" at the top asks dock to add the kit
   <name>core/      the plugin's own logic, one module per concern
-  (no dock_plugin/ here: dock adds the kit when it installs the plugin)
+  (no plugkit/ here: dock adds the kit when it installs the plugin)
   tests/           unit tests on <name>core, a few end-to-end tests over stdio
   Dockerfile, moon.yml, pyproject.toml, ruff.toml, uv.lock, README.md
 ```
@@ -17,7 +17,7 @@ plugins/<name>/
 `main.py` holds no logic:
 
 ```python
-from dock_plugin import rpc
+from plugkit import rpc
 from greetcore.commands import greet
 
 rpc.run({"greet": greet}, "greet", "greeting")
@@ -48,19 +48,19 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 
 ## The llm permission
 
-A plugin that needs a model answer declares `llm` in `[capabilities].permissions` and calls `dock_plugin.llm.chat`, which sends the `llm.chat` request (see [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)). The host starts `dev.dock.llm`, the only plugin that talks to Ollama, and forwards its progress bar and logs. The plugin gets no network, no `DOCK_<NAME>_URL` or model setting: the user configures `DOCK_LLM_URL` and `DOCK_LLM_MODEL` once and installs `plugins/llm`. A plugin not on the kit sends the same request itself (brain does, in about 25 lines).
+A plugin that needs a model answer declares `llm` in `[capabilities].permissions` and calls `plugkit.llm.chat`, which sends the `llm.chat` request (see [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)). The host starts `dev.dock.llm`, the only plugin that talks to Ollama, and forwards its progress bar and logs. The plugin gets no network, no `DOCK_<NAME>_URL` or model setting: the user configures `DOCK_LLM_URL` and `DOCK_LLM_MODEL` once and installs `plugins/llm`. A plugin not on the kit sends the same request itself (brain does, in about 25 lines).
 
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `main.py`, `plugin.toml`, `<name>core/`, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
-2. Add `kit = "dock_plugin"` at the top of `plugin.toml`, and in `pyproject.toml` the dev dependency `dock-plugin` with `[tool.uv.sources] dock-plugin = { path = "../../packages/py/plugin-kit", editable = true }`, then `uv lock`. Add `known-first-party = ["dock_plugin"]` under `[lint.isort]` in `ruff.toml`. Do not create a `dock_plugin/` folder (it is git-ignored): dock adds it on install.
-3. Dockerfile: `COPY main.py plugin.toml /plugin/`, then `COPY <name>core/ /plugin/<name>core/` and `COPY dock_plugin/ /plugin/dock_plugin/` (a directory is copied by its contents, so each gets its own line).
-4. `moon.yml`: put `main.py`, `plugin.toml`, `Dockerfile`, `<name>core/**/*` and `/packages/py/plugin-kit/src/dock_plugin/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
+2. Add `kit = "plugkit"` at the top of `plugin.toml`, and in `pyproject.toml` the dev dependency `plugkit` with `[tool.uv.sources] plugkit = { path = "../../packages/py/plugkit", editable = true }`, then `uv lock`. Add `known-first-party = ["plugkit"]` under `[lint.isort]` in `ruff.toml`. Do not create a `plugkit/` folder (it is git-ignored): dock adds it on install.
+3. Dockerfile: `COPY main.py plugin.toml /plugin/`, then `COPY <name>core/ /plugin/<name>core/` and `COPY plugkit/ /plugin/plugkit/` (a directory is copied by its contents, so each gets its own line).
+4. `moon.yml`: put `main.py`, `plugin.toml`, `Dockerfile`, `<name>core/**/*` and `/packages/py/plugkit/src/plugkit/**/*` in the `sources` file group, so changes (the kit's too) rerun the checks.
 5. Write the tests, `make <name>-check` and `make <name>-test`.
 
 ## Changing the kit
 
-Edit `packages/py/plugin-kit/src/dock_plugin/`. Run each plugin's tests (they use the kit through the path dependency), then reinstall the plugins so they get the new kit. A plugin that ships its own `dock_plugin/` folder is refused at install.
+Edit `packages/py/plugkit/src/plugkit/`. Run each plugin's tests (they use the kit through the path dependency), then reinstall the plugins so they get the new kit. A plugin that ships its own `plugkit/` folder is refused at install.
 
 A plain `docker build plugins/<name>` no longer works, because the folder has no kit. `dock plugin install` and the conformance checker (`protocol`) stage the kit next to the plugin before they build.
 
@@ -73,4 +73,8 @@ A plain `docker build plugins/<name>` no longer works, because the folder has no
 
 ## Not yet on the kit
 
-transcribe, summarize, translate, llm, story, image, narrate and extract are on the kit. These plugins still carry their own copy of the plumbing and have no `dock_plugin/`: brain, dm. They move over one at a time.
+transcribe, summarize, translate, llm, story, image, narrate and extract are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
+
+## Kit renamed
+
+The kit was renamed to `plugkit`. A manifest that still names the kit by its old name is refused: set `kit = "plugkit"` and reinstall the plugin. Plugins installed before the rename keep an old vendored folder until they are reinstalled.

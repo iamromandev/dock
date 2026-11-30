@@ -20,8 +20,8 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 NARRATE = PLUGIN / "main.py"
 
-from dock_plugin import cancel
-from dock_plugin.cancel import Failure
+from plugkit import cancel
+from plugkit.cancel import Failure
 from narratecore import client, run as runner, text as speech
 
 

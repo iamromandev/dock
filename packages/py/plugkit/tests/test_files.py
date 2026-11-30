@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from dock_plugin.cancel import Call, Cancelled, Failure
-from dock_plugin.files import Outputs, plain_name, resolve_source
+from plugkit.cancel import Call, Cancelled, Failure
+from plugkit.files import Outputs, plain_name, resolve_source
 
 
 @pytest.fixture

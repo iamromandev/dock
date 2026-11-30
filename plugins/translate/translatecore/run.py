@@ -4,8 +4,8 @@ import os
 import re
 import stat
 
-from dock_plugin import cancel, env, files, llm, rpc, ui
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit import cancel, env, files, llm, rpc, ui
+from plugkit.cancel import Cancelled, Failure
 
 from . import subs
 from .text import decode

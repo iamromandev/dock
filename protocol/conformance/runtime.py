@@ -68,8 +68,8 @@ def load_manifest(plugin_dir: Path) -> Manifest:
     container = data.get("run", {}).get("container")
     if not data.get("id") or not data.get("version") or not isinstance(container, dict) or "cmd" not in container:
         raise ValueError(f"{plugin_dir}/plugin.toml: needs id, version and [run].container with a cmd")
-    if "kit" in data and data["kit"] != "dock_plugin":
-        raise ValueError(f'{plugin_dir}/plugin.toml: kit must be the string "dock_plugin"')
+    if "kit" in data and data["kit"] != "plugkit":
+        raise ValueError(f'{plugin_dir}/plugin.toml: kit must be the string "plugkit"')
     return Manifest(
         id=data["id"],
         version=data["version"],
@@ -84,9 +84,9 @@ def image_tag(m: Manifest) -> str:
     return f"dock-conformance/{m.id}:{m.version}"
 
 
-KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "py" / "plugin-kit" / "src" / "dock_plugin"  # protocol does not depend on the host
+KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "py" / "plugkit" / "src" / "plugkit"  # protocol does not depend on the host
 KIT_NOTE = (  # the same text the host's kit.py writes: this is how dock installs a plugin that declares the kit
-    "dock added this folder from packages/py/plugin-kit/dock_plugin when it installed the plugin.\n"
+    "dock added this folder from packages/py/plugkit/src/plugkit when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"
 )
 _IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as the host's store.py
@@ -103,9 +103,9 @@ def _make_writable(path: Path) -> None:
 
 
 def _add_kit(ctx: Path) -> None:
-    target = ctx / "dock_plugin"
+    target = ctx / "plugkit"
     if os.path.lexists(target):
-        raise ValueError(f"{target}: a plugin that declares the kit must not ship dock_plugin/")
+        raise ValueError(f"{target}: a plugin that declares the kit must not ship plugkit/")
     target.mkdir()
     for path in sorted(KIT_DIR.rglob("*.py")):
         rel = path.relative_to(KIT_DIR)
@@ -117,9 +117,9 @@ def _add_kit(ctx: Path) -> None:
 
 @contextmanager
 def build_context(plugin_dir: Path) -> Generator[Path]:
-    """The folder to build from: the plugin itself, or (kit = "dock_plugin") a temp copy plus the kit, as dock installs it."""
+    """The folder to build from: the plugin itself, or (kit = "plugkit") a temp copy plus the kit, as dock installs it."""
     plugin_dir = Path(plugin_dir)
-    if load_manifest(plugin_dir).kit != "dock_plugin":
+    if load_manifest(plugin_dir).kit != "plugkit":
         yield plugin_dir
         return
     tmp = Path(tempfile.mkdtemp(prefix="dock-conformance-"))

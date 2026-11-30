@@ -2,7 +2,7 @@
 
 import re
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 LIMIT = 12_000  # characters of text sent in one call
 BUDGET = 3_000  # estimated tokens of text sent in one call (the model's context is run.NUM_CTX)

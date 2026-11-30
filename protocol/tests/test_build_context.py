@@ -1,4 +1,4 @@
-"""A plugin that declares kit = "dock_plugin" is built from a copy that holds the kit, with no Docker needed."""
+"""A plugin that declares kit = "plugkit" is built from a copy that holds the kit, with no Docker needed."""
 
 from pathlib import Path
 
@@ -6,27 +6,27 @@ import pytest
 
 from conformance import runtime
 
-KIT = Path(runtime.__file__).resolve().parents[2] / "packages" / "py" / "plugin-kit" / "src" / "dock_plugin"
+KIT = Path(runtime.__file__).resolve().parents[2] / "packages" / "py" / "plugkit" / "src" / "plugkit"
 
 
 def test_kit_plugin_is_built_from_a_copy_with_the_kit_and_plain_ones_in_place(tmp_path):
     plugin = tmp_path / "p"
     plugin.mkdir()
     (plugin / "plugin.toml").write_text(
-        'id = "dev.t.p"\nversion = "1"\nkit = "dock_plugin"\n[run]\ncontainer = { cmd = "x" }\n'
+        'id = "dev.t.p"\nversion = "1"\nkit = "plugkit"\n[run]\ncontainer = { cmd = "x" }\n'
     )
-    assert runtime.load_manifest(plugin).kit == "dock_plugin"
+    assert runtime.load_manifest(plugin).kit == "plugkit"
     with runtime.build_context(plugin) as ctx:
         assert ctx != plugin and (ctx / "plugin.toml").is_file()
-        assert {p.name for p in (ctx / "dock_plugin").glob("*.py")} == {p.name for p in KIT.glob("*.py")}
-    assert not ctx.exists() and not (plugin / "dock_plugin").exists()
+        assert {p.name for p in (ctx / "plugkit").glob("*.py")} == {p.name for p in KIT.glob("*.py")}
+    assert not ctx.exists() and not (plugin / "plugkit").exists()
 
     (plugin / "plugin.toml").write_text('id = "dev.t.p"\nversion = "1"\n[run]\ncontainer = { cmd = "x" }\n')
     with runtime.build_context(plugin) as ctx:
         assert ctx == plugin
 
 
-def make(tmp_path, kit_line='kit = "dock_plugin"\n'):
+def make(tmp_path, kit_line='kit = "plugkit"\n'):
     plugin = tmp_path / "p"
     (plugin / ".git").mkdir(parents=True)
     (plugin / ".git" / "x").write_text("x")
@@ -39,7 +39,7 @@ def make(tmp_path, kit_line='kit = "dock_plugin"\n'):
 def test_context_ignores_what_the_store_ignores_and_writes_the_note(tmp_path):
     with runtime.build_context(make(tmp_path)) as ctx:
         assert not (ctx / ".git").exists()
-        assert (ctx / "dock_plugin" / "VENDORED").read_text().startswith("dock added this folder")
+        assert (ctx / "plugkit" / "VENDORED").read_text().startswith("dock added this folder")
 
 
 def test_other_kit_value_is_rejected(tmp_path):
@@ -52,6 +52,6 @@ def test_context_is_removed_when_the_body_raises_even_if_read_only(tmp_path):
     with pytest.raises(RuntimeError):
         with runtime.build_context(make(tmp_path)) as ctx:
             seen.append(ctx)
-            (ctx / "dock_plugin").chmod(0o500)
+            (ctx / "plugkit").chmod(0o500)
             raise RuntimeError("boom")
     assert not seen[0].exists()

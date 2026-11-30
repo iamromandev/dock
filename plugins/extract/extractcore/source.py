@@ -3,7 +3,7 @@
 import os
 import stat
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 
 def inside(real, root):

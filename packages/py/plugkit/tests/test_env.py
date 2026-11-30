@@ -1,7 +1,7 @@
 import pytest
 
-from dock_plugin.cancel import Failure
-from dock_plugin.env import positive_int
+from plugkit.cancel import Failure
+from plugkit.env import positive_int
 
 
 @pytest.mark.parametrize("value", [None, ""])

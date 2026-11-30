@@ -3,8 +3,8 @@
 import json
 import os
 
-from dock_plugin import cancel, net, rpc, ui
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit import cancel, net, rpc, ui
+from plugkit.cancel import Cancelled, Failure
 
 from . import client
 

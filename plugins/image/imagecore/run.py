@@ -2,8 +2,8 @@
 
 import os
 
-from dock_plugin import cancel, files, net, ui
-from dock_plugin.cancel import Failure
+from plugkit import cancel, files, net, ui
+from plugkit.cancel import Failure
 
 from . import client
 from .check import check

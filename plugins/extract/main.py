@@ -5,7 +5,7 @@ safely into a new folder (stdlib only). JSON-RPC 2.0, one JSON object per line o
 encrypted with the old ZipCrypto scheme asks the host for its password through a `form` request.
 """
 
-from dock_plugin import rpc
+from plugkit import rpc
 from extractcore.run import run
 
 COMMANDS = {"extract": run}

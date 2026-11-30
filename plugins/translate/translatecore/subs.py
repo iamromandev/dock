@@ -4,7 +4,7 @@ they are. Only the text lines of a cue are ever translated, so numbers, timings 
 import re
 from dataclasses import dataclass, field
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 BATCH = 40  # cues sent in one call
 SRT_TIME = re.compile(r"\d{1,3}:\d{2}:\d{2}[,.]\d{3}[ \t]+-->[ \t]+\d{1,3}:\d{2}:\d{2}[,.]\d{3}[ \t]*")

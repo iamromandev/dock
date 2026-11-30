@@ -22,7 +22,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 MAIN = PLUGIN / "main.py"
 
-from dock_plugin import cancel, files, rpc
+from plugkit import cancel, files, rpc
 from transcribecore import client, render, run
 
 rpc.setup({"transcribe": run.run}, "transcribe", "transcribing")  # so rpc.invoke can run the command in this process
