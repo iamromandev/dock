@@ -84,12 +84,12 @@ def image_tag(m: Manifest) -> str:
     return f"dock-conformance/{m.id}:{m.version}"
 
 
-KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "plugin-kit" / "dock_plugin"  # protocol does not depend on dock_host
-KIT_NOTE = (  # the same text dock_host.kit writes: this is how dock installs a plugin that declares the kit
+KIT_DIR = Path(__file__).resolve().parents[2] / "packages" / "plugin-kit" / "dock_plugin"  # protocol does not depend on the host
+KIT_NOTE = (  # the same text the host's kit.py writes: this is how dock installs a plugin that declares the kit
     "dock added this folder from packages/plugin-kit/dock_plugin when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"
 )
-_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as dock_host.store
+_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # as the host's store.py
 
 
 def _make_writable(path: Path) -> None:

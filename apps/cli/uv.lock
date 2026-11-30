@@ -71,7 +71,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "dock-host", editable = "../../packages/host" }]
+requires-dist = [{ name = "dock-host", editable = "../../packages/py/host" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -84,7 +84,7 @@ dev = [
 [[package]]
 name = "dock-host"
 version = "0.2.0"
-source = { editable = "../../packages/host" }
+source = { editable = "../../packages/py/host" }
 
 [package.metadata]
 

@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from dock_host.store import Store
+from store import Store
 
 from src import config
 

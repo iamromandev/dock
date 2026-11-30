@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from src import paths
 from src import main as main_mod
-from dock_host.manifest import ManifestError
-from dock_host.store import Store
+from manifest import ManifestError
+from store import Store
 import catalogkit as tc
 
 

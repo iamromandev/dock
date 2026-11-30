@@ -2,7 +2,8 @@
 projects:
   globs:
     - "apps/*"
-    - "packages/*"
+    - "packages/plugin-kit"
+    - "packages/py/*"
     - "plugins/*"
     - "protocol"
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from dock_host import uimsg
+import uimsg
 
 from src.terminal.textwidth import width
 

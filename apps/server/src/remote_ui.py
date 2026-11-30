@@ -1,6 +1,6 @@
-"""The dock_host UI for a remote client: plugin messages become `ui` frames.
+"""The host UI for a remote client: plugin messages become `ui` frames.
 
-Params go through the same dock_host.uimsg helpers as the CLI, so every client gets cleaned, normalised params. An
+Params go through the same host uimsg helpers as the CLI, so every client gets cleaned, normalised params. An
 invalid message raises uimsg.Invalid, which the host turns into -32602 (requests) or a log line (notifications).
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from dock_host import uimsg
+import uimsg
 
 from src import protocol
 from src.asks import Asks

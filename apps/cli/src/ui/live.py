@@ -16,7 +16,8 @@ import threading
 import time
 from collections.abc import Callable
 
-from dock_host import threads, uimsg
+import threads
+import uimsg
 
 from src.terminal import keys
 from src.terminal.editor import LineBuffer

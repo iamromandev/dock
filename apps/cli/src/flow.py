@@ -11,13 +11,18 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from dock_host import approve, catalog, flow, isolation, uimsg
-from dock_host.inputs import InputSpec, UsageError, check_values
-from dock_host.lifecycle import Session
-from dock_host.manifest import Manifest, ManifestError
-from dock_host.process import PluginError
-from dock_host.store import Store, staged
+import approve
+import catalog
+import isolation
+import uimsg
+from inputs import InputSpec, UsageError, check_values
+from lifecycle import Session
+from manifest import Manifest, ManifestError
+from process import PluginError
+from store import Store, staged
 
+# the HOST's top-level module, not this CLI module: apps/cli/src must never be on sys.path (it would import itself); see tests/test_host_names.py
+import flow
 from src import paths
 from src.terminal.stdio import ask_stdin
 from src.ui.ui import make_ui

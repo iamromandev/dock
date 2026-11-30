@@ -7,8 +7,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from dock_host import isolation
-from dock_host.manifest import ManifestError
+import isolation
+from manifest import ManifestError
 
 KNOWN_KEYS = ("in", "out")
 _NAME = "paths"

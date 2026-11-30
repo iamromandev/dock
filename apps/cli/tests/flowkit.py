@@ -1,10 +1,10 @@
-"""Fakes for the flow tests of the CLI: a copy of the helpers in packages/host/tests/test_flow.py."""
+"""Fakes for the flow tests of the CLI: a copy of the helpers in packages/py/host/tests/test_flow.py."""
 
 import tempfile
 from pathlib import Path
 
-from dock_host.inputs import InputSpec
-from dock_host.manifest import Command, ContainerRun, Manifest, ManifestError
+from inputs import InputSpec
+from manifest import Command, ContainerRun, Manifest, ManifestError
 
 GOOD = """
 [params.url]

@@ -1,7 +1,7 @@
 import threading
 
 import pytest
-from dock_host import uimsg
+import uimsg
 
 from src.asks import Asks
 from src.remote_ui import RemoteUI
