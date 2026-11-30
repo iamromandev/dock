@@ -3,10 +3,9 @@
 import json
 import os
 
+from clients import client
 from plugkit import cancel, net, rpc, ui
 from plugkit.cancel import Cancelled, Failure
-
-from . import client
 
 DEFAULT_URL = "http://host.docker.internal:11434"
 DEFAULT_MODEL = "qwen2.5:7b"

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-STORY = PLUGIN / "main.py"
+STORY = PLUGIN / "src" / "main.py"
 
 TEXT = "TITLE: The Brave Fox\n\nOnce upon a time there lived a fox.\n\nThe end."
 BODY = "Once upon a time there lived a fox.\n\nThe end."

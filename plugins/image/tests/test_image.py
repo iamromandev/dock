@@ -13,7 +13,7 @@ from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-IMAGE = Path(__file__).resolve().parent.parent / "main.py"
+IMAGE = Path(__file__).resolve().parent.parent / "src" / "main.py"
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake image bytes"
 
 
@@ -406,7 +406,7 @@ class Image(unittest.TestCase):
     def test_an_answer_line_over_the_cap_is_refused(self):
         sys.path.insert(0, str(IMAGE.parent))
         from plugkit.cancel import Call, Failure
-        from imagecore import client
+        from clients import client
         s = self.server([{"png": "A" * 5000}])
         with mock.patch.object(client, "MAX_LINE", 1000), self.assertRaisesRegex(Failure, "too large"):
             client.fetch(s.url, {}, Call(), lambda *a: None)

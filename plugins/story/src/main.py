@@ -2,8 +2,8 @@
 JSON-RPC 2.0, one JSON object line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
+from commands.run import run
 from plugkit import rpc
-from storycore.run import run
 
 COMMANDS = {"write": run}
 

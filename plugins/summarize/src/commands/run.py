@@ -5,10 +5,9 @@ import stat
 
 from plugkit import cancel, env, files, llm, ui
 from plugkit.cancel import Cancelled, Failure
-
-from .prompts import INSTRUCTIONS, SYSTEM_BASE
-from .rounds import summarize_text
-from .text import clean, decode
+from text.prompts import INSTRUCTIONS, SYSTEM_BASE
+from text.text import clean, decode
+from work.rounds import summarize_text
 
 NUM_CTX = 8192  # the model's context for one call (text.BUDGET is sized to fit it)
 DEFAULT_MAX_BYTES = 5_000_000

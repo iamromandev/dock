@@ -15,15 +15,16 @@ from pathlib import Path
 from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PLUGIN))
-MAIN = PLUGIN / "main.py"
+sys.path.insert(0, str(PLUGIN / "src"))
+MAIN = PLUGIN / "src" / "main.py"
 
 import plugkit.llm as llm_module
 import main  # the loop only runs under __main__, so the helpers can be tested directly
 from plugkit import cancel, files, rpc
 from plugkit.cancel import Failure
-from summarizecore import prompts, rounds
-from summarizecore import text as textmod
+from text import prompts
+from work import rounds
+from text import text as textmod
 
 rpc.setup(main.COMMANDS, "summarize", "summarizing")  # so rpc.invoke can run the command in this process
 
@@ -645,7 +646,7 @@ class Cancel(Base):
 
 class Files(unittest.TestCase):
     def test_the_plugin_has_its_scaffold_files(self):  # R11
-        for name in ("Dockerfile", "README.md", "moon.yml", "pyproject.toml", "ruff.toml", "uv.lock", "main.py"):
+        for name in ("Dockerfile", "README.md", "moon.yml", "pyproject.toml", "ruff.toml", "uv.lock", "src/main.py"):
             self.assertTrue((PLUGIN / name).is_file(), name)
 
 
