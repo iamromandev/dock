@@ -3,7 +3,7 @@ name = "dock-server"
 version = "0.1.0"
 description = "A localhost WebSocket host that runs one installed plugin command per connection"
 requires-python = "==3.15.2"
-dependencies = ["dock-host", "websockets==17.4"]
+dependencies = ["hostkit", "websockets==17.4"]
 
 [project.scripts]
 dock-server = "src.main:main"
@@ -12,7 +12,7 @@ dock-server = "src.main:main"
 dev = ["coverage==7.17.5", "pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
 
 [tool.uv.sources]
-dock-host = { path = "../../packages/py/host", editable = true }
+hostkit = { path = "../../packages/py/hostkit", editable = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -17,7 +17,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ server/        a localhost WebSocket host for plugins (moon project `server`; see apps/server/docs/SERVER_PROTOCOL.md)
 │  └─ cross/         a Kotlin Multiplatform desktop client for the server (moon project `cross`; see apps/cross/README.md)
 ├─ packages/
-│  ├─ host/          the host core the CLI and the server share (moon project `host`)
+│  ├─ hostkit/       `hostkit`, the host core the CLI and the server share (import `hostkit.<module>`; moon project `hostkit`)
 │  └─ plugkit/    `plugkit`, the stdlib-only kit plugins vendor: stdio loop, cancel, files, network (moon project `plugkit`; see [docs/PLUGINS.md](docs/PLUGINS.md))
 ├─ plugins/          container plugins, usable by any host
 │  ├─ dm/            the downloader (moon project `dm`)

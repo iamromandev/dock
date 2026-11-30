@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import uimsg
+from hostkit import uimsg
 
 from src import protocol
 from src.asks import Asks

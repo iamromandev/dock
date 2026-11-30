@@ -55,26 +55,11 @@ wheels = [
 ]
 
 [[package]]
-name = "dock-host"
-version = "0.2.0"
-source = { editable = "../../packages/py/host" }
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "coverage", specifier = "==7.17.5" },
-    { name = "pytest", specifier = "==9.1.1" },
-    { name = "ruff", specifier = "==0.17.0" },
-    { name = "ty", specifier = "==0.0.86" },
-]
-
-[[package]]
 name = "dock-server"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "dock-host" },
+    { name = "hostkit" },
     { name = "websockets" },
 ]
 
@@ -88,9 +73,24 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dock-host", editable = "../../packages/py/host" },
+    { name = "hostkit", editable = "../../packages/py/hostkit" },
     { name = "websockets", specifier = "==17.4" },
 ]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "coverage", specifier = "==7.17.5" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "ruff", specifier = "==0.17.0" },
+    { name = "ty", specifier = "==0.0.86" },
+]
+
+[[package]]
+name = "hostkit"
+version = "0.2.0"
+source = { editable = "../../packages/py/hostkit" }
+
+[package.metadata]
 
 [package.metadata.requires-dev]
 dev = [

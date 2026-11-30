@@ -16,8 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 
-import threads
-import uimsg
+from hostkit import threads, uimsg
 
 from src.terminal import keys
 from src.terminal.editor import LineBuffer

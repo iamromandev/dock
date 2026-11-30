@@ -4,7 +4,7 @@ fail when a copy drifts from the host original, instead of the two quietly testi
 from pathlib import Path
 
 SERVER_TESTS = Path(__file__).resolve().parent
-HOST_TESTS = SERVER_TESTS.parent.parent.parent / "packages" / "py" / "host" / "tests"
+HOST_TESTS = SERVER_TESTS.parent.parent.parent / "packages" / "py" / "hostkit" / "tests"
 
 
 def test_copied_fixtures_match_the_host_ones():

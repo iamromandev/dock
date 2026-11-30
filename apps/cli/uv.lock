@@ -59,7 +59,7 @@ name = "dock-cli"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
-    { name = "dock-host" },
+    { name = "hostkit" },
 ]
 
 [package.dev-dependencies]
@@ -71,7 +71,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "dock-host", editable = "../../packages/py/host" }]
+requires-dist = [{ name = "hostkit", editable = "../../packages/py/hostkit" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -82,9 +82,9 @@ dev = [
 ]
 
 [[package]]
-name = "dock-host"
+name = "hostkit"
 version = "0.2.0"
-source = { editable = "../../packages/py/host" }
+source = { editable = "../../packages/py/hostkit" }
 
 [package.metadata]
 

@@ -14,11 +14,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import catalogkit as tc
-import approve
+from hostkit import approve
 from src import main
 from src.terminal import stdio
-import store as store_mod
-from manifest import Manifest
+from hostkit import store as store_mod
+from hostkit.manifest import Manifest
 from src.shell import Shell
 
 PID = "dev.t.g"

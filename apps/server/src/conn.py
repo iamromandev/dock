@@ -9,10 +9,10 @@ import logging
 import re
 import threading
 
-from inputs import UsageError, check_values
-from lifecycle import Session
-from manifest import ManifestError
-from process import PluginError
+from hostkit.inputs import UsageError, check_values
+from hostkit.lifecycle import Session
+from hostkit.manifest import ManifestError
+from hostkit.process import PluginError
 from websockets.exceptions import ConnectionClosed
 
 from src import protocol

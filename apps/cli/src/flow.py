@@ -11,18 +11,13 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import approve
-import catalog
-import isolation
-import uimsg
-from inputs import InputSpec, UsageError, check_values
-from lifecycle import Session
-from manifest import Manifest, ManifestError
-from process import PluginError
-from store import Store, staged
+from hostkit import approve, catalog, flow, isolation, uimsg
+from hostkit.inputs import InputSpec, UsageError, check_values
+from hostkit.lifecycle import Session
+from hostkit.manifest import Manifest, ManifestError
+from hostkit.process import PluginError
+from hostkit.store import Store, staged
 
-# the HOST's top-level module, not this CLI module: apps/cli/src must never be on sys.path (it would import itself); see tests/test_host_names.py
-import flow
 from src import paths
 from src.terminal.stdio import ask_stdin
 from src.ui.ui import make_ui

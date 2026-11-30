@@ -14,9 +14,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-import uimsg
-from manifest import Manifest
-from process import PluginProcess
+from hostkit import uimsg
+from hostkit.manifest import Manifest
+from hostkit.process import PluginProcess
 from src.ui.ui import PlainUI
 
 FFFD = "�"

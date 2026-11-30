@@ -11,11 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import lifecycle
-from lifecycle import Session
+from hostkit import lifecycle
+from hostkit.lifecycle import Session
 from src.ui.live import LiveUI
-from process import PluginProcess
-from store import Store
+from hostkit.process import PluginProcess
+from hostkit.store import Store
 from src.ui.ui import PlainUI
 from render.test_live_unit import FakeTerm
 

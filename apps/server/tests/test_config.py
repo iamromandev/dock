@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from store import Store
+from hostkit.store import Store
 
 from src import config
 
