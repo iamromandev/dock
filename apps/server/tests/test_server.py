@@ -7,8 +7,10 @@ import serverkit
 from serverkit import TOKEN, Client
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from src import conn, server
-from src.asks import Asks
+from src import server
+
+from src.client import conn
+from src.client.asks import Asks
 
 
 @pytest.fixture(scope="module")

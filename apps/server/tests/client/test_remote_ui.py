@@ -3,8 +3,8 @@ import threading
 import pytest
 from hostkit import uimsg
 
-from src.asks import Asks
-from src.remote_ui import RemoteUI
+from src.client.asks import Asks
+from src.client.remote_ui import RemoteUI
 
 BIDI = "‮"
 

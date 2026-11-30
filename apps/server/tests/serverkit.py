@@ -18,7 +18,11 @@ from hostkit.store import Store
 from websockets.sync.client import connect
 from websockets.typing import Origin
 
-from src import config, paths, server
+from src import server
+
+from src.config import config
+
+from src.config import paths
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TOKEN = "s3cret-token"

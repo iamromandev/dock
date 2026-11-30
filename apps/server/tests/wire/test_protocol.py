@@ -1,6 +1,6 @@
 import pytest
 
-from src import protocol
+from src.wire import protocol
 
 
 @pytest.mark.parametrize("text", ["not json", "[1]", '"x"', "{}", '{"type": "nope"}', '{"type": 3}'])

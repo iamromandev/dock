@@ -15,10 +15,10 @@ from hostkit.manifest import ManifestError
 from hostkit.process import PluginError
 from websockets.exceptions import ConnectionClosed
 
-from src import protocol
-from src.asks import Asks
-from src.protocol import ProtocolError
-from src.remote_ui import RemoteUI
+from src.client.asks import Asks
+from src.client.remote_ui import RemoteUI
+from src.wire import protocol
+from src.wire.protocol import ProtocolError
 
 log = logging.getLogger("dock.server")
 
