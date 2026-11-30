@@ -12,15 +12,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import torrentkit
-import dmcore
-from dmcore import Cancelled
-from dmcore.target import Target
-from dmcore.torrent import layout, metainfo, session
-from dmcore.torrent.handle import TorrentHandle
+from commands.run import run
+from files.target import Cancelled
+from files.target import Target
+from torrent import layout, metainfo, session
+from torrent.handle import TorrentHandle
 
 PL = 16384
 FAST = session.Options(dht=False, stall_s=3, connect_timeout=2, idle_timeout=10)
@@ -87,7 +86,7 @@ class Harness(Env):
 
     def kept(self, t, *others):
         """What a kept partial leaves in the folder (the .dm-part item) next to `others`."""
-        from dmcore import resume
+        from files import resume
 
         meta = metainfo.load(t.write_torrent(self.dir / "k.torrent"))
         key = resume.torrent_key(meta.info_hash, Target(self.cwd, None))
@@ -183,11 +182,11 @@ class Download(Harness):
 
 
 class Run(Harness):
-    """AC1, AC8, AC10: dmcore.run with a fake notify, the way the plugin calls it."""
+    """AC1, AC8, AC10: run with a fake notify, the way the plugin calls it."""
 
     def dm(self, arg, cancelled=None, **inputs):
         events = []
-        code = dmcore.run(
+        code = run(
             {"url": arg, "no_dht": True, **inputs},
             str(self.cwd),
             lambda method, **p: events.append((method, p)),
@@ -212,10 +211,10 @@ class Run(Harness):
     # AC1
 
     def timed(self, arg, **inputs):
-        """dmcore.run with the time of every event: (exit code, [(seconds, method, params)])."""
+        """run with the time of every event: (exit code, [(seconds, method, params)])."""
         events = []
         start = time.monotonic()
-        code = dmcore.run(
+        code = run(
             {"url": arg, "no_dht": True, **inputs},
             str(self.cwd),
             lambda method, **p: events.append((time.monotonic() - start, method, p)),

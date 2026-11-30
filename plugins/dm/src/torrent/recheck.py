@@ -2,8 +2,8 @@
 
 import hashlib
 
-from .. import Cancelled
-from ..fmt import Throttle
+from files.target import Cancelled
+from text.fmt import Throttle
 
 CHECKING = "checking existing data"
 

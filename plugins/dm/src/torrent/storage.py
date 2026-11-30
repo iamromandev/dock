@@ -13,7 +13,7 @@ import os
 import stat
 import threading
 
-from ..target import DmError
+from files.target import DmError
 
 MAX_OPEN_FILES = 64
 SIDE = ".dm-side"  # inside the partial: the bytes of unpicked files that share a needed piece (layout._clean

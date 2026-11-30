@@ -1,9 +1,10 @@
-"""Unit tests for the bundled dm plugin (plugins/dm/dmcore). No container runtime needed."""
+"""Unit tests for the bundled dm plugin (plugins/dm/src). No container runtime needed."""
 
 import errno
+import importlib
+import importlib.util
 import http.server
 import os
-import sys
 import tempfile
 import threading
 import time
@@ -12,10 +13,28 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-import dmcore
-from dmcore import fetch, names, target
+from clients import fetch
+from commands.run import run
+from files import target
+from files.target import Cancelled
+from text import names
+
+SRC = ROOT / "src"
+GROUPS = ("clients", "commands", "files", "text", "torrent")
+
+
+def setUpModule():
+    # the layout every test here relies on: each group under src/, no package named after the plugin
+    for group in GROUPS:
+        spec = importlib.util.find_spec(group)
+        assert spec is not None and spec.origin is not None, group
+        assert Path(spec.origin).resolve().is_relative_to(SRC / group), (group, spec.origin)
+    try:
+        importlib.import_module("dmcore")
+    except ModuleNotFoundError:
+        return
+    raise AssertionError("a dmcore package is back")
 
 
 class Names(unittest.TestCase):
@@ -208,7 +227,7 @@ class Fetch(ServerCase):
 class Run(ServerCase):
     def run_dm(self, inputs, cancelled=None):
         calls = []
-        code = dmcore.run(
+        code = run(
             inputs, self.cwd, lambda m, **p: calls.append((m, p)), cancelled or threading.Event()
         )
         return code, calls
@@ -243,7 +262,7 @@ class Run(ServerCase):
             ev.set()
 
         threading.Thread(target=cancel_later, daemon=True).start()
-        with self.assertRaises(dmcore.Cancelled):
+        with self.assertRaises(Cancelled):
             self.run_dm({"url": self.base + "/slow"}, ev)
         self.assertLess(time.monotonic() - fired[0], 2)
         self.assertEqual(self.left(), [])

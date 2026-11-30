@@ -8,8 +8,8 @@ import fnmatch
 import re
 from dataclasses import dataclass
 
-from ..fmt import human_size
-from ..target import DmError
+from files.target import DmError
+from text.fmt import human_size
 
 _NUMBER = re.compile(r"[0-9]+")
 _RANGE = re.compile(r"([0-9]*)-([0-9]*)")

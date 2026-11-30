@@ -8,11 +8,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from dmcore.torrent import bencode
-from dmcore.torrent.dht import krpc, lookup, table
+from torrent import bencode
+from torrent.dht import krpc, lookup, table
 
 NID = b"abcdefghij0123456789"
 OTHER = b"mnopqrstuvwxyz123456"

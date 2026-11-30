@@ -10,14 +10,13 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "torrent"))
 
 import torrentkit
-from dmcore.torrent import bencode, metadata, session
-from dmcore.torrent.handle import TorrentHandle
-from dmcore.torrent.peer import PeerConn
+from torrent import bencode, metadata, session
+from torrent.handle import TorrentHandle
+from torrent.peer import PeerConn
 from test_dm_magnet_local import MagnetHarness
 from test_dm_torrent_local import PL
 

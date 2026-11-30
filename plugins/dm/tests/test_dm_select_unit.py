@@ -1,16 +1,14 @@
 """dm 0.8.0 file selection: parsing picks, resolving them against a torrent's files, listing, pieces, the
 picker."""
 
-import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-from dmcore.target import DmError
-from dmcore.torrent import select
-from dmcore.torrent.layout import FileSpec
+from files.target import DmError
+from torrent import select
+from torrent.layout import FileSpec
 
 PL = 16384
 

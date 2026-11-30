@@ -39,7 +39,7 @@ data_file = ".coverage"
 show_contexts = true
 
 [tool.ty.environment]
-extra-paths = ["tests", "../../plugins/dm", "../../plugins/dm/tests"]
+extra-paths = ["tests", "../../plugins/dm/src", "../../plugins/dm/tests"]
 
 # The code base is untyped and relies on Optional attributes narrowed at runtime, so these rules
 # fire on correct code in src/ and plugins/. Counts are the diagnostics each one hides there.

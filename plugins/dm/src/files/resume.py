@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .names import _cut
+from text.names import _cut
+
 from .target import DmError
 
 KEY_HEX = 24
@@ -171,7 +172,7 @@ def read_meta(path, info_hash, discard_bad=True):
     """The info dictionary stored at path when it is a regular file of at most MAX_TORRENT_BYTES whose SHA-1
     is info_hash; else None, and a file that is there but wrong is deleted unless `discard_bad` is False (a
     read-only caller). Never follows a link."""
-    from .torrent.metainfo import MAX_TORRENT_BYTES
+    from torrent.metainfo import MAX_TORRENT_BYTES
 
     try:
         fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK)

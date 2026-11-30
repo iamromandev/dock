@@ -8,12 +8,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_dm_torrent_local as local
-from dmcore.torrent import session, wire
-from dmcore.torrent.peer import PeerConn
+from torrent import session, wire
+from torrent.peer import PeerConn
 
 PL = 16384
 

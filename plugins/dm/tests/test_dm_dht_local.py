@@ -8,17 +8,16 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "torrent"))
 
 import dht as fixture
-from dmcore.torrent import bencode
-from dmcore.torrent.dht import client, krpc, lookup
+from torrent import bencode
+from torrent.dht import client, krpc, lookup
 
 IH = bytes.fromhex("c9e15763f722f23e98a29decdfae341b98d53056")
 PEER = ("203.0.113.7", 51413)
-DHT_DIR = str(ROOT / "dmcore" / "torrent" / "dht")
+DHT_DIR = str(ROOT / "src" / "torrent" / "dht")
 
 
 class Recording(client.DhtClient):

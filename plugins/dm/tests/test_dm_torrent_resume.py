@@ -13,14 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import torrentkit
-from dmcore import Cancelled
-from dmcore.target import DmError, Target
-from dmcore.torrent import layout, metainfo, session
-from dmcore.torrent.handle import TorrentHandle
+from files.target import Cancelled
+from files.target import DmError, Target
+from torrent import layout, metainfo, session
+from torrent.handle import TorrentHandle
 from test_dm_torrent_local import FAST, PL, Harness
 
 
@@ -28,7 +27,7 @@ class Resume(Harness):
     """AC8-AC10, AC12, AC17, NFR1, NFR2: run_torrent keeps, reuses and deletes partials."""
 
     def part_path(self, t, fixed_name=None):
-        from dmcore import resume as r
+        from files import resume as r
 
         target = Target(self.cwd, fixed_name)
         meta = metainfo.load(t.write_torrent(self.dir / "k.torrent"))
@@ -177,7 +176,7 @@ class Resume(Harness):
 
 
 def dmfmt(n):
-    from dmcore.fmt import human_size
+    from text.fmt import human_size
 
     return human_size(n)
 

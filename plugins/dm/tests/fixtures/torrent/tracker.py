@@ -2,7 +2,7 @@
 
 In-process: `await Tracker(mode=...).start("127.0.0.1")` on any asyncio loop, then read `.http_port`,
 `.udp_port` and `.announces`. In a container: `python3 tracker.py --http-port 8000 --udp-port 8001`
-(needs dmcore on PYTHONPATH).
+(needs dm/src on PYTHONPATH).
 
 Modes: compact (default), dict (peer list of dictionaries), fail (failure reason / UDP error), empty (no
 peers).
@@ -20,11 +20,11 @@ import time
 from urllib.parse import unquote_to_bytes
 
 try:
-    from dmcore.torrent import bencode
+    from torrent import bencode
 except ImportError:  # run straight from the repository
     here = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, os.path.join(here, "..", "..", ".."))
-    from dmcore.torrent import bencode
+    sys.path.insert(0, os.path.join(here, "..", "..", "..", "src"))
+    from torrent import bencode
 
 FAIL_REASON = "tracker says no"
 EVENTS = {0: "", 1: "completed", 2: "started", 3: "stopped"}

@@ -1,9 +1,7 @@
 .venv/
-tests/
-pyproject.toml
 uv.lock
 .python-version
 .pytest_cache/
 .ruff_cache/
-__pycache__/
+**/__pycache__/
 moon.yml

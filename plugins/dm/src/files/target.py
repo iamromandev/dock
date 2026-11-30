@@ -4,7 +4,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .names import MAX_BYTES
+from text.names import MAX_BYTES
+
+
+class Cancelled(Exception):
+    pass
 
 
 class DmError(Exception):

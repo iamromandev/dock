@@ -1,13 +1,11 @@
 """dm 0.5.0 live view (phase C, step 17): the messages a torrent run sends, throttled to 5 a second."""
 
-import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
-from dmcore import view
+from text import view
 
 
 class Clock:

@@ -4,7 +4,8 @@ import bisect
 import unicodedata
 from dataclasses import dataclass
 
-from ..names import safe_name
+from text.names import safe_name
+
 from .metainfo import MAX_FILES, TorrentError
 
 MAX_DEPTH = 32

@@ -5,9 +5,7 @@ import sys
 import threading
 from pathlib import Path
 
-
-class Cancelled(Exception):
-    pass
+from files.target import Cancelled, DmError
 
 
 def _peak_rss_kb():
@@ -22,7 +20,7 @@ def torrent_path(cwd, arg):
 
     A torrent is an existing regular file ending in .torrent (any case) that resolves inside cwd.
     """
-    from .target import DmError, _inside
+    from files.target import _inside
 
     if not arg.lower().endswith(".torrent") or "\x00" in arg:
         return None
@@ -42,9 +40,9 @@ def save_torrent(final, target, info, trackers):
     """
     import secrets
 
-    from .names import _cut, _fit
-    from .torrent import metainfo
-    from .torrent.place import place_file
+    from text.names import _cut, _fit
+    from torrent import metainfo
+    from torrent.place import place_file
 
     name = _fit(target.fixed_name or final.name, ".torrent")
     tmp = target.folder / f".{_cut(name, 100)}.{secrets.token_hex(8)}.tmp"
@@ -70,11 +68,11 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
     `work_dir`: a flow's work folder, also allowed as a download target next to cwd.
 
     data_dir is the plugin's own folder: dm keeps one file there, the DHT node cache."""
-    from . import fetch
-    from .fmt import human_size
-    from .names import _fit
-    from .target import DmError, resolve
-    from .torrent import magnet, select
+    from clients import fetch
+    from files.target import resolve
+    from text.fmt import human_size
+    from text.names import _fit
+    from torrent import magnet, select
 
     arg = inputs["url"]
     handle = fetch.Handle()
@@ -111,7 +109,7 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
 
     def show(meta, picks):
         """Print the files of meta (those picked, when there are picks) and their total."""
-        from .torrent import layout
+        from torrent import layout
 
         specs = layout.plan_files(meta)
         chosen = select.resolve(specs, picks) if picks is not None else None
@@ -119,7 +117,7 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
             notify("output", text=line + "\n")
 
     def work_list(link, target, opts, picks):
-        from .torrent.session import list_magnet
+        from torrent.session import list_magnet
 
         label = magnet.label(link.info_hash)
         try:
@@ -134,7 +132,7 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
             done.set()
 
     def work_torrent(path, target, opts, picks):
-        from .torrent.session import run_torrent
+        from torrent.session import run_torrent
 
         try:
             result["ok"] = run_torrent(path, target, progress, handle, opts,
@@ -150,7 +148,7 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
             done.set()
 
     def work_magnet(link, target, opts, picks):
-        from .torrent.session import run_magnet
+        from torrent.session import run_magnet
 
         label = magnet.label(link.info_hash)
         try:
@@ -195,16 +193,16 @@ def run(inputs, cwd, notify, cancelled, data_dir=None, outputs=None, work_dir=No
             try:  # a bad pick fails before the network or the folder is touched
                 picks = select.parse(only, skip)
                 if listing and link is None:
-                    from .torrent import metainfo
+                    from torrent import metainfo
 
                     show(metainfo.load(torrent), picks)
                     return 0
             except DmError as e:
                 raise DmError(f"{label}: {e}", e.code, e.keep) from None
-            from .torrent.dht.cache import CACHE_NAME
-            from .torrent.handle import TorrentHandle
-            from .torrent.session import Options
-            from .view import TorrentView
+            from text.view import TorrentView
+            from torrent.dht.cache import CACHE_NAME
+            from torrent.handle import TorrentHandle
+            from torrent.session import Options
 
             view = TorrentView(notify)
             stall = inputs.get("stall")

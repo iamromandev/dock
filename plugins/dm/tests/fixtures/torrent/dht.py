@@ -3,7 +3,7 @@
 In-process: `net = DhtNetwork(n=50); await net.start("127.0.0.1")`, then read `.addrs` (every node's
 address) and `.queries` (every query received: node, method, ro, src, ...). `net.plant(info_hash, peers)`
 makes the 8 nodes closest to the hash hold those peers; `announce_peer` stores too. Every node has a real
-routing table (dmcore's) filled with the whole network.
+routing table (dm's) filled with the whole network.
 
 Hostile nodes: `DhtNetwork(modes={index: mode})` or `net.hostile(mode, count)` (which spares the
 holders of planted hashes). Modes:
@@ -28,7 +28,7 @@ queried it; any reply to them is recorded in `.dm_replies`.
 
 In a container:
 `python3 dht.py --nodes 50 --port-base 7000 --advertise <ip>|auto --peers <ip:port,...> --info-hash <hex>`
-(needs dmcore on PYTHONPATH, or run from the repository). `--advertise auto` names the container's own
+(needs dm/src on PYTHONPATH, or run from the repository). `--advertise auto` names the container's own
 address. It prints `dht nodes: <ip:port> ...` when ready, and `announce <info-hash prefix>` on each announce_peer
 it stores.
 """
@@ -44,13 +44,13 @@ import sys
 import time
 
 try:
-    from dmcore.torrent import bencode
-    from dmcore.torrent.dht.table import RoutingTable
+    from torrent import bencode
+    from torrent.dht.table import RoutingTable
 except ImportError:  # run straight from the repository
     here = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, os.path.join(here, "..", "..", ".."))
-    from dmcore.torrent import bencode
-    from dmcore.torrent.dht.table import RoutingTable
+    sys.path.insert(0, os.path.join(here, "..", "..", "..", "src"))
+    from torrent import bencode
+    from torrent.dht.table import RoutingTable
 
 K = 8
 MODES = (

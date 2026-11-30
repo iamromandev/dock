@@ -1,4 +1,4 @@
-"""Test peers for the dm torrent tests (stdlib only; they use dmcore's own wire module).
+"""Test peers for the dm torrent tests (stdlib only; they use dm's own wire module).
 
 Seeder: serves complete torrents from disk. Fault modes: corrupt=<piece or set of pieces> (flips a byte of
 them when served), unrequested (sends a block nobody asked for right after the unchoke), never_unchoke,
@@ -18,7 +18,7 @@ Leecher: has nothing. It connects out to a seeder (`connect`) or accepts a conne
 pieces, checks them against the torrent's hashes and records the ones it got in `.pieces`.
 
 In-process: build one, `await start(host)`, read `.port`. In a container: `python3 peer.py seeder --torrent T
---data DIR [--corrupt N] [--unrequested] [--never-unchoke] [--delay S] [--port 6881]` (dmcore on PYTHONPATH).
+--data DIR [--corrupt N] [--unrequested] [--never-unchoke] [--delay S] [--port 6881]` (dm/src on PYTHONPATH).
 """
 
 import argparse
@@ -30,11 +30,11 @@ import random
 import sys
 
 try:
-    from dmcore.torrent import bencode, metadata, metainfo, tracker, wire
+    from torrent import bencode, metadata, metainfo, tracker, wire
 except ImportError:  # run straight from the repository
     here = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, os.path.join(here, "..", "..", ".."))
-    from dmcore.torrent import bencode, metadata, metainfo, tracker, wire
+    sys.path.insert(0, os.path.join(here, "..", "..", "..", "src"))
+    from torrent import bencode, metadata, metainfo, tracker, wire
 
 BLOCK = wire.MAX_BLOCK
 HUGE = 64 * 1024 * 1024  # a metadata_size no honest torrent has
