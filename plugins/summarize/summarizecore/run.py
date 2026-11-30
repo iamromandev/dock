@@ -3,8 +3,8 @@
 import os
 import stat
 
-from dock_plugin import cancel, env, files, llm, ui
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit import cancel, env, files, llm, ui
+from plugkit.cancel import Cancelled, Failure
 
 from .prompts import INSTRUCTIONS, SYSTEM_BASE
 from .rounds import summarize_text

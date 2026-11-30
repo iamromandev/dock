@@ -19,7 +19,7 @@ UV := uv
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
-	plugin-kit-install plugin-kit-check plugin-kit-check-ci plugin-kit-test plugin-kit-clean
+	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
 ## repo setup
 install-hooks: # Install pre-commit (as a uv tool) and its git hook for this repo. Run once per clone
@@ -28,7 +28,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install llm:install plugin-kit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install extract:install transcribe:install summarize:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -234,18 +234,18 @@ llm-clean: # Remove the llm plugin's Python caches
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?#' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?#"}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
-## plugin-kit - delegates to packages/py/plugin-kit/moon.yml
-plugin-kit-install: # Install the plugin kit's dev tools
-	$(MOON) run plugin-kit:install
+## plugkit - delegates to packages/py/plugkit/moon.yml
+plugkit-install: # Install the plugin kit's dev tools
+	$(MOON) run plugkit:install
 
-plugin-kit-check: # Lint + typecheck the plugin kit (fixes what ruff can)
-	$(MOON) run plugin-kit:check
+plugkit-check: # Lint + typecheck the plugin kit (fixes what ruff can)
+	$(MOON) run plugkit:check
 
-plugin-kit-check-ci: # Lint + typecheck the plugin kit without fixing anything. For CI.
-	$(MOON) run plugin-kit:check-ci
+plugkit-check-ci: # Lint + typecheck the plugin kit without fixing anything. For CI.
+	$(MOON) run plugkit:check-ci
 
-plugin-kit-test: # Run the plugin kit's tests (stand-in servers and a sample plugin; no Docker needed)
-	$(MOON) run plugin-kit:test
+plugkit-test: # Run the plugin kit's tests (stand-in servers and a sample plugin; no Docker needed)
+	$(MOON) run plugkit:test
 
-plugin-kit-clean: # Remove the plugin kit's Python caches
-	$(MOON) run plugin-kit:clean
+plugkit-clean: # Remove the plugin kit's Python caches
+	$(MOON) run plugkit:clean

@@ -16,9 +16,9 @@ build-backend = "hatchling.build"
 sources = ["src"]
 only-include = ["src"]
 
-# Only `uv build --wheel` from the source tree is supported (an sdist would not hold ../plugin-kit).
+# Only `uv build --wheel` from the source tree is supported (an sdist would not hold ../plugkit).
 [tool.hatch.build.targets.wheel.force-include]
-"../plugin-kit/src/dock_plugin" = "_kit/dock_plugin"
+"../plugkit/src/plugkit" = "_kit/plugkit"
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

@@ -3,7 +3,7 @@
 import os
 import re
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 MAX_NAME = 4096  # bytes in an entry name
 MAX_PART = 255  # bytes in one name component

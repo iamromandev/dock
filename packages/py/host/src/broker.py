@@ -175,7 +175,7 @@ class LlmBroker:
 
     # what dev.dock.llm says while it works -----------------------------------------
     def _bar(self, p: dict) -> None:
-        """Shown as the caller's own bar: the id its initialize answered (the dock_plugin kit's bar id), and never
+        """Shown as the caller's own bar: the id its initialize answered (the plugkit kit's bar id), and never
         `done`, which dev.dock.llm sends after each chat while the caller's work goes on."""
         job = self.running
         handler = job.caller.handlers.get("bar") if job and not job.caller.exited else None

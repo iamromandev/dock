@@ -17,7 +17,7 @@ sys.path.insert(0, str(PLUGIN))
 MAIN = PLUGIN / "main.py"
 
 import main
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 from translatecore import markdown, subs, translate
 from translatecore import text as textmod
 
@@ -590,7 +590,7 @@ class Failures(Base):
     def test_an_unexpected_error_is_told_by_its_type_only_with_code_32603(self):
         from unittest import mock
 
-        from dock_plugin import rpc
+        from plugkit import rpc
         from translatecore import run as runmod
 
         rpc.setup(main.COMMANDS, "translate", "translating")

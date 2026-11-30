@@ -1,4 +1,4 @@
-"""The extract plugin driven over its stdio protocol (real main.py on the dock_plugin kit), plus unit tests of its pure parts."""
+"""The extract plugin driven over its stdio protocol (real main.py on the plugkit kit), plus unit tests of its pure parts."""
 
 import bz2
 import errno
@@ -30,8 +30,8 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 EXTRACT = PLUGIN / "main.py"
 
-from dock_plugin import cancel
-from dock_plugin.cancel import Cancelled, Failure
+from plugkit import cancel
+from plugkit.cancel import Cancelled, Failure
 from extractcore import checker, names, progress, readers, run as runner, writer
 
 MIB = 1 << 20

@@ -2,7 +2,7 @@
 Subtitle cues keep their numbers and timings. JSON-RPC 2.0, one JSON object line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
-from dock_plugin import rpc
+from plugkit import rpc
 from translatecore.run import run
 
 COMMANDS = {"translate": run}

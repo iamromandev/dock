@@ -1,11 +1,11 @@
-"""dock_plugin.llm.chat: one llm.chat request to the host, its answers turned into results and exceptions."""
+"""plugkit.llm.chat: one llm.chat request to the host, its answers turned into results and exceptions."""
 
 import threading
 
 import pytest
 
-from dock_plugin import llm, rpc
-from dock_plugin.cancel import Call, Cancelled, Failure
+from plugkit import llm, rpc
+from plugkit.cancel import Call, Cancelled, Failure
 
 
 class FakeContext(rpc.Context):

@@ -6,8 +6,8 @@ import http.client
 import json
 import urllib.parse
 
-from dock_plugin.cancel import Cancelled, Failure, open_socket
-from dock_plugin.net import shown
+from plugkit.cancel import Cancelled, Failure, open_socket
+from plugkit.net import shown
 
 TIMEOUT = 300  # seconds without data from the server
 CONNECT_TIMEOUT = 10  # seconds to connect (a cancel closes the connecting socket, so it never waits for this)

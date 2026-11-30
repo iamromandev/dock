@@ -4,8 +4,8 @@ import json
 import math
 import re
 
-from dock_plugin import net
-from dock_plugin.cancel import Failure
+from plugkit import net
+from plugkit.cancel import Failure
 
 from .windows import RATE_BYTES
 

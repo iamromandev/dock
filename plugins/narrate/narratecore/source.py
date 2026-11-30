@@ -3,8 +3,8 @@
 import os
 import stat
 
-from dock_plugin import files
-from dock_plugin.cancel import Failure
+from plugkit import files
+from plugkit.cancel import Failure
 
 from .check import MAX_FILE
 

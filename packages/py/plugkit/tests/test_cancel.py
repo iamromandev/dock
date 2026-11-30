@@ -9,8 +9,8 @@ from unittest import mock
 
 import pytest
 
-from dock_plugin import cancel, net
-from dock_plugin.cancel import Call, Cancelled, Failure
+from plugkit import cancel, net
+from plugkit.cancel import Call, Cancelled, Failure
 
 
 @pytest.fixture(autouse=True)

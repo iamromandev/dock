@@ -1,4 +1,4 @@
-"""A tiny plugin built on dock_plugin.rpc, and `Plugin`, the host side the tests use to drive it over stdio."""
+"""A tiny plugin built on plugkit.rpc, and `Plugin`, the host side the tests use to drive it over stdio."""
 
 import json
 import os
@@ -9,7 +9,7 @@ import threading
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dock_plugin import cancel, files, net, rpc, ui
+from plugkit import cancel, files, net, rpc, ui
 
 
 def echo(inputs, ctx):

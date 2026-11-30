@@ -11,7 +11,7 @@ import zipfile
 import zlib
 from compression import zstd
 
-from dock_plugin.cancel import Failure, stop_if_cancelled
+from plugkit.cancel import Failure, stop_if_cancelled
 
 from .checker import Entry, too_many_entries
 from .names import MAX_NAME, TAR_SUFFIXES, single_name

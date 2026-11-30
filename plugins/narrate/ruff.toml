@@ -10,7 +10,7 @@ ignore = [
 ]
 
 [lint.isort]
-known-first-party = ["dock_plugin"]  # the kit comes from a path dependency in dev, but is a plugin's own code once dock installs it
+known-first-party = ["plugkit"]  # the kit comes from a path dependency in dev, but is a plugin's own code once dock installs it
 
 [lint.per-file-ignores]
 # Tests deliberately sys.path.insert(...) before importing, bind fixtures for readability, and

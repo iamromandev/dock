@@ -1,4 +1,4 @@
-"""The dock_plugin kit: bundled with dock and added to plugins that declare `kit = "dock_plugin"`."""
+"""The plugkit kit: bundled with dock and added to plugins that declare `kit = "plugkit"`."""
 
 from __future__ import annotations
 
@@ -8,17 +8,16 @@ from pathlib import Path
 
 from manifest import ManifestError
 
-KIT = "dock_plugin"
-# The note keeps the kit's old path on purpose: changing it would make every vendored copy differ from add_kit's output.
+KIT = "plugkit"
 NOTE = (
-    "dock added this folder from packages/py/plugin-kit/dock_plugin when it installed the plugin.\n"
+    "dock added this folder from packages/py/plugkit/src/plugkit when it installed the plugin.\n"
     "Do not edit it here: edit the kit and install the plugin again.\n"
 )
 
 
 class KitMissing(ManifestError):
     def __init__(self):
-        super().__init__("the dock_plugin kit is not available in this dock install")
+        super().__init__("the plugkit kit is not available in this dock install")
 
 
 def kit_path() -> Path:
@@ -27,7 +26,7 @@ def kit_path() -> Path:
     bundled = here.parent / "_kit" / KIT
     if (bundled / "__init__.py").is_file():
         return bundled
-    source = here.parents[2] / "plugin-kit" / "src" / KIT
+    source = here.parents[2] / "plugkit" / "src" / KIT
     if source.is_dir():
         return source
     raise KitMissing()
@@ -44,7 +43,7 @@ def kit_files(source: Path) -> dict[str, Path]:
 
 
 def add_kit(dest: Path) -> None:
-    """Copy the kit into `dest/dock_plugin`: regular .py files only, plus a VENDORED note."""
+    """Copy the kit into `dest/plugkit`: regular .py files only, plus a VENDORED note."""
     target = Path(dest) / KIT
     if os.path.lexists(target):
         raise ManifestError(f"{target}: already exists")

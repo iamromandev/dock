@@ -5,8 +5,8 @@ import shutil
 import tempfile
 import zipfile
 
-from dock_plugin import env, rpc, ui
-from dock_plugin.cancel import Cancelled, Failure, stop_if_cancelled
+from plugkit import env, rpc, ui
+from plugkit.cancel import Cancelled, Failure, stop_if_cancelled
 
 from .checker import DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES, Limits, check_declared, too_many_entries
 from .listing import human, list_archive, matcher

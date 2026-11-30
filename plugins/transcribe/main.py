@@ -3,7 +3,7 @@ decodes the media in the container; windows of PCM go to a local Whisper server 
 JSON-RPC 2.0, one JSON object line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
-from dock_plugin import rpc
+from plugkit import rpc
 from transcribecore.run import run
 
 COMMANDS = {"transcribe": run}

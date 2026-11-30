@@ -3,8 +3,8 @@
 import fnmatch
 import os
 
-from dock_plugin import ui
-from dock_plugin.cancel import Failure, stop_if_cancelled
+from plugkit import ui
+from plugkit.cancel import Failure, stop_if_cancelled
 
 from .checker import Checker
 from .names import MAX_NAME, check_name

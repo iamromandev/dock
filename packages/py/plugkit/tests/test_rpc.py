@@ -161,8 +161,8 @@ def test_stdin_closing_while_asking_gives_eof_not_a_hang(plugin):
 
 
 def test_importing_rpc_does_not_load_net_or_files():
-    code = (f"import sys; sys.path.insert(0, {str(KIT)!r}); import dock_plugin.rpc; "
-            "bad = [m for m in ('dock_plugin.net', 'dock_plugin.files', 'dock_plugin.env') if m in sys.modules]; "
+    code = (f"import sys; sys.path.insert(0, {str(KIT)!r}); import plugkit.rpc; "
+            "bad = [m for m in ('plugkit.net', 'plugkit.files', 'plugkit.env') if m in sys.modules]; "
             "sys.exit(','.join(bad) or 0)")
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
@@ -170,7 +170,7 @@ def test_importing_rpc_does_not_load_net_or_files():
 
 def test_the_kit_imports_only_the_standard_library():
     allowed = set(sys.stdlib_module_names)
-    for path in (KIT / "dock_plugin").glob("*.py"):
+    for path in (KIT / "plugkit").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 roots = [a.name.split(".")[0] for a in node.names]

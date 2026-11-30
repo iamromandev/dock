@@ -1,6 +1,6 @@
 """Translating: a plain text in chunks, subtitle cues in numbered batches the model must answer in full."""
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 from . import markdown, prompts, subs
 from .text import chunk, fits

@@ -1,6 +1,6 @@
 # llm
 
-The one plugin that talks to Ollama (`dev.dock.llm`). It runs a single chat call and returns the answer. Plugins do not run it themselves: they declare the `llm` permission and send the host's `llm.chat` request (`dock_plugin.llm.chat` in the kit), and the host starts this plugin for them. It is how translate, summarize, story and brain get their answers.
+The one plugin that talks to Ollama (`dev.dock.llm`). It runs a single chat call and returns the answer. Plugins do not run it themselves: they declare the `llm` permission and send the host's `llm.chat` request (`plugkit.llm.chat` in the kit), and the host starts this plugin for them. It is how translate, summarize, story and brain get their answers.
 
 ## Command
 

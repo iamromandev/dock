@@ -8,8 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from sample_plugin import Plugin
 
-from dock_plugin import net
-from dock_plugin.cancel import Call, Failure
+from plugkit import net
+from plugkit.cancel import Call, Failure
 
 ARGS = {"service": "svc", "var": "SVC_URL", "start": "run-svc", "read_timeout": 30, "max_reply": 100}
 

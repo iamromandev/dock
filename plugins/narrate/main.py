@@ -2,7 +2,7 @@
 (stdlib only). JSON-RPC 2.0, one JSON object per line on stdin/stdout. See protocol/PROTOCOL.md.
 """
 
-from dock_plugin import rpc
+from plugkit import rpc
 from narratecore.run import run
 
 COMMANDS = {"narrate": run}

@@ -4,8 +4,8 @@ import math
 import os
 import time
 
-from dock_plugin import files
-from dock_plugin.cancel import Failure
+from plugkit import files
+from plugkit.cancel import Failure
 
 VOICES = ("af_heart", "af_bella", "am_michael", "am_fenrir")
 MODEL = "kokoro"

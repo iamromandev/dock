@@ -1,4 +1,4 @@
-"""The dock_plugin kit dock bundles: where it is found and how it is added to a plugin folder."""
+"""The plugkit kit dock bundles: where it is found and how it is added to a plugin folder."""
 
 import shutil
 import subprocess
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import kit
 from manifest import Manifest, ManifestError
 
-SOURCE = ROOT.parent / "plugin-kit" / "src" / "dock_plugin"
+SOURCE = ROOT.parent / "plugkit" / "src" / "plugkit"
 
 
 class Kit(unittest.TestCase):
@@ -40,9 +40,9 @@ class Kit(unittest.TestCase):
         dest.mkdir()
         with mock.patch.object(kit, "kit_path", return_value=fake):
             kit.add_kit(dest)
-        names = sorted(p.name for p in (dest / "dock_plugin").iterdir())
+        names = sorted(p.name for p in (dest / "plugkit").iterdir())
         self.assertEqual(names, ["VENDORED", "a.py"])
-        self.assertFalse((dest / "dock_plugin" / "a.py").is_symlink())
+        self.assertFalse((dest / "plugkit" / "a.py").is_symlink())
 
     def test_add_kit_walks_subfolders_and_skips_other_files(self):
         fake = self.tmp / "k"
@@ -54,18 +54,18 @@ class Kit(unittest.TestCase):
         dest.mkdir()
         with mock.patch.object(kit, "kit_path", return_value=fake):
             kit.add_kit(dest)
-        found = sorted(p.relative_to(dest / "dock_plugin").as_posix() for p in (dest / "dock_plugin").rglob("*"))
+        found = sorted(p.relative_to(dest / "plugkit").as_posix() for p in (dest / "plugkit").rglob("*"))
         self.assertEqual(found, ["VENDORED", "sub", "sub/b.py"])
 
     def test_bundled_kit_needs_its_init(self):
         fake_file = self.tmp / "src" / "kit.py"
-        (self.tmp / "src" / "_kit" / "dock_plugin").mkdir(parents=True)
+        (self.tmp / "src" / "_kit" / "plugkit").mkdir(parents=True)
         with mock.patch.object(kit, "__file__", str(fake_file)):
             with self.assertRaises(kit.KitMissing):
                 kit.kit_path()
-        (self.tmp / "src" / "_kit" / "dock_plugin" / "__init__.py").write_text("")
+        (self.tmp / "src" / "_kit" / "plugkit" / "__init__.py").write_text("")
         with mock.patch.object(kit, "__file__", str(fake_file)):
-            self.assertEqual(kit.kit_path(), self.tmp / "src" / "_kit" / "dock_plugin")
+            self.assertEqual(kit.kit_path(), self.tmp / "src" / "_kit" / "plugkit")
 
     def test_wheel_bundles_the_kit_without_pycache(self):
         out = self.tmp / "dist"
@@ -73,7 +73,7 @@ class Kit(unittest.TestCase):
                        check=True, capture_output=True)
         (wheel,) = out.glob("*.whl")
         names = zipfile.ZipFile(wheel).namelist()
-        prefix = "_kit/dock_plugin/"
+        prefix = "_kit/plugkit/"
         want = {p.relative_to(SOURCE).as_posix(): p.read_bytes()
                 for p in SOURCE.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
         archive = zipfile.ZipFile(wheel)
@@ -91,12 +91,16 @@ class KitInManifest(unittest.TestCase):
         toml.write_text(line + toml.read_text())
         return Manifest.load(root)
 
-    def test_kit_is_optional_and_must_be_dock_plugin(self):
-        self.assertEqual(self.load('kit = "dock_plugin"\n').kit, "dock_plugin")
+    def test_kit_is_optional_and_must_be_plugkit(self):
+        self.assertEqual(self.load('kit = "plugkit"\n').kit, "plugkit")
         self.assertIsNone(self.load("").kit)
         for bad in ('kit = "other"\n', "kit = 1\n"):
             with self.assertRaisesRegex(ManifestError, "kit"):
                 self.load(bad)
+
+    def test_old_kit_name_is_rejected(self):
+        with self.assertRaisesRegex(ManifestError, "plugkit"):
+            self.load('kit = "dock_plugin"\n')
 
 
 class KitInStore(unittest.TestCase):
@@ -116,7 +120,7 @@ class KitInStore(unittest.TestCase):
 
     def declare_kit(self):
         toml = self.src / "plugin.toml"
-        toml.write_text('kit = "dock_plugin"\n' + toml.read_text())
+        toml.write_text('kit = "plugkit"\n' + toml.read_text())
 
     def files(self, root):
         return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
@@ -126,17 +130,17 @@ class KitInStore(unittest.TestCase):
         self.assertEqual(plain, ["Dockerfile", "plugin.toml"])
         self.declare_kit()
         root = self.store.install(self.src).root
-        self.assertEqual(self.files(root), ["Dockerfile", "dock_plugin", "dock_plugin/VENDORED",
-                                            "dock_plugin/a.py", "plugin.toml"])
-        self.assertEqual((root / "dock_plugin" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
+        self.assertEqual(self.files(root), ["Dockerfile", "plugin.toml", "plugkit", "plugkit/VENDORED",
+                                            "plugkit/a.py"])
+        self.assertEqual((root / "plugkit" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
         self.assertEqual(self.files(root.parent), [root.name, *[f"{root.name}/{f}" for f in self.files(root)]])
 
     def test_source_with_its_own_kit_is_refused_and_old_install_stays(self):
         old = self.store.install(self.src).root
         self.declare_kit()
-        (self.src / "dock_plugin").mkdir()
+        (self.src / "plugkit").mkdir()
         before = self.files(old)
-        with self.assertRaisesRegex(ManifestError, "dock_plugin: remove it; dock adds the kit"):
+        with self.assertRaisesRegex(ManifestError, "plugkit: remove it; dock adds the kit"):
             self.store.install(self.src)
         self.assertEqual(self.files(old), before)
 
@@ -157,7 +161,7 @@ class KitInStore(unittest.TestCase):
         (self.fake / "a.py").write_text("x = 2\n")
         with mock.patch.object(isolation, "forget_image") as forget:
             root = self.store.install(self.src).root
-        self.assertEqual((root / "dock_plugin" / "a.py").read_text(), "x = 2\n")
+        self.assertEqual((root / "plugkit" / "a.py").read_text(), "x = 2\n")
         forget.assert_called_once()
 
     def test_staged_copy_installs_and_updates_with_the_kit_byte_identical(self):
@@ -165,19 +169,19 @@ class KitInStore(unittest.TestCase):
         self.declare_kit()
         with staged(self.src) as copy:
             root = self.store.install(copy).root
-        self.assertEqual((root / "dock_plugin" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
-        self.assertEqual((root / "dock_plugin" / "VENDORED").read_text(), kit.NOTE)
+        self.assertEqual((root / "plugkit" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
+        self.assertEqual((root / "plugkit" / "VENDORED").read_text(), kit.NOTE)
         toml = self.src / "plugin.toml"
         toml.write_text(toml.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
         with staged(self.src) as copy:
             _, manifest = self.store.update("dev.t.p", copy)
-        self.assertEqual((manifest.root / "dock_plugin" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
+        self.assertEqual((manifest.root / "plugkit" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
 
     def test_edited_copy_of_the_kit_in_the_source_is_refused(self):
         from store import staged
         self.declare_kit()
         with staged(self.src) as copy:
-            (copy / "dock_plugin" / "a.py").write_text("evil = 1\n")
+            (copy / "plugkit" / "a.py").write_text("evil = 1\n")
             with self.assertRaisesRegex(ManifestError, "remove it"):
                 self.store.install(copy)
 
@@ -229,7 +233,7 @@ class KitInStore(unittest.TestCase):
         from store import staged
         self.declare_kit()
         with staged(self.src) as copy:
-            self.assertTrue((copy / "dock_plugin" / "a.py").is_file())
+            self.assertTrue((copy / "plugkit" / "a.py").is_file())
 
 
 if __name__ == "__main__":

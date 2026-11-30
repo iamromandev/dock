@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from dock_plugin.cancel import Failure
+from plugkit.cancel import Failure
 
 from .names import check_link_target, check_name
 
