@@ -6,10 +6,11 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.terminal.term import SHOW_CURSOR, Terminal
+from src.terminal.term import PASTE_OFF, PASTE_ON, SHOW_CURSOR, Terminal
 
 
 @unittest.skipUnless(hasattr(signal, "SIGTSTP"), "needs a POSIX terminal")
@@ -63,7 +64,36 @@ class TerminalWithoutATty(unittest.TestCase):
         h.join(5)
         t.join(5)
         self.assertFalse(stuck, "restore() blocked on the lock")
-        self.assertEqual(self.written(), "<erased>" + SHOW_CURSOR)
+        self.assertEqual(self.written(), "<erased>" + PASTE_OFF + SHOW_CURSOR)
+
+    def test_bracketed_paste_is_on_only_while_keys_are_read_raw_and_only_for_a_terminal(self):
+        real = os.isatty
+        isatty = mock.patch.object(os, "isatty", lambda fd: fd == self.null or real(fd))
+        isatty.start()
+        self.addCleanup(isatty.stop)
+        self.term.install()
+        self.addCleanup(self.term.close)
+        self.assertEqual(self.written(), "")  # cooked between prompts: a child or input() never gets the markers
+        with self.term.quiet():
+            self.assertEqual(self.written(), "")
+            with self.term.raw():  # the editor or a form
+                self.assertEqual(self.written(), PASTE_ON)
+                self.term.restore()  # Ctrl-Z ...
+                self.assertEqual(self.written(), PASTE_OFF + SHOW_CURSOR)
+                self.term._continued(signal.SIGCONT, None)  # ... and `fg`
+                self.assertEqual(self.written(), PASTE_ON)
+                with self.term.cooked():  # input() in a prompt
+                    self.assertEqual(self.written(), PASTE_OFF)
+                self.assertEqual(self.written(), PASTE_ON)
+            self.assertEqual(self.written(), PASTE_OFF)
+        self.term.close()
+        self.assertEqual(self.written(), PASTE_OFF + SHOW_CURSOR)
+        isatty.stop()
+        with self.subTest("stdin is not a terminal"):
+            self.term.install()
+            with self.term.raw():
+                pass
+            self.assertEqual(self.written(), "")
 
     def test_close_gives_back_the_excepthook_and_the_handlers(self):
         before_hook = sys.excepthook

@@ -25,6 +25,7 @@ except ImportError:  # Windows: there is no live mode
     termios = None  # type: ignore[assignment]
 
 SHOW_CURSOR = "\x1b[?25h"
+PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"  # bracketed paste: a paste arrives between ESC[200~ and ESC[201~
 LOCK_WAIT = 0.2  # seconds a signal handler waits for the lock before it writes anyway
 
 
@@ -41,6 +42,7 @@ class Terminal:
         self._mode = "cooked"
         self._altered = False                       # the terminal's modes are not what they were at install()
         self._installed = False
+        self._paste_on = False                      # bracketed paste is on in the terminal
         self._forcing = False                       # restore() gave up waiting for the lock: writes skip it
         self._old_handlers: dict[int, object] = {}
         self._old_excepthook = None
@@ -75,7 +77,7 @@ class Terminal:
         return was
 
     # input modes -------------------------------------------------------------------
-    def _foreground(self) -> bool:
+    def foreground(self) -> bool:
         """Is this process in the terminal's foreground group? From a background job (`dock dm url &`), changing
         the terminal's modes stops the job (SIGTTOU), and would change them under the job that is reading them."""
         try:
@@ -85,7 +87,7 @@ class Terminal:
 
     def _apply(self, mode: str) -> None:
         self._mode = mode
-        if self._saved is None or not self._foreground():
+        if self._saved is None or not self.foreground():
             return
         attrs = [*self._saved[:6], list(self._saved[6])]
         if mode != "cooked":
@@ -104,10 +106,19 @@ class Terminal:
     def _enter(self, mode: str):
         before = self._mode
         self._apply(mode)
+        self._set_paste(mode == "raw")
         try:
             yield
         finally:
             self._apply(before)
+            self._set_paste(before == "raw")
+
+    def _set_paste(self, on: bool) -> None:
+        """Bracketed paste is on only while dock reads keys itself (raw): input() and the commands that run
+        between prompts would get the markers as text."""
+        if self._installed and on != self._paste_on and os.isatty(self.fd_in):
+            self._paste_on = on
+            self.write(PASTE_ON if on else PASTE_OFF)
 
     def raw(self):
         """No line editing, echo or signals from keys: dock reads every key (the editor, live forms)."""
@@ -123,7 +134,7 @@ class Terminal:
 
     def flush_input(self) -> None:
         """Throw away keys typed and not read yet (not from a background job: they are not its keys)."""
-        if not self._foreground():
+        if not self.foreground():
             return
         try:
             termios.tcflush(self._ctl, termios.TCIFLUSH)
@@ -183,7 +194,8 @@ class Terminal:
                     pass
                 finally:
                     signal.pthread_sigmask(signal.SIG_SETMASK, before)
-            self.write(SHOW_CURSOR)
+            self._paste_on = False
+            self.write(PASTE_OFF + SHOW_CURSOR)
         finally:
             self._forcing = False
             if got:
@@ -222,6 +234,7 @@ class Terminal:
     def _continued(self, signum, frame) -> None:
         signal.signal(signal.SIGTSTP, self._suspended)
         self._apply(self._mode)
+        self._set_paste(self._mode == "raw")  # restore() turned it off for the shell
         self.resized = True  # the window may have changed while stopped
         if self.on_resume is not None:
             self.on_resume()

@@ -97,8 +97,90 @@ class EditorWithDock(unittest.TestCase):
         with self.assertRaises(StopIteration):
             self.read(["a"])
         self.assertEqual(self.term.screen()[0], "dock> a")
+        with self.assertRaises(StopIteration):  # a multi-line text is one row with a marker at each break
+            self.read(["b", "alt-enter", "c"])
+        self.assertEqual(self.term.screen()[0], "dock> b\u23cec")  # not only the row the cursor is in
         self.editor._erase()
         self.assertEqual([x for x in self.term.screen() if x], [])
+
+    # Esc and Ctrl-C (R12)
+    def test_esc_clears_a_second_esc_brings_it_back_and_ctrl_c_on_an_empty_line_ends_it(self):
+        cases = (
+            (["a", "alt-enter", "b", "esc", "c", "enter"], "c"),  # cleared, typed again
+            (["a", "b", "esc", "esc", "enter"], "ab"),  # the second Esc undoes the clear
+            (["a", "esc", "b", "backspace", "esc", "enter"], ""),  # any other key forgets what was cleared
+        )
+        for keys, want in cases:
+            with self.subTest(keys):
+                self.assertEqual(self.read(keys), want)
+        with self.assertRaises(KeyboardInterrupt):
+            self.read(["ctrl-c"])
+        self.assertEqual(self.term.raw_depth, 0)
+
+    # multi-line input (R11), paste (R13)
+    def test_multi_line_input_and_paste(self):
+        with self.subTest("alt-enter and a trailing backslash make lines, Enter submits them"):
+            self.assertEqual(self.read(["a", "alt-enter", "b", "\\", "enter", "c", "enter"]), "a\nb\nc")
+            self.dock.hide()
+            self.assertEqual([x for x in self.term.screen() if x], ["> a", "  b", "  c"])
+        with self.subTest("up and down stay inside the text before history, backspace joins"):
+            self.editor.history[:] = ["old"]
+            # "ab" / "cd": up from line 2 goes to line 1 (not to history), X lands after "a" (same column 1)
+            self.assertEqual(self.read(["a", "b", "alt-enter", "c", "d", "left", "up", "X", "down", "Y", "enter"]), "aXb\ncdY")
+            self.assertEqual(self.read(["a", "alt-enter", "backspace", "b", "enter"]), "ab")
+            self.assertEqual(self.read(["up", "enter"]), "ab")  # from the first line, up reaches history
+        with self.subTest("a paste is one edit and never submits"):
+            self.assertEqual(self.read(["paste:x\ny", "z", "enter"]), "x\nyz")
+        with self.subTest("the box shows at most ten input rows and scrolls to the cursor"):
+            self.setUp()  # a fresh screen
+            with self.assertRaises(StopIteration):
+                self.read([k for i in range(15) for k in (str(i % 10), "alt-enter")] + ["Z"])
+            self.editor._redraw()  # leaving readline took the box away
+            screen = self.term.screen()
+            self.assertEqual(len(screen), 10 + 2 + 1)  # rows, the borders, the status line
+            self.assertTrue(screen[-3].startswith("\u2502   Z"))  # the cursor row is the last one shown
+            self.assertTrue(screen[1].startswith("\u2502   6"))  # lines 0-5 scrolled out
+
+    # Ctrl-R (R10)
+    HISTORY = ["radio play 1", "help me", "radio play 2", "exit"]
+
+    def box_text(self):
+        self.editor._redraw()  # leaving readline took the box away
+        return self.term.screen()[1]
+
+    def test_ctrl_r_searches_backwards_and_enter_edits_the_match_while_esc_gives_the_line_back(self):
+        self.editor.history[:] = self.HISTORY
+        stuck = (
+            (["ctrl-r", "r", "a"], "\u2502 (reverse-i-search)'ra': radio play 2"),  # the newest match
+            (["ctrl-r", "r", "a", "ctrl-r"], "\u2502 (reverse-i-search)'ra': radio play 1"),  # an older one
+            (["ctrl-r", "h", "x"], "\u2502 (failed reverse-i-search)'hx': help me"),  # a miss says so
+            (["ctrl-r", "h", "x", "backspace"], "\u2502 (reverse-i-search)'h': help me"),
+        )
+        for keys, shown in stuck:
+            with self.subTest(keys):
+                with self.assertRaises(StopIteration):
+                    self.read(keys)
+                self.assertTrue(self.box_text().startswith(shown), self.box_text())
+        with self.subTest("enter edits the match and does not run it"):
+            self.assertEqual(self.read(["ctrl-r", "r", "a", "ctrl-r", "enter", "!", "enter"]), "radio play 1!")
+        for key in ("esc", "ctrl-g"):
+            with self.subTest(key):
+                self.assertEqual(self.read(["o", "k", "ctrl-r", "r", "a", key, "enter"]), "ok")
+
+    def test_escape_codes_in_a_paste_or_a_history_entry_never_reach_the_terminal(self):
+        with self.assertRaises(StopIteration):
+            self.read(["paste:a\x1b[2Jb"])
+        editor = LineEditor(self.term, ["a\x1b[2Jb"], lambda line, word: [])
+        editor.dock = self.dock
+        feed = iter(["ctrl-r", "a"])
+        with (
+            mock.patch.object(editor_mod.keys, "read_key", lambda fd, t: next(feed)),
+            mock.patch.object(editor_mod.keys, "pending", lambda fd: False),
+            self.assertRaises(StopIteration),
+        ):
+            editor.readline("dock> ")
+        self.assertNotIn("\x1b[2J", "".join(self.term.writes))
+        self.assertIn("a\ufffd[2Jb", "".join(self.term.writes))
 
 
 if __name__ == "__main__":

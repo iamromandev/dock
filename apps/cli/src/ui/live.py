@@ -11,6 +11,7 @@ import contextlib
 import math
 import os
 import re
+import signal
 import sys
 import threading
 import time
@@ -285,6 +286,8 @@ class LiveUI:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._quiet = None
+        self._keys = threading.RLock()  # whoever reads the keyboard holds it: a question, or the Esc watcher
+        self._watcher: threading.Thread | None = None
 
     # a run -------------------------------------------------------------------------
     def begin(self) -> None:
@@ -292,33 +295,60 @@ class LiveUI:
             self._areas, self._partial, self._tail = Areas(), "", []
             self._paused = self._failed = self._halted = False
             self._dirty = self.footer is not None  # draw the footer before the first update
-        self._stop.clear()
+        self._stop = stop = threading.Event()  # one per run: a watcher that outlived its run's end() never wakes up again
         self._quiet = self.term.quiet()
         self._quiet.__enter__()
         self.term.erase_region, self.term.on_resume = self._halt, self._resumed
         self._thread = threads.thread(self._run, name="dock-render")
+        if os.isatty(self.term.fd_in) and self.term.foreground():  # from the background the tty is not ours to read
+            self._watcher = threads.thread(lambda: self._watch(stop), name="dock-esc")
+
+    def _interrupt(self) -> None:
+        """What Ctrl-C does while a command runs: the tty sends SIGINT to its foreground group, and the session
+        cancels the run on the KeyboardInterrupt in the main thread. Esc sends the same signal to the same group."""
+        with contextlib.suppress(OSError):
+            os.killpg(os.tcgetpgrp(self.term.fd_in), signal.SIGINT)
+
+    def _watch(self, stop: threading.Event) -> None:
+        """Esc during a run cancels it. Other keys typed meanwhile are dropped (what is typed ahead is flushed at
+        the end of the run anyway). A question reads the keyboard itself: it holds `_keys` while it is open. In the
+        background (`dock radio play x &`) nothing is read: that would stop the job with SIGTTIN."""
+        fd = self.term.fd_in
+        while not stop.wait(0.05):
+            if not self.term.foreground():
+                continue
+            with self._keys:
+                if self._halted or not keys.pending(fd):
+                    continue
+                if keys.read_key(fd, 0.05) == "esc" and not stop.is_set():  # not an Esc that came as the run ended
+                    self._interrupt()
 
     def end(self) -> None:
         """Stop drawing, take the region away, and write what it showed once, as plain lines."""
         self._stop.set()
-        with self._cv:
-            self._cv.notify_all()
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-            self._thread = None
-        with self._cv:
-            self._region.erase()
-            lines = [self._partial] if self._partial else []
-            lines += [line for area in self._areas.items() for line in plain_lines(area)]
-            if lines:
-                self.term.write("\n".join(lines) + "\n")
-            self._areas, self._partial, self._tail = Areas(), "", []
-        if self.term.erase_region == self._halt:
-            self.term.erase_region = self.term.on_resume = None
-        if self._quiet is not None:
-            quiet, self._quiet = self._quiet, None
-            quiet.__exit__(None, None, None)
-            self.term.flush_input()
+        watcher, self._watcher = self._watcher, None
+        try:
+            if watcher is not None:
+                watcher.join(timeout=2)  # no key is read, no interrupt sent, once the region goes
+            with self._cv:
+                self._cv.notify_all()
+            if self._thread is not None:
+                self._thread.join(timeout=2)
+                self._thread = None
+            with self._cv:
+                self._region.erase()
+                lines = [self._partial] if self._partial else []
+                lines += [line for area in self._areas.items() for line in plain_lines(area)]
+                if lines:
+                    self.term.write("\n".join(lines) + "\n")
+                self._areas, self._partial, self._tail = Areas(), "", []
+        finally:  # even on a Ctrl-C in here the terminal gets its modes back and the typed-ahead keys are dropped
+            if self.term.erase_region == self._halt:
+                self.term.erase_region = self.term.on_resume = None
+            if self._quiet is not None:
+                quiet, self._quiet = self._quiet, None
+                quiet.__exit__(None, None, None)
+                self.term.flush_input()
 
     def _halt(self) -> None:
         """The terminal is being given back (Terminal.restore, before Ctrl-Z, a fatal signal, exit): take the region
@@ -453,15 +483,16 @@ class LiveUI:
     @contextlib.contextmanager
     def _drawing_paused(self):
         """No region while something else uses the terminal; it is drawn again afterwards."""
-        with self._cv:
-            self._paused = True
-            self._region.erase()
-        try:
-            yield
-        finally:
+        with self._keys:
             with self._cv:
-                self._paused = False
-                self._mark_dirty()
+                self._paused = True
+                self._region.erase()
+            try:
+                yield
+            finally:
+                with self._cv:
+                    self._paused = False
+                    self._mark_dirty()
 
     def prompt_user(self, p: dict) -> dict:
         prompt = uimsg.sanitize(str(p.get("prompt", "> ")))
@@ -484,7 +515,7 @@ class LiveUI:
         if data["title"]:
             self._above(data["title"] + "\n")
         try:
-            with self.term.raw():
+            with self._keys, self.term.raw():
                 self.term.flush_input()  # what was typed while the command ran is not an answer
                 for field in data["fields"]:
                     values[field["name"]] = self._ask(field)
@@ -548,6 +579,8 @@ class LiveUI:
             key = self._key(key_fd)
             if len(key) == 1 and key.isprintable():
                 buf.insert(key)
+            elif key.startswith("paste:"):
+                buf.insert(key[6:].replace("\n", " "))  # one line; a secret is not shown
             elif key == "backspace":
                 buf.backspace()
             elif key == "ctrl-u":
