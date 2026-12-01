@@ -25,7 +25,10 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"fake png body"
 JPEG = b"\xff\xd8\xff\xe0" + b"fake jpeg body"
 WEBP = b"RIFF\x04\x00\x00\x00WEBPVP8 "
 TIFF = b"II*\x00" + b"fake tiff"
-PDF = b"%PDF-1.7\n%fake"
+
+from PIL import Image
+import io
+import shutil
 
 
 class Server:
@@ -148,8 +151,8 @@ class Manifest(unittest.TestCase):
         (cmd,) = m["commands"]
         self.assertEqual(cmd["name"], "ocr")
         shown = " ".join([m["description"], cmd["summary"], *cmd["keywords"]]).lower()
-        for word in ("pdf", "txt"):  # phase 3 adds both
-            self.assertNotIn(word, shown)
+        for word in ("pdf", "webp", "tiff", "txt"):
+            self.assertIn(word, shown)
         self.assertEqual(cmd["inputs"], [
             {"name": "file", "type": "string", "required": True},
             {"name": "format", "type": "string", "flag": "--format"},
@@ -186,7 +189,78 @@ class Output(unittest.TestCase):
                 checker.check({"file": "a.png", "output": bad}, "/c")
 
 
+def png_bytes(color="white"):
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(out, "PNG")
+    return out.getvalue()
+
+
+def minimal_pdf(pages=2):
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % (3 + i) for i in range(pages)), pages)]
+    objs += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>"] * pages
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, o)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % off for off in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+
+
 class Ocr(Base):
+    def test_webp_is_one_png_request(self):
+        out = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(out, "WEBP")
+        s, _, _ = self.ocr(out.getvalue(), name="a.webp")
+        (req,) = s.requests
+        self.assertTrue(base64.b64decode(req["body"]["image"]).startswith(b"\x89PNG"))
+
+    def test_a_two_frame_tiff_is_two_png_requests_joined_in_order(self):
+        out = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(out, "TIFF", save_all=True, append_images=[Image.new("L", (8, 8))])
+        s = self.server([{"json": {"markdown": "one"}}, {"json": {"markdown": "two"}}])
+        self.ocr(out.getvalue(), server=s, name="a.tif")
+        self.assertEqual(len(s.requests), 2)
+        for req in s.requests:
+            self.assertTrue(base64.b64decode(req["body"]["image"]).startswith(b"\x89PNG"))
+        self.assertEqual((self.dir / "a.md").read_text(), "one\n\ntwo\n")
+
+    @unittest.skipUnless(shutil.which("pdftoppm") and shutil.which("pdfinfo"), "poppler is not installed")
+    def test_a_two_page_pdf_is_two_png_requests(self):
+        s = self.server([{"json": {"markdown": "p1"}}, {"json": {"markdown": "p2"}}])
+        self.ocr(minimal_pdf(2), server=s, name="a.pdf")
+        self.assertEqual(len(s.requests), 2)
+        for req in s.requests:
+            self.assertTrue(base64.b64decode(req["body"]["image"]).startswith(b"\x89PNG"))
+        self.assertEqual((self.dir / "a.md").read_text(), "p1\n\np2\n")
+
+    def test_txt_format_writes_plain_text(self):
+        s = self.server([{"json": {"markdown": "# Title\n**bold** [x](u)"}}])
+        self.ocr(server=s, format="txt")
+        self.assertEqual(self.files(), ["img.txt"])
+        self.assertEqual((self.dir / "img.txt").read_text(), "Title\nbold x\n")
+
+    def test_txt_output_name_gets_txt_added(self):
+        self.ocr(format="txt", output="notes")
+        self.assertEqual(self.files(), ["notes.txt"])
+
+    def test_blank_text_on_every_page_fails_and_writes_nothing(self):
+        s = self.server([{"json": {"markdown": " \n"}}])
+        answer, notes = self.invoke(s.url, {"file": self.image()})
+        self.assertEqual(answer["result"], {"exit_code": 1})
+        self.assertIn("no text found in img.png", self.said(notes))
+        self.assertEqual(self.files(), [])
+
+    def test_text_that_is_only_markup_fails_as_no_text_in_txt_format(self):
+        s = self.server([{"json": {"markdown": "![](u)\n|---|---|\n```\n"}}])
+        answer, notes = self.invoke(s.url, {"file": self.image(), "format": "txt"})
+        self.assertEqual(answer["result"], {"exit_code": 1})
+        self.assertIn("no text found in img.png", self.said(notes))
+        self.assertEqual(self.files(), [])
+
     def test_a_png_becomes_a_markdown_file_with_the_servers_text(self):
         s, answer, notes = self.ocr()
         self.assertEqual(self.files(), ["img.md"])
@@ -222,7 +296,6 @@ class Ocr(Base):
 
     def test_bad_output_and_format_are_refused_before_any_request(self):
         for inputs, text in (({"output": "a/b"}, "output"), ({"output": ".."}, "output"),
-                             ({"format": "txt"}, "--format txt is not supported yet"),
                              ({"format": "html"}, "format")):
             with self.subTest(inputs):
                 s, answer, notes = self.ocr(**inputs)
@@ -230,8 +303,7 @@ class Ocr(Base):
 
     def test_unsupported_files_are_refused_with_the_reason_before_any_request(self):
         for data, name, text in ((b"hello text", "a.txt", "png, jpg, webp, tiff, pdf"), (b"", "e.png", "png, jpg"),
-                                 (PDF, "a.pdf", "PDF support is not ready yet"),
-                                 (WEBP, "a.webp", "not supported yet"), (TIFF, "a.tif", "not supported yet")):
+                                 (WEBP, "a.webp", "cannot be decoded"), (TIFF, "a.tif", "cannot be decoded")):
             with self.subTest(name):
                 s, answer, notes = self.ocr(data, name=name)
                 self.assertRefused(answer, notes, s, text)

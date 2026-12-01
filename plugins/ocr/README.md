@@ -1,23 +1,32 @@
 # dock ocr plugin
 
-Reads the text of an image into a Markdown file with a local Unlimited-OCR server.
+Reads the text of an image or a PDF into a Markdown or plain text file with a local Unlimited-OCR server.
 
 ```
-ocr <file> [--format md] [-o name]
+ocr <file> [--format md|txt] [-o name]
 ```
 
-- `file`: a PNG or JPEG in the in folder (at most 20,000,000 bytes: the host server refuses request bodies over 28 MB and base64 adds a third).
-- Output: `<file name>.md` in the current folder, or `-o name` (`.md` is added when the name has no extension).
-  An existing file is never replaced.
+- `file`: a PNG, JPEG, WEBP, TIFF or PDF in the in folder.
+  - PNG and JPEG are sent as they are.
+  - WEBP is converted to PNG and a TIFF to one PNG per frame (Pillow, installed in the image).
+  - A PDF is counted with `pdfinfo` and rendered at 150 dpi one page at a time with `pdftoppm` (poppler, in the image).
+    Encrypted or damaged PDFs are refused.
+- Output: `<file name>.md` (or `.txt`) in the current folder, or `-o name` (the extension is added when the name has none).
+  An existing file is never replaced. Pages are joined with a blank line. If no page has any text, the run fails and no file is written.
+- `--format md` (default) keeps the Markdown the server returns. `--format txt` strips the Markdown (headings, emphasis,
+  code, links, quotes, list markers) and turns tables, including the server's HTML tables, into lines with cells
+  separated by two spaces.
 - The plugin runs in a container and calls the host server at `http://host.docker.internal:7863`; set
-  `DOCK_OCR_URL` if it runs elsewhere. Start the server with
-  `uv run --project plugins/ocr/server python plugins/ocr/server/src/serve.py` (see `server/README.md`).
-- Server limits: images up to 40 megapixels and 10,000 pixels per side. A cold server needs about 12 s to load
-  the model, then about 30 s per page.
-- The Markdown the server returns is untrusted model output: it is only written to the file.
+  `DOCK_OCR_URL` if it runs elsewhere. Start the server with `make ocr-server`
+  (`uv run --project plugins/ocr/server python plugins/ocr/server/src/serve.py`, see `server/README.md`).
 
-## Not ready yet (phase 3)
+## Limits
 
-- PDF input (needs poppler, already in the image).
-- WEBP and TIFF input.
-- `--format txt`.
+- 20,000,000 bytes per file and per rendered or converted page image (the host server refuses request bodies over 28 MB and base64 adds a third).
+- 100 pages per file (PDF pages or TIFF frames); a larger file is refused before any rendering or request.
+- 40 megapixels and 10,000 pixels per side per image (the server's limits). A cold server needs about 12 s to load the
+  model, then about 30 s per page.
+
+## Security
+
+The Markdown the server returns is untrusted model output: it is only written to the file, never executed or rendered.

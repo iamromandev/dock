@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src"
-GROUPS = ("clients", "commands", "files")
+GROUPS = ("clients", "commands", "files", "text")
 
 
 class LayoutTest(unittest.TestCase):
