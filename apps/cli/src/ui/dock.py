@@ -23,6 +23,7 @@ from src.terminal.textwidth import cut, width
 
 DIM, RESET = "\x1b[2m", "\x1b[0m"
 HINT = "/help"
+MAX_INPUT_ROWS = 10  # input rows the box shows before it scrolls
 _SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -39,22 +40,27 @@ def status_line(cwd: str, state: str, hint: str, cols: int) -> str:
     return text if os.environ.get("NO_COLOR") else f"{DIM}{text}{RESET}"
 
 
-def box_lines(prompt: str, buf_lines: list[str], cols: int, cursor: int | None = None) -> tuple[list[str], tuple[int, int]]:
+def box_lines(prompt: str, buf_lines: list[str], cols: int, cursor: int | None = None, row: int | None = None,
+              max_rows: int = MAX_INPUT_ROWS) -> tuple[list[str], tuple[int, int]]:
     """The box as rows, each exactly `cols` wide, and the cursor's (row, column). `cursor` counts code points in
-    the last line (default: its end)."""
+    line `row` (default: the last, at its end). More than `max_rows` lines show a window of `max_rows` lines
+    that ends at the cursor's line (the first `max_rows` lines while the cursor is among them)."""
     inner = max(1, cols - 4)
     lines = [sanitize(t) for t in buf_lines] or [""]
+    row = len(lines) - 1 if row is None else max(0, min(row, len(lines) - 1))
+    first = 0
+    if len(lines) > max_rows:
+        first = max(0, min(row - max_rows + 1, len(lines) - max_rows))
     rows: list[str] = ["╭" + "─" * (cols - 2) + "╮"]
     crow, ccol = 1, 2
-    for i, text in enumerate(lines):
-        last = i == len(lines) - 1
+    for i in range(first, min(len(lines), first + max_rows)):
         buf = LineBuffer()
-        buf.insert(text)
-        if last and cursor is not None:
-            buf.cursor = max(0, min(cursor, len(text)))
+        buf.insert(lines[i])
+        if i == row and cursor is not None:
+            buf.cursor = max(0, min(cursor, len(lines[i])))
         shown, col = render(prompt if i == 0 else " " * width(prompt), buf, inner + 1)
         rows.append("│ " + shown + " " * (inner - width(shown)) + " │")
-        if last:
+        if i == row:
             crow, ccol = len(rows) - 1, 2 + col
     rows.append("╰" + "─" * (cols - 2) + "╯")
     return rows, (crow, ccol)
@@ -92,10 +98,10 @@ class Dock:
             up = sum(rows_of(r) for r in self._drawn[:self._crow]) + rows_of(self._drawn[self._crow]) - 1
         return "\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J"
 
-    def draw(self, prompt: str, buf_lines: list[str], cursor: int) -> None:
+    def draw(self, prompt: str, buf_lines: list[str], cursor: int, row: int | None = None) -> None:
         with self.term.lock:
-            cols = self.term.size()[0]
-            box, (crow, ccol) = box_lines(prompt, buf_lines, cols, cursor)
+            cols, rows = self.term.size()
+            box, (crow, ccol) = box_lines(prompt, buf_lines, cols, cursor, row, max(1, min(MAX_INPUT_ROWS, rows - 4)))
             frame = [*box, status_line(short_cwd(self._cwd()), self.state, HINT, cols)]
             up = len(frame) - 1 - crow
             out = (self._clear() or "\r") + "\r\n".join(frame)

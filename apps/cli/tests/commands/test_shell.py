@@ -327,25 +327,31 @@ class SlashCommands(unittest.TestCase):
         self.assertEqual(self.run_line("/search"), self.run_line("search"))
         self.assertEqual(self.run_line("/plugin list"), self.run_line("plugin list"))
 
-    def test_unknown_word_points_to_slash_help(self):
+    def test_unknown_commands_exit_and_quit(self):
+        for check in (self._unknown_word_points_to_slash_help, self._slash_exit_and_quit_end_the_shell, self._unknown_slash_command_is_reported_and_the_shell_continues, self._unknown_slash_command_name_is_sanitised):
+            with self.subTest(check.__name__.strip("_")):
+                self.setUp()
+                check()
+
+    def _unknown_word_points_to_slash_help(self):
         result, out, err = self.run_line("play music")
         self.assertTrue(result)
         self.assertEqual((out, err), ("", "dock: unknown command 'play'. Run /help.\n"))
 
-    def test_slash_exit_and_quit_end_the_shell(self):
+    def _slash_exit_and_quit_end_the_shell(self):
         self.assertFalse(self.run_line("/exit")[0])
         self.assertFalse(self.run_line("/quit")[0])
 
-    def test_unknown_slash_command_is_reported_and_the_shell_continues(self):
+    def _unknown_slash_command_is_reported_and_the_shell_continues(self):
         result, out, err = self.run_line("/nope arg")
         self.assertTrue(result)
         self.assertEqual((out, err), ("", "unknown command: /nope (try /help)\n"))
 
-    def test_unknown_slash_command_name_is_sanitised(self):
+    def _unknown_slash_command_name_is_sanitised(self):
         _, _, err = self.run_line("/a\x1b[2Jb")
         self.assertNotIn("\x1b", err)
 
-    def test_clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty(self):
+    def _clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty(self):
         import contextlib
         import io
 
@@ -375,7 +381,13 @@ class SlashCommands(unittest.TestCase):
             shell.loop()
         self.assertEqual(printed.call_count, 1)  # the Ctrl-D one only
 
-    def test_clear_redraws_through_the_dock(self):
+    def test_clear(self):
+        for check in (self._clear_redraws_through_the_dock, self._clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty):
+            with self.subTest(check.__name__.strip("_")):
+                self.setUp()
+                check()
+
+    def _clear_redraws_through_the_dock(self):
         self.shell.dock = mock.Mock()
         self.assertTrue(self.run_line("/clear")[0])
         self.shell.dock.clear_screen.assert_called_once()

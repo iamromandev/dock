@@ -59,11 +59,18 @@ class Shell:
     def _save_history(self) -> None:
         if self.readline is None:
             return
+        old = os.umask(0o077)  # it records what the user typed: private from the moment it is created
         try:
             self.readline.write_history_file(self.store.history_path)
-            os.chmod(self.store.history_path, 0o600)  # it records what the user typed
+            os.chmod(self.store.history_path, 0o600)  # and one an older dock made is made private too
         except OSError as e:
             print(f"dock: cannot write history: {e}", file=sys.stderr)
+        finally:
+            os.umask(old)
+
+    def _remember(self, line: str) -> None:
+        if self.readline is not None:
+            self.readline.add_history(_escape(line))
 
     def candidates(self, line: str, text: str) -> list[str]:
         if line.startswith("/") and " " not in line.lstrip():  # a slash command's name
@@ -117,8 +124,7 @@ class Shell:
 
         if not line.strip():
             return True
-        if self.readline is not None:
-            self.readline.add_history(line)
+        self._remember(line)
         try:
             words = shlex.split(line)
         except ValueError as e:
@@ -193,6 +199,34 @@ class Shell:
             main.cmd_plugin(self.store, args)
 
 
+_MULTILINE = "#dock-ml:"  # starts a history row that holds a multi-line entry (see _escape)
+
+
+def _escape(line: str) -> str:
+    """A history entry as one row of the file. Only a multi-line entry has no other way through libedit/readline:
+    it is written as `_MULTILINE` and the text with `\\` and newlines escaped. Any other entry is stored as typed
+    (a one-line entry that itself starts with the marker is escaped too, so it reads back as it was)."""
+    if "\n" not in line and not line.startswith(_MULTILINE):
+        return line
+    return _MULTILINE + line.replace("\\", "\\\\").replace("\n", "\\n")
+
+
+def _unescape(row: str) -> str:
+    """Undo `_escape`; a row without the marker is an entry as typed, whatever backslashes it has."""
+    if not row.startswith(_MULTILINE):
+        return row
+    out, rest, i = [], row[len(_MULTILINE):], 0
+    while i < len(rest):
+        pair = rest[i:i + 2]
+        if pair in ("\\\\", "\\n"):
+            out.append("\\" if pair == "\\\\" else "\n")
+            i += 2
+        else:
+            out.append(rest[i])
+            i += 1
+    return "".join(out)
+
+
 def _setup_readline(store: Store):
     """Import and configure readline; None when disabled or unavailable (R16)."""
     if os.environ.get("DOCK_NO_READLINE"):
@@ -217,7 +251,7 @@ def _history(readline) -> list[str]:
     """The saved history, oldest first, for the inline editor."""
     if readline is None:
         return []
-    return [readline.get_history_item(i) for i in range(1, readline.get_current_history_length() + 1)]
+    return [_unescape(readline.get_history_item(i)) for i in range(1, readline.get_current_history_length() + 1)]
 
 
 def start(store: Store, verbose: bool) -> int:

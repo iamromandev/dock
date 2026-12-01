@@ -28,6 +28,13 @@ class LineBufferOps(unittest.TestCase):
             self.kill_word_takes_the_word_before_the_cursor()
         with self.subTest("combining mark"):
             self.a_combining_mark_moves_and_deletes_with_its_base()
+        with self.subTest("up and down land between characters, not inside one"):
+            b = buf("abc\nxe\u0301z", 2)
+            b.down()
+            self.assertEqual(b.cursor, 4 + 3)  # not between the e and its accent
+            b = buf("xe\u0301z\nabc", 7)  # in "abc" after the b: column 2
+            b.up()
+            self.assertEqual(b.cursor, 3)
 
     def backspace_and_delete(self):
         b = buf("abc", 2)

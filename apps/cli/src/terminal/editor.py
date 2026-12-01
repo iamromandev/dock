@@ -20,8 +20,14 @@ def _w(c: str) -> int:
     return width(c)
 
 
+def _zero(c: str) -> bool:
+    """Does `c` combine with the character before it? (A newline has no width but is a character of its own.)"""
+    return c != "\n" and _w(c) == 0
+
+
 class LineBuffer:
-    """Text and a cursor; the cursor counts code points. Combining marks stay with their base character."""
+    """Text and a cursor; the cursor counts code points. Combining marks stay with their base character. The text
+    may hold newlines: Home, End, Ctrl-K and Ctrl-U work on the line the cursor is in."""
 
     def __init__(self):
         self.text = ""
@@ -39,7 +45,7 @@ class LineBuffer:
         if i == 0:
             return 0
         i -= 1
-        while i > 0 and _w(self.text[i]) == 0:
+        while i > 0 and _zero(self.text[i]):
             i -= 1
         return i
 
@@ -48,9 +54,27 @@ class LineBuffer:
         if i >= n:
             return n
         i += 1
-        while i < n and _w(self.text[i]) == 0:
+        while i < n and _zero(self.text[i]):
             i += 1
         return i
+
+    def _boundary(self, i: int) -> int:
+        """`i`, or the next place after it that is not between a character and its combining mark."""
+        while i < len(self.text) and _zero(self.text[i]):
+            i += 1
+        return i
+
+    def _line_start(self) -> int:
+        return self.text.rfind("\n", 0, self.cursor) + 1
+
+    def _line_end(self) -> int:
+        i = self.text.find("\n", self.cursor)
+        return len(self.text) if i < 0 else i
+
+    def position(self) -> tuple[list[str], int, int]:
+        """(the lines, the cursor's line, its offset in that line)."""
+        start = self._line_start()
+        return self.text.split("\n"), self.text.count("\n", 0, self.cursor), self.cursor - start
 
     def left(self) -> None:
         self.cursor = self._prev()
@@ -59,10 +83,29 @@ class LineBuffer:
         self.cursor = self._next()
 
     def home(self) -> None:
-        self.cursor = 0
+        self.cursor = self._line_start()
 
     def end(self) -> None:
-        self.cursor = len(self.text)
+        self.cursor = self._line_end()
+
+    def up(self) -> bool:
+        """To the same column of the line above; False (and no move) on the first line."""
+        start = self._line_start()
+        if start == 0:
+            return False
+        before = self.text.rfind("\n", 0, start - 1) + 1
+        self.cursor = self._boundary(before + min(self.cursor - start, start - 1 - before))
+        return True
+
+    def down(self) -> bool:
+        """To the same column of the line below; False (and no move) on the last line."""
+        end = self._line_end()
+        if end >= len(self.text):
+            return False
+        nxt = self.text.find("\n", end + 1)
+        nxt = len(self.text) if nxt < 0 else nxt
+        self.cursor = self._boundary(end + 1 + min(self.cursor - self._line_start(), nxt - end - 1))
+        return True
 
     def backspace(self) -> None:
         start = self._prev()
@@ -74,11 +117,12 @@ class LineBuffer:
         self.text = self.text[:self.cursor] + self.text[end:]
 
     def kill_end(self) -> None:
-        self.text = self.text[:self.cursor]
+        self.text = self.text[:self.cursor] + self.text[self._line_end():]
 
     def kill_start(self) -> None:
-        self.text = self.text[self.cursor:]
-        self.cursor = 0
+        start = self._line_start()
+        self.text = self.text[:start] + self.text[self.cursor:]
+        self.cursor = start
 
     def kill_word(self) -> None:
         """Delete the word before the cursor (and the spaces between it and the cursor)."""
@@ -131,14 +175,27 @@ def _common_prefix(items: list[str]) -> str:
     return first[:n]
 
 
+class _Search:
+    """Incremental reverse search: the query, the history index of the match (-1: none yet), and the line to give
+    back on Esc."""
+
+    def __init__(self, text: str, cursor: int):
+        self.query, self.hit, self.failed = "", -1, False
+        self.text, self.cursor = text, cursor
+
+    def prompt(self) -> str:
+        return f"({'failed ' if self.failed else ''}reverse-i-search)'{sanitize(self.query)}': "
+
+
 class LineEditor:
     def __init__(self, term: Terminal, history: list[str], complete: Callable[[str, str], list[str]]):
         self.term = term
-        history[:] = [sanitize(h) for h in history]  # a history file may hold anything: it is shown and written back
+        history[:] = [sanitize(h, newlines=True) for h in history]  # a history file may hold anything: it is shown and written back
         self.history = history  # oldest first; Enter appends to it
         self.complete = complete  # (line up to the cursor, word before the cursor) -> matches
         self._prompt = ""
         self._buf = LineBuffer()
+        self._search: _Search | None = None  # Ctrl-R is on
         self.dock = None  # a src.ui.dock.Dock: the prompt is its input box and output goes above it
 
     # drawing -----------------------------------------------------------------------
@@ -153,11 +210,18 @@ class LineEditor:
         return False
 
     def _redraw(self) -> None:
-        if self._boxed():
-            self.dock.draw("> ", [self._buf.text], self._buf.cursor)
-            return
+        lines, row, col = self._buf.position()
         cols = self.term.size()[0]
-        line, col = render(self._prompt, self._buf, cols)
+        search = self._search.prompt() if self._search else None
+        if search is not None:
+            search = cut(search, max(8, cols // 2))
+        if self._boxed():
+            self.dock.draw(search or "> ", lines, col, row)
+            return
+        one = LineBuffer()  # one row: every line, a "⏎" at each break (one code point each: the cursor stays right)
+        one.insert(self._buf.text.replace("\n", "\u23ce"))
+        one.cursor = self._buf.cursor
+        line, col = render(search or self._prompt, one, cols)
         self.term.write(f"\r{line}\x1b[K\r" + (f"\x1b[{col}C" if col else ""))
 
     def _erase(self) -> None:
@@ -171,8 +235,9 @@ class LineEditor:
     def readline(self, prompt: str) -> str:
         """One line, edited at `prompt`. EOFError on Ctrl-D at an empty line, KeyboardInterrupt on Ctrl-C."""
         term, buf = self.term, LineBuffer()
-        self._prompt, self._buf = prompt, buf
+        self._prompt, self._buf, self._search = prompt, buf, None
         index, stash = len(self.history), ""
+        cleared = None  # the text the last key, an Esc, cleared
         with term.raw():
             term.on_resume, term.erase_region = self._redraw, self._erase
             try:
@@ -183,10 +248,19 @@ class LineEditor:
                         if term.take_resized():
                             self._redraw()
                         continue
-                    if len(key) == 1 and key.isprintable():
+                    undo, cleared = cleared, None  # what Esc cleared can be had back only by an Esc right after
+                    if self._search is not None and self._search_key(key):
+                        pass
+                    elif len(key) == 1 and key.isprintable():
                         buf.insert(key)
+                    elif key == "alt-enter":
+                        buf.insert("\n")
+                    elif key.startswith("paste:"):
+                        buf.insert(sanitize(key[6:], newlines=True))  # one edit; a paste never submits
+                    elif key == "enter" and buf.text.endswith("\\"):
+                        buf.set(buf.text[:-1] + "\n")  # a trailing backslash continues the line
                     elif key == "enter":
-                        buf.end()
+                        buf.cursor = len(buf.text)
                         self._finish("")
                         text = buf.text
                         if text.strip() and (not self.history or self.history[-1] != text):
@@ -199,7 +273,9 @@ class LineEditor:
                     elif key == "eof" or (key == "ctrl-d" and not buf.text):
                         raise EOFError
                     elif key in ("up", "down"):
-                        if key == "up" and index > 0:
+                        if (buf.up() if key == "up" else buf.down()):
+                            pass  # inside a multi-line text the keys move between its lines
+                        elif key == "up" and index > 0:
                             if index == len(self.history):
                                 stash = buf.text
                             index -= 1
@@ -207,6 +283,15 @@ class LineEditor:
                         elif key == "down" and index < len(self.history):
                             index += 1
                             buf.set(self.history[index] if index < len(self.history) else stash)
+                    elif key == "esc":  # clears the line; Esc again on the empty line brings it back
+                        if buf.text:
+                            cleared = buf.text
+                            buf.set("")
+                        elif undo:
+                            buf.set(undo)
+                        index = len(self.history)
+                    elif key == "ctrl-r":
+                        self._search = _Search(buf.text, buf.cursor)
                     elif key == "tab":
                         self._tab()
                     elif key == "ctrl-l":
@@ -228,10 +313,43 @@ class LineEditor:
     def _finish(self, mark: str) -> None:
         """The line is done (Enter or Ctrl-C): with the box it is echoed into scrollback and the box goes."""
         if self._boxed():
-            self.dock.print_above(f"> {self._buf.text}{mark}\n")
+            first, *rest = self._buf.text.split("\n")
+            self.dock.print_above("\n".join([f"> {first}", *(f"  {r}" for r in rest)]) + f"{mark}\n")
         else:
             self._redraw()
             self.term.write(mark + ("\r\n" if not mark else ""))
+
+    def _find(self, start: int) -> int:
+        """The newest history entry at or before index `start` that holds the query; -1 when none does."""
+        q = self._search.query
+        return next((i for i in range(min(start, len(self.history) - 1), -1, -1) if q in self.history[i]), -1)
+
+    def _search_key(self, key: str) -> bool:
+        """Handle `key` during Ctrl-R; False when it ends the search and is then to be handled as usual. Enter keeps
+        the match on the line for editing (it does not run it); Esc and Ctrl-G give back the line from before."""
+        s, buf = self._search, self._buf
+        if key == "ctrl-r" or (len(key) == 1 and key.isprintable()) or key == "backspace":
+            if key == "backspace":
+                s.query = s.query[:-1]
+                found = self._find(len(self.history) - 1) if s.query else -1
+            elif key == "ctrl-r":
+                found = self._find((s.hit if s.hit >= 0 else len(self.history)) - 1) if s.query else -1
+            else:
+                s.query += key
+                found = self._find(s.hit if s.hit >= 0 else len(self.history) - 1)
+            s.failed = found < 0 and bool(s.query)
+            if found >= 0 or not s.query:
+                s.hit = found
+            if s.hit >= 0 and s.query:
+                buf.set(self.history[s.hit])
+            elif not s.query:
+                buf.text, buf.cursor = s.text, s.cursor
+            return True
+        self._search = None
+        if key in ("esc", "ctrl-g", "ctrl-c"):
+            buf.text, buf.cursor = s.text, s.cursor
+            return key != "ctrl-c"
+        return key == "enter"
 
     def _edit(self, key: str) -> None:
         buf = self._buf
