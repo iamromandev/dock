@@ -55,7 +55,7 @@ def start(url):
     if ffplay is None:
         raise NoPlayer("ffplay not found; install ffmpeg")
     proc = subprocess.Popen(
-        [ffplay, "-nodisp", "-autoexit", "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, url],
+        [ffplay, "-nodisp", "-autoexit", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, url],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
