@@ -27,6 +27,8 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ story/       writes a text story into a Markdown file with a local Ollama model (moon project `story`)
 │  ├─ narrate/     reads a text or Markdown file aloud into a WAV with a local Kokoro server (moon project `narrate`)
 │  │  └─ server/   the host-side Kokoro (mlx-audio) server the plugin calls; Apple Silicon only
+│  ├─ ocr/         reads the text of an image or PDF into a Markdown or text file with a local Unlimited-OCR server (moon project `ocr`)
+│  │  └─ server/   the host-side Unlimited-OCR server the plugin calls
 │  ├─ extract/     unpacks an archive safely into a new folder (moon project `extract`)
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
@@ -64,6 +66,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make brain-install`, `brain-check`, `brain-check-ci`, `brain-test`, `brain-clean` | The same for the brain (its tests need no Docker or model) |
 | `make story-install`, `story-check`, `story-check-ci`, `story-test`, `story-clean` | The same for the story plugin (its tests need no Docker or model) |
 | `make narrate-install`, `narrate-check`, `narrate-check-ci`, `narrate-test`, `narrate-clean` | The same for the narrate plugin (its tests need no Docker or model) |
+| `make ocr-install`, `ocr-check`, `ocr-check-ci`, `ocr-test`, `ocr-clean`, `ocr-server` | The same for the ocr plugin (its tests need no Docker or model; `ocr-server` starts the host OCR server) |
 | `make extract-install`, `extract-check`, `extract-check-ci`, `extract-test`, `extract-clean` | The same for the extract plugin (its tests need no Docker) |
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |

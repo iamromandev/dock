@@ -31,7 +31,7 @@ def sniff(head):
 
 
 def read_source(name, in_dir, work):
-    """Returns (kind, bytes) of a PNG or JPEG file in the in folder; raises Failure."""
+    """Returns (kind, bytes) of a supported file in the in folder; raises Failure."""
     real = kitfiles.resolve_source(name, in_dir, work, "ocr")
     try:
         # O_NONBLOCK: opening a FIFO must not wait for a writer; O_NOFOLLOW: no symlink swapped in after the check
@@ -57,8 +57,4 @@ def read_source(name, in_dir, work):
     kind = sniff(data[:16])
     if kind is None:
         raise Failure(f"{name} is not a supported file; supported types are {SUPPORTED}")
-    if kind == "pdf":
-        raise Failure("PDF support is not ready yet")  # phase 3
-    if kind in ("webp", "tiff"):
-        raise Failure(f"{kind.upper()} images are not supported yet; use png or jpg")  # phase 3
     return kind, data
