@@ -1,0 +1,25 @@
+kit = "plugkit"
+id = "dev.dock.radio"
+version = "0.1.0"
+api_version = "2"
+description = "Search internet radio stations and play them on this Mac through a local player server"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network"]
+env = ["DOCK_RADIO_URL", "DOCK_RADIO_DIRECTORY"]
+
+[[commands]]
+name = "radio"
+summary = "Search internet radio stations and play them on this Mac (radio, stream, station, music): radio search <words> [--country X] [--tag T] | play <n|favorite|name> | stop | now | fav add <n> <name> | fav list | fav remove <name> (quote multi-word names, at most 4 words are taken: radio search \"smooth jazz\", radio fav add 3 \"Jazz FM\")"
+keywords = ["radio", "stream", "station", "music", "listen", "play"]
+inputs = [
+  { name = "action", type = "string", required = true },
+  { name = "target", type = "string" },
+  { name = "name", type = "string" },
+  { name = "extra", type = "string" },
+  { name = "country", type = "string", flag = "--country" },
+  { name = "tag", type = "string", flag = "--tag" },
+]
