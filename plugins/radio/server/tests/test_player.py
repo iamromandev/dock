@@ -46,7 +46,7 @@ def alive(pid):
 def test_start_runs_ffplay_with_the_url_as_one_argument(ffplay):
     player.start("http://radio.example/s?a=1&b=$(x);y")
     [(pid, args)] = recorded(ffplay)
-    flags = "-nodisp -autoexit -nostdin -loglevel error -protocol_whitelist http,https,tcp,tls,crypto"
+    flags = "-nodisp -autoexit -loglevel error -protocol_whitelist http,https,tcp,tls,crypto"
     assert args == f"{flags} http://radio.example/s?a=1&b=$(x);y"  # the url is the last argument
     assert player.state() == "http://radio.example/s?a=1&b=$(x);y"
     assert os.getsid(int(pid)) == int(pid)  # its own session (start_new_session)

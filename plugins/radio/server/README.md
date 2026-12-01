@@ -15,7 +15,7 @@ uv run --project plugins/radio/server python plugins/radio/server/src/serve.py
 Binds `127.0.0.1` only; port from `DOCK_RADIO_PORT` (default 7864). Apple Silicon macOS only (the project resolves for
 `darwin`/`arm64`). `SIGTERM` and `SIGINT` stop the player before the server exits.
 
-Requires `ffplay` on `PATH`: `brew install ffmpeg`. Without it `POST /play` answers 500 `ffplay not found; install ffmpeg`. `ffplay` runs with `-nostdin` and
+Requires `ffplay` on `PATH`: `brew install ffmpeg`. Without it `POST /play` answers 500 `ffplay not found; install ffmpeg`. `ffplay` runs with stdin closed and
 `-protocol_whitelist http,https,tcp,tls,crypto` (no `file:`, `concat:` and the like), its output is discarded, and the
 URL is its last argument.
 
