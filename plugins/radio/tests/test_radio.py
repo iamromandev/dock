@@ -181,6 +181,30 @@ class Search(Base):
         self.assertIn("station directory", self.fails({"action": "search", "target": "jazz"}, player=self.player()))
 
 
+class Channels(Base):
+    def test_channels_lists_then_stations_are_playable_by_number(self):
+        # Bug caught: the station list is not stored for `play <n>`, or the wrong kind/value reaches the directory.
+        player, directory = self.player(), self.directory()
+        text = self.ok({"action": "channels", "target": "jazz"}, player=player, directory=directory)
+        self.assertEqual(text, "1. Jazz FM — The UK — jazz,soul — 128 kbps\n2. Fallback")
+        self.assertIn("tag=jazz", directory.requests[0][0])
+        self.assertIn("tagExact=true", directory.requests[0][0])
+        self.assertEqual(self.ok({"action": "play", "target": "2"}, player=player), "Playing: Fallback")
+        self.assertEqual(player.calls("POST", "/play"), [{"station": FALLBACK}])
+
+    def test_channels_list_empty_and_down_notes(self):
+        # Bug caught: a list prints raw JSON, an empty station list is stored, or a down server loses the list.
+        listing = self.directory(b'[{"name": "jazz", "stationcount": 1500}]')
+        self.assertEqual(self.ok({"action": "channels"}, directory=listing), "1. jazz (1,500)")
+        self.assertIn("/json/tags?", listing.requests[0][0])
+        player = self.player()
+        text = self.ok({"action": "channels", "target": "x"}, player=player, directory=self.directory(b"[]"))
+        self.assertEqual(text, "No stations found")
+        self.assertEqual(player.calls("PUT", "/last"), [])
+        text = self.ok({"action": "channels", "target": "x"}, directory=self.directory())
+        self.assertIn("start the radio server to play by number", text)
+
+
 class Play(Base):
     def test_play_by_number_uses_the_last_search(self):
         # Bug caught: numbers are 0-based, or the wrong list entry is played.

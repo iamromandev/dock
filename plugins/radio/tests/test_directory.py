@@ -119,6 +119,90 @@ class Search(unittest.TestCase):
             directory.search(Call(), "x", None, None, mirrors=[fake.url])
 
 
+class Channels(unittest.TestCase):
+    def ask(self, body, *args):
+        fake = Fake(body)
+        self.addCleanup(fake.close)
+        got = directory.channels(Call(), *args, mirrors=[fake.url])
+        return got, fake.requests
+
+    def test_path_and_query_per_kind_with_and_without_a_word(self):
+        # Bug caught: wrong endpoint, or the word sent as a path filter (the live /json/countries/<word> answers []
+        # even for "Germany"), or no limit with a word (the live tags list then stops at 1000 of 11,451).
+        base = {"order": "stationcount", "reverse": "true", "hidebroken": "true"}
+        cases = [(("tags",), "/json/tags", {**base, "limit": "30"}),
+                 (("countries",), "/json/countries", {**base, "limit": "30"}),
+                 (("languages",), "/json/languages", {**base, "limit": "30"}),
+                 (("tags", "jazz"), "/json/tags", {**base, "limit": "100000"}),
+                 (("countries", "ger"), "/json/countries", {**base, "limit": "100000"}),
+                 (("languages", "a/b"), "/json/languages", {**base, "limit": "100000"})]
+        for args, path, query in cases:
+            with self.subTest(args):
+                _, requests = self.ask(b"[]", *args)
+                self.assertEqual(len(requests), 1)
+                parts = urlsplit(requests[0][0])
+                self.assertEqual(parts.path, path)
+                self.assertEqual({k: v[0] for k, v in parse_qs(parts.query).items()}, query)
+
+    def test_a_word_keeps_the_names_that_contain_it_in_any_case(self):
+        # Bug caught: prefix-only or case-sensitive matching, so "ger" misses "Algeria" or "Germany".
+        body = json.dumps([{"name": n, "stationcount": c} for n, c in
+                           [("Germany", 3904), ("France", 900), ("Algeria", 41), ("The Niger", 2)]]).encode()
+        got, _ = self.ask(body, "countries", "GER")
+        self.assertEqual([g["name"] for g in got], ["Germany", "Algeria", "The Niger"])
+
+    def test_bad_entries_are_dropped_and_names_cleaned(self):
+        # Bug caught: a non-dict, empty name, bool/negative/string count, or an escape code gets through.
+        body = json.dumps([{"name": "ja\x1b[31mzz", "stationcount": 7}, {"name": "x\x1b[0m\x07", "stationcount": 1},
+                           {"name": "", "stationcount": 3}, {"name": "\x1b[2J", "stationcount": 3},
+                           {"name": 5, "stationcount": 3}, {"name": "t", "stationcount": True},
+                           {"name": "n", "stationcount": -1}, {"name": "s", "stationcount": "9"},
+                           {"name": "m"}, "junk", {"name": "zero", "stationcount": 0}]).encode()
+        got, _ = self.ask(body, "tags")
+        self.assertEqual(got, [{"name": "jazz", "count": 7}, {"name": "x", "count": 1}, {"name": "zero", "count": 0}])
+
+    def test_at_most_30_are_kept(self):
+        # Bug caught: a directory that ignores the limit floods the list.
+        body = json.dumps([{"name": f"g{i}", "stationcount": i} for i in range(50)]).encode()
+        self.assertEqual(len(self.ask(body, "tags")[0]), 30)
+
+    def test_the_next_mirror_answers_and_a_non_list_is_refused(self):
+        # Bug caught: channels skips mirror fallback, or an object reply crashes with a traceback.
+        fake = Fake(b'[{"name": "a", "stationcount": 1}]')
+        self.addCleanup(fake.close)
+        self.assertEqual(directory.channels(Call(), "tags", mirrors=[dead_url(), fake.url]), [{"name": "a", "count": 1}])
+        with self.assertRaises(Failure):
+            self.ask(b'{"a": 1}', "tags")
+
+
+class StationsIn(unittest.TestCase):
+    def test_query_per_kind(self):
+        # Bug caught: wrong filter parameter, missing exact flag, or a country name sent as a code (or vice versa).
+        base = {"hidebroken": "true", "order": "clickcount", "reverse": "true", "limit": "20"}
+        cases = [(("tag", "smooth jazz"), {"tag": "smooth jazz", "tagExact": "true"}),
+                 (("country", "de"), {"countrycode": "DE"}),
+                 (("country", "Germany"), {"country": "Germany", "countryExact": "true"}),
+                 (("country", "D1"), {"country": "D1", "countryExact": "true"}),
+                 (("language", "german"), {"language": "german", "languageExact": "true"})]
+        for args, extra in cases:
+            with self.subTest(args):
+                fake = Fake()
+                self.addCleanup(fake.close)
+                got = directory.stations_in(Call(), *args, mirrors=[fake.url])
+                self.assertEqual(len(fake.requests), 1)
+                parts = urlsplit(fake.requests[0][0])
+                self.assertEqual(parts.path, "/json/stations/search")
+                self.assertEqual({k: v[0] for k, v in parse_qs(parts.query).items()}, {**base, **extra})
+                self.assertEqual([s["name"] for s in got], ["Jazz FM", "Fallback"])
+
+    def test_at_most_20_stations(self):
+        # Bug caught: more than 20 stations are returned when the directory ignores the limit.
+        body = json.dumps([{"name": f"s{i}", "url": "http://a/b"} for i in range(40)]).encode()
+        fake = Fake(body)
+        self.addCleanup(fake.close)
+        self.assertEqual(len(directory.stations_in(Call(), "tag", "jazz", mirrors=[fake.url])), 20)
+
+
 class Mirrors(unittest.TestCase):
     def test_the_mirror_list_gives_https_bases(self):
         # Bug caught: names are used without a scheme, or a name with odd characters becomes a URL.

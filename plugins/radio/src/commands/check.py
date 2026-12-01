@@ -5,11 +5,13 @@ import re
 from plugkit.cancel import Failure
 from text.clean import clean
 
-ACTIONS = ("search", "play", "stop", "now", "fav")
+ACTIONS = ("search", "play", "stop", "now", "fav", "channels")
 FAV_ACTIONS = ("add", "list", "remove")
 NUMBER = re.compile(r"[0-9]{1,6}")
 USAGE = ("radio search <words> [--country X] [--tag T] | play <n|favorite|name> | stop | now | "
-         "fav add <n> <name> | fav list | fav remove <name> "
+         "fav add <n> <name> | fav list | fav remove <name> | "
+         "channels [genres|countries|languages [word]] | channels <genre> | channels country <name|code> | "
+         "channels language <name> "
          "(quote names of several words: radio search \"smooth jazz\", radio fav add 3 \"Jazz FM\")")
 
 
@@ -35,6 +37,19 @@ def check(inputs):
         raise refuse("play needs a number, a favorite or a station name")
     if action in ("stop", "now") and (words or req["country"] or req["tag"]):
         raise refuse(f"{action} takes no arguments")
+    if action == "channels":
+        if req["country"] or req["tag"]:
+            raise refuse("channels takes no --country or --tag")
+        target = target.strip()
+        rest = clean(" ".join(w for w in (name, extra) if w))  # a multi-word country, language or filter word
+        if target in ("", "genres", "countries", "languages"):
+            req.update(mode="list", kind="tags" if target in ("", "genres") else target, word=rest)
+        elif target in ("country", "language"):
+            if not rest:
+                raise refuse(f"channels {target} needs a name")
+            req.update(mode="stations", kind=target, value=rest)
+        else:
+            req.update(mode="stations", kind="tag", value=words)
     if action == "fav":
         if target not in FAV_ACTIONS:
             raise refuse(f"fav needs one of {', '.join(FAV_ACTIONS)}")

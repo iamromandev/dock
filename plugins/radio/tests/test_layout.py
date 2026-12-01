@@ -29,5 +29,6 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(m["capabilities"]["env"], ["DOCK_RADIO_URL", "DOCK_RADIO_DIRECTORY"])
         (cmd,) = m["commands"]
         self.assertEqual(cmd["name"], "radio")
+        self.assertIn("channels country <name|code>", cmd["summary"])
         self.assertEqual([i["name"] for i in cmd["inputs"]], ["action", "target", "name", "extra", "country", "tag"])
         self.assertEqual(cmd["inputs"][0], {"name": "action", "type": "string", "required": True})
