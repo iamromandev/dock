@@ -77,6 +77,7 @@ slash commands (the same as the built-ins, after a "/"):
   /tasks                    list background tasks
   /cancel <id>              stop one background task
   /fg <id>                  answer the question a background task is waiting on
+  /do <request>             have the planner make and run a flow for a request
 
 anything else runs a plugin command: <command> [args...]
 """
@@ -104,14 +105,18 @@ def cmd_search(store: Store, args: list[str]) -> int:
         print(f"dock: no commands match '{' '.join(args)}'", file=sys.stderr)
         return 1
     for m in matches:
-        if m.installed:
-            status = "installed" + (f" (catalog has {m.catalog_version})" if m.catalog_version else "")
-        elif m.installed_version:
-            status = f"not in installed {m.installed_version}: {m.install}"
-        else:
-            status = f"not installed: {m.install}"
-        print(f"{m.name:<16} {m.summary}  {m.plugin} {m.version}  {status}")
+        print(search_line(m))
     return 0
+
+
+def search_line(m: catalog.Match) -> str:
+    if m.installed:
+        status = "installed" + (f" (catalog has {m.catalog_version})" if m.catalog_version else "")
+    elif m.installed_version:
+        status = f"not in installed {m.installed_version}: {m.install}"
+    else:
+        status = f"not installed: {m.install}"
+    return f"{m.name:<16} {m.summary}  {m.plugin} {m.version}  {status}"
 
 
 def install_from(store: Store, folder: Path) -> int:
@@ -140,8 +145,12 @@ def _approver(yes: bool, interactive: bool | None, ask: Callable[[str], str | No
 
 
 def cmd_plugin_install(store: Store, args: list[str], stop: Callable[[str], object] | None = None,
-                       interactive: bool | None = None, ask: Callable[[str], str | None] | None = None) -> int:
-    """Install a folder or catalog plugin; ask first when it asks for permissions or env it is not yet granted."""
+                       interactive: bool | None = None, ask: Callable[[str], str | None] | None = None,
+                       expect: Manifest | None = None, confirm: str | None = None) -> int:
+    """Install a folder or catalog plugin; ask first when it asks for permissions or env it is not yet granted.
+
+    `expect` is the manifest the caller showed: the folder must hold that id, version and those new grants.
+    `confirm` is a question asked once, after the grants, whatever they are; only y/yes goes on (no --yes skips it)."""
     yes = "--yes" in args or "-y" in args
     rest = [a for a in args if a not in ("--yes", "-y")]
     for a in rest:
@@ -159,7 +168,20 @@ def cmd_plugin_install(store: Store, args: list[str], stop: Callable[[str], obje
         installed = new.id in index
         old = installed_manifest(store, new.id) if installed else None
         add = approve.added(new, old)
-        if add:
+        if expect is not None and (new.id, new.version, add) != (expect.id, expect.version, approve.added(expect, old)):
+            print(f"dock: {new.id} {new.version} is not what was shown ({expect.id} {expect.version}); not installed",
+                  file=sys.stderr)
+            return 1
+        if confirm is not None:
+            if installed:
+                line = f"{new.id} {index[new.id]['version']} → {new.version} " + (f"adds: {', '.join(add)}" if add else "adds no permissions")
+            else:
+                line = f"{new.id} {new.version} " + (f"asks for: {', '.join(add)}" if add else "asks for no permissions")
+            decision = _approver(False, interactive, ask, store).decide(line, confirm)
+            if decision != "yes":
+                print("not installed")
+                return 1
+        elif add:
             if installed:
                 line = f"{new.id} {index[new.id]['version']} → {new.version} adds: {', '.join(add)}"
             else:
