@@ -16,3 +16,6 @@ environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+
+[tool.ty.src]
+include = ["src", "tests"]  # only this project: without it ty also checks the parent plugin
