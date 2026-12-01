@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "tui"))
 
+from fakesession import FakeSession, wait_until
 from faketerm import FakeTerm
 from src.terminal import editor as editor_mod
 from src.terminal.editor import LineEditor
 from src.ui.dock import Dock
+from src.ui.tasks import Tasks
 
 
 class EditorTerm(FakeTerm):
@@ -48,34 +50,35 @@ class EditorWithDock(unittest.TestCase):
         ):
             return self.editor.readline("dock> ")
 
-    def test_typing_draws_in_the_box_and_enter_echoes_the_line_above_it(self):
-        self.assertEqual(self.read(["h", "i", "enter"]), "hi")
-        self.dock.hide()
-        self.assertEqual([x for x in self.term.screen() if x], ["> hi"])
+    def test_typing_draws_in_the_box_enter_echoes_the_line_and_tab_lists_above_it(self):
+        with self.subTest("enter echoes the line above the box"):
+            self.assertEqual(self.read(["h", "i", "enter"]), "hi")
+            self.dock.hide()
+            self.assertEqual([x for x in self.term.screen() if x], ["> hi"])
+        with self.subTest("several matches are listed above the box"):
+            self.setUp()
+            with self.assertRaises(StopIteration):  # the script ends with the box still open
+                self.read(["h", "tab", "tab"])  # the first completes "hel", the second lists
+            self.editor._redraw()  # leaving readline took the box away
+            screen = self.term.screen()
+            self.assertEqual(screen[0], "help  hello")
+            self.assertTrue(screen[2].startswith("│ > hel"))
+            self.assertEqual(len(screen), 5)
 
-    def test_tab_lists_several_matches_above_the_box(self):
-        with self.assertRaises(StopIteration):  # the script ends with the box still open
-            self.read(["h", "tab", "tab"])  # the first completes "hel", the second lists
-        self.editor._redraw()  # leaving readline took the box away
-        screen = self.term.screen()
-        self.assertEqual(screen[0], "help  hello")
-        self.assertTrue(screen[2].startswith("│ > hel"))
-        self.assertEqual(len(screen), 5)
-
-    def test_terminal_state_is_restored_after_an_exception_mid_edit(self):
-        with self.assertRaises(KeyboardInterrupt):
-            self.read(["a", "ctrl-c"])
-        self.assertEqual(self.term.raw_depth, 0)
-        self.assertIsNone(self.term.erase_region)
-        self.assertEqual([x for x in self.term.screen() if x], ["> a^C"])
-        with self.assertRaises(StopIteration):
-            self.read(["b"])
-        self.assertEqual(self.term.raw_depth, 0)
-        self.assertIsNone(self.term.on_resume)
-
-    def test_the_box_is_gone_after_ctrl_d_and_after_any_other_exception(self):
+    def test_terminal_and_box_are_restored_after_ctrl_c_ctrl_d_or_any_exception(self):
+        with self.subTest("Ctrl-C mid-edit"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.read(["a", "ctrl-c"])
+            self.assertEqual(self.term.raw_depth, 0)
+            self.assertIsNone(self.term.erase_region)
+            self.assertEqual([x for x in self.term.screen() if x], ["> a^C"])
+            with self.assertRaises(StopIteration):
+                self.read(["b"])
+            self.assertEqual(self.term.raw_depth, 0)
+            self.assertIsNone(self.term.on_resume)
         for keys, exc in ((["a", "backspace", "ctrl-d"], EOFError), (["a", "boom"], RuntimeError)):
             with self.subTest(exc.__name__):
+                self.setUp()
                 feed = iter(keys)
 
                 def read_key(fd, t):
@@ -91,6 +94,23 @@ class EditorWithDock(unittest.TestCase):
                 ):
                     self.editor.readline("dock> ")
                 self.assertEqual([x for x in self.term.screen() if x], [])
+
+    def test_a_finishing_task_prints_above_the_line_being_typed_without_touching_it(self):
+        for cols, echoed in ((80, "> ab"), (19, "dock> ab")):
+            with self.subTest(cols=cols):
+                self.setUp()
+                self.term.cols = cols
+                tasks = Tasks(self.term, lambda factory: FakeSession(factory, lambda ui, s: ui.output({"text": "hi\n"}) or 0),
+                              lambda: None)
+                self.dock.tasks = tasks
+                tasks.start("radio", object(), "play", [])
+                self.assertTrue(wait_until(lambda: not tasks.running()))
+                self.assertEqual(self.read(["a", "", "b", "enter"]), "ab")  # the tick is the empty key
+                self.dock.hide()
+                screen = [x for x in self.term.screen() if x]
+                self.assertEqual(screen[:2], ["[1] hi", "[1] done"])
+                self.assertEqual(screen[2:], [echoed])
+                self.assertFalse(tasks.dirty())
 
     def test_erase_clears_the_single_line_prompt_when_the_terminal_is_too_small_for_the_box(self):
         self.term.cols = 19

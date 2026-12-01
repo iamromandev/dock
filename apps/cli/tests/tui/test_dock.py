@@ -11,11 +11,28 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "tui"))
 
+from fakesession import FakeSession, hold_until_cancelled, wait_until
 from faketerm import FakeTerm
 from src.terminal.textwidth import width
 from src.ui.dock import Dock, box_lines, status_line
+from src.ui.tasks import Tasks
 
 HOSTILE = "a\x1b]0;x\x07b\x1b[2Jc"
+
+
+def running_tasks(term, n, rows=3):
+    """`n` background tasks that each show a table of `rows` rows and a line of output, and run until cancelled."""
+
+    def script(ui, session):
+        ui.table({"id": "t", "title": "T", "columns": ["a", "b"], "rows": [[str(i), HOSTILE] for i in range(rows)]})
+        ui.output({"text": "working\n"})
+        return hold_until_cancelled(0)(ui, session)
+
+    tasks = Tasks(term, lambda factory: FakeSession(factory, script), lambda: None)
+    for i in range(n):
+        tasks.start(f"cmd{i + 1}", object(), "c", [])
+    assert wait_until(lambda: all(t.ui.area_text() for t in tasks.list()))
+    return tasks
 
 
 class Layout(unittest.TestCase):
@@ -119,7 +136,8 @@ class DockOnTerminal(unittest.TestCase):
         self.assertEqual([width(x) for x in screen[:3]], [86] * 3)
 
     def test_status_and_fit(self):
-        for check in (self._status_shows_the_state_and_the_home_as_a_tilde, self._fits_needs_20_columns_and_5_rows):
+        for check in (self._status_shows_the_state_and_the_home_as_a_tilde, self._fits_needs_20_columns_and_5_rows,
+                      self._task_areas_sit_above_the_box_and_the_status_names_the_tasks):
             with self.subTest(check.__name__.strip("_")):
                 self.setUp()
                 check()
@@ -137,9 +155,30 @@ class DockOnTerminal(unittest.TestCase):
             self.term.cols, self.term.rows = size
             self.assertFalse(self.dock.fits())
 
-    def test_full_redraw_at_200x60_takes_under_50_ms(self):
+    def _task_areas_sit_above_the_box_and_the_status_names_the_tasks(self):
+        self.assertFalse(self.dock.dirty())
+        tasks = running_tasks(self.term, 2)
+        self.addCleanup(tasks.cancel_all_and_wait, 5)
+        self.dock.tasks = tasks
+        self.assertTrue(self.dock.dirty())
+        self.dock.draw("> ", ["ab"], 2)
+        self.dock.draw("> ", ["abc"], 3)  # climbs over the areas too
+        screen = self.term.screen()
+        self.assertEqual(screen[0], "[1] cmd1")
+        self.assertTrue(screen[-3].startswith("│ > abc"))
+        self.assertIn("2 tasks · [", screen[-1])
+        self.assertEqual(len([x for x in screen if x.startswith("[")]), 2)
+        self.assertNotIn("\x1b", "".join(screen))
+        self.assertEqual((self.term.row, self.term.col), (len(screen) - 3, 2 + 2 + 3))
+        self.assertIn("2 tasks", self.dock.footer())
+        self.dock.hide()
+        self.assertEqual([x for x in self.term.screen() if x], [])
+
+    def test_full_redraw_at_200x60_with_four_tasks_takes_under_50_ms(self):
         term = FakeTerm(200, 60)
-        dock = Dock(term, lambda: "/work")
+        tasks = running_tasks(term, 4, rows=8)
+        self.addCleanup(tasks.cancel_all_and_wait, 5)
+        dock = Dock(term, lambda: "/work", tasks)
         dock.draw("> ", ["x" * 150], 150)
         best = 1.0
         for _ in range(7):  # the best run: a loaded CI machine slows some, not all

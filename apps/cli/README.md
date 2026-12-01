@@ -101,6 +101,13 @@ prompt counts), and restarts on demand; set it in `~/.dock/config.toml`:
 idle_timeout = 300   # seconds; 0 = never stop idle plugins
 ```
 
+On the inline prompt, `/bg <command> [args...]` runs a command in the background (at most 4, each with its own
+plugin session), `/tasks` lists them, `/cancel <id>` stops one, and `/fg <id>` answers a question a task is waiting
+on. Their output appears above the prompt as `[id] ...` lines and their status in the status bar. Leaving the shell
+(`exit`, Ctrl-D) asks first while tasks run, then cancels them and waits for their containers to stop; a task that
+does not stop in time is named. Closing the terminal window (SIGHUP) or SIGTERM does not cancel tasks: their
+containers are swept at the next start of dock.
+
 Ctrl-C cancels the running operation and returns to the prompt. A non-zero exit
 code is printed as `exit <n>`. Every plugin is stopped on exit.
 `dock shell` also works without a terminal: lines are read from stdin, so

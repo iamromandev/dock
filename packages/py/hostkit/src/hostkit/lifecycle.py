@@ -276,6 +276,8 @@ class Session:
             proc.handlers = {}
             while self.hub.pump(0):
                 pass
+            if self.cancelled:  # a cancel() that came during the drain: stop before the request is sent
+                raise Cancelled
             proc.handlers = self._handlers(proc, manifest, ui)
             params = {"command": command, "args": args, "cwd": os.getcwd()}  # what prepare() mounts for fs:write:cwd
             # Checked on every invoke: if the folder is retargeted while a shell runs, the plugin gets a path that

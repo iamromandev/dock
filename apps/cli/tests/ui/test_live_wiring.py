@@ -19,6 +19,7 @@ from src.ui.ui import PlainUI
 
 sys.path.insert(0, str(ROOT / "tests" / "tui"))
 from faketerm import FakeTerm as DrawTerm
+from fakesession import FakeSession, wait_until
 
 
 class FakeTerminal:
@@ -105,18 +106,49 @@ class ShellStart(unittest.TestCase):
         ):
             return shell.start(self.store, False)
 
-    def test_the_editor_completes_with_the_shells_candidates(self):
-        self.start(True, True)
-        editor = self.shells[0].input_fn.__self__
-        self.assertEqual(editor.complete("pl", "pl"), ["plugin"])
-
-    def test_the_dock_is_wired_into_shell_and_editor_even_on_a_tiny_terminal(self):
+    def test_the_dock_editor_and_background_tasks_are_wired_into_the_shell(self):
         for dims in ((80, 24), (19, 24)):
-            with mock.patch.object(FakeTerminal, "dims", dims):
+            with self.subTest(dims), mock.patch.object(FakeTerminal, "dims", dims):
                 self.start(True, True)
-            sh = self.shells[-1]
-            self.assertIsInstance(sh.dock, Dock)
-            self.assertIs(sh.input_fn.__self__.dock, sh.dock)
+                sh = self.shells[-1]
+                self.assertIsInstance(sh.dock, Dock)  # even on a tiny terminal
+                self.assertIs(sh.input_fn.__self__.dock, sh.dock)
+                self.assertEqual(sh.input_fn.__self__.complete("pl", "pl"), ["plugin"])
+                self.assertIs(sh.dock.tasks, sh.tasks)  # one registry: the shell's commands, the box's areas
+                self.assertIsNotNone(sh.tasks)
+        with self.subTest("a task's question is asked by the live UI, a prompt or a form"):
+            for method, handler in (("prompt_user", "prompt_user"), ("form", "form")):
+                with mock.patch.object(shell_live.LiveUI, handler, return_value={"text": "x"}) as asked:
+                    self.assertEqual(sh.answer_with({"method": method, "params": {"p": 1}}), {"text": "x"})
+                asked.assert_called_once_with({"p": 1})
+        with self.subTest("a task gets a session of its own, on the shell's store"):
+            with mock.patch.object(shell, "Session") as session:
+                sh.tasks._make(lambda pid: None)
+            session.assert_called_once()
+            self.assertIs(session.call_args.args[0], self.store)
+            self.assertIs(session.call_args.kwargs["verbose"], False)
+        with self.subTest("a notice (an image build) keeps the box intact, or becomes the line of the task that caused it"):
+            term = DrawTerm()
+            sh.dock.term = term
+            sh.dock.draw("> ", [""], 0)
+            self.store.notice("dock: from the shell \x1b[2J")
+            screen = term.screen()
+            self.assertTrue(any("dock: from the shell" in x for x in screen))
+            self.assertFalse(any("╭" in x or "\x1b" in x for x in screen))  # no box fragment, nothing injected
+            sh.dock.draw("> ", [""], 0)
+            self.assertEqual(sum("╭" in x for x in term.screen()), 1)
+            before = term.screen()
+            sh.tasks._make = lambda factory: FakeSession(
+                factory, lambda ui, s: self.store.notice("dock: building image x …") or 0)
+            task = sh.tasks.start("radio", object(), "play", [])
+            self.assertTrue(wait_until(lambda: not task.active()))
+            self.assertIn("[1] dock: building image x …", sh.tasks.take_lines())
+            self.assertEqual(term.screen(), before)  # nothing was written to the terminal behind the box
+        with self.subTest("a change in a task wakes the live area of the run in the foreground"):
+            ui = sh.session.ui_factory("p")
+            self.assertFalse(ui._dirty)
+            sh.tasks._on_change()
+            self.assertTrue(ui._dirty)
 
     def test_a_running_plugins_frame_ends_with_the_status_line_saying_running(self):
         self.start(True, True)
@@ -131,7 +163,7 @@ class ShellStart(unittest.TestCase):
             ui._frame()
         self.assertIn("running echo", term.screen()[-1])
 
-    def test_a_plugin_run_hides_the_box_and_shows_running_in_the_status_then_the_box_returns(self):
+    def test_a_plugin_run_hides_the_box_then_the_box_returns(self):
         term = DrawTerm()
         dock = Dock(term, lambda: "/w")
         seen = []

@@ -146,6 +146,19 @@ class InvokeInputs(unittest.TestCase):
         session, manifest, _ = self.session_with(process.PluginError("boom"))
         with self.assertRaises(process.PluginError):
             session.invoke_inputs(manifest, "go", {})
+        with self.subTest("a cancel that comes while the late messages are drained still stops the run"):
+            session, manifest, proc = self.session_with({"exit_code": 0})
+            pumps = []
+
+            def pump(timeout):
+                pumps.append(timeout)
+                if len(pumps) == 2:  # the first call of the second drain
+                    session.cancel()
+                return False
+
+            with mock.patch.object(session.hub, "pump", side_effect=pump):
+                result = session.invoke_inputs(manifest, "go", {})
+            self.assertEqual((result, proc.sent), ({"exit_code": 130}, []))  # cancelled, and no request was sent
 
 
 class InvokeBracketsTheUI(unittest.TestCase):

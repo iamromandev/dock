@@ -73,6 +73,10 @@ built-in:
 slash commands (the same as the built-ins, after a "/"):
   /help /status /version /plugin /search /exit /quit    as above
   /clear                    clear the screen
+  /bg <command> [args...]   run a command in the background (at most 4)
+  /tasks                    list background tasks
+  /cancel <id>              stop one background task
+  /fg <id>                  answer the question a background task is waiting on
 
 anything else runs a plugin command: <command> [args...]
 """

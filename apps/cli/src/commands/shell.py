@@ -7,20 +7,25 @@ import shlex
 import sys
 
 from hostkit import __version__, isolation
-from hostkit.inputs import UsageError
-from hostkit.lifecycle import Session
+from hostkit.inputs import UsageError, parse_for
+from hostkit.lifecycle import CANCEL_GRACE, Session
 from hostkit.manifest import ManifestError
 from hostkit.store import Store
 from hostkit.uimsg import sanitize
 
 from src.terminal.editor import LineEditor
+from src.terminal.stdio import ask_stdin
 from src.terminal.term import Terminal
 from src.ui.dock import Dock
+from src.ui.live import ask_question
+from src.ui.tasks import Tasks, TooMany
 from src.ui.ui import live_mode, make_ui
 
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
-SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search"]  # the same handlers, after a "/"
+SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search",   # the same handlers, after a "/"
+         "bg", "tasks", "cancel", "fg"]                                             # and the ones only a "/" has
+NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
 
@@ -35,6 +40,8 @@ class Shell:
         self.interactive = interactive  # None: stdin is a terminal; a piped shell never asks
         self.ask = ask
         self.dock = None  # the Dock when the inline TUI is on screen
+        self.tasks: Tasks | None = None  # background tasks: only with the dock
+        self.answer_with = None  # (question of a task) -> reply: asks it on the terminal
         self._reap_error: str | None = None  # last config error shown, so it is shown once
 
     def _reap(self) -> None:
@@ -77,11 +84,13 @@ class Shell:
             return [f"/{n}" for n in SLASH if f"/{n}".startswith(text)]
         words = line.lstrip().removeprefix("/").split()
         done = words if line.endswith(" ") else words[:-1]  # words before the one being typed
-        if not done:
-            names = set(BUILTINS)
+        if not done or done == ["bg"]:
+            names = set(BUILTINS) if not done else set()
             for entry in self.store.index().values():
                 names.update(sanitize(n) for n in entry["commands"])  # an old index may hold what load refuses now
             return sorted(n for n in names if n.startswith(text))
+        if done[0] in ("cancel", "fg") and len(done) == 1 and self.tasks is not None:
+            return [str(t.id) for t in self.tasks.list() if t.active() and str(t.id).startswith(text)]
         if done == ["plugin"]:
             return [s for s in PLUGIN_SUBS if s.startswith(text)]
         if len(done) == 2 and done[0] == "plugin" and done[1] in ("info", "build", "remove"):
@@ -102,7 +111,9 @@ class Shell:
                     line = self.input_fn(PROMPT)
                 except EOFError:
                     print()
-                    break
+                    if self._confirm_exit():
+                        break
+                    continue
                 except KeyboardInterrupt:
                     if self.dock is None or not self.dock.fits():  # the box's editor already ended the line
                         print()
@@ -115,8 +126,33 @@ class Shell:
                     print()
         finally:
             self._save_history()
-            self.session.close()
+            try:
+                if self.tasks is not None:  # no task, thread or container outlives the shell
+                    self._stop_tasks()
+            except KeyboardInterrupt:  # a second Ctrl-C: stop waiting
+                pass
+            finally:
+                self.session.close()
         return 0
+
+    def _stop_tasks(self) -> None:
+        n = self.tasks.running()
+        if n:
+            print(f"stopping {n} task{'s' if n != 1 else ''}…", flush=True)
+        for task in self.tasks.cancel_all_and_wait(CANCEL_GRACE + 1):
+            print(f"dock: task {task.id} did not stop", file=sys.stderr)
+
+    def _confirm_exit(self) -> bool:
+        """Leaving with background tasks running asks first (they are cancelled when the shell ends)."""
+        n = self.tasks.running() if self.tasks is not None else 0
+        if n == 0:
+            return True
+        try:
+            answer = (self.ask or ask_stdin)(f"{n} task{'s' if n != 1 else ''} running, exit anyway? [y/N] ")
+        except KeyboardInterrupt:  # Ctrl-C at the question is a "no"
+            print()
+            return False
+        return (answer or "").strip().lower() in ("y", "yes")
 
     def run_line(self, line: str) -> bool:
         """Run one input line. False means the shell should exit."""
@@ -139,7 +175,7 @@ class Shell:
                 return True
         try:
             if name in ("exit", "quit"):
-                return False
+                return not self._confirm_exit()
             if slash and name == "clear":
                 if self.dock is not None:
                     self.dock.clear_screen()
@@ -153,6 +189,8 @@ class Shell:
                 main.cmd_search(self.store, args)
             elif name == "status":
                 self._status()
+            elif slash and name in ("bg", "tasks", "cancel", "fg"):
+                self._tasks_command(name, args)
             elif name == "plugin":
                 self._plugin(main, args)
             else:
@@ -172,18 +210,74 @@ class Shell:
             return self.session.invoke(manifest, command, args)
         self.dock.state = f"running {name}"
         self.dock.hide()
-        try:
+        try:  # what the tasks say waits in their models: the prompt prints it
             return self.session.invoke(manifest, command, args)
         finally:
             self.dock.state = "idle"
 
+    # background tasks --------------------------------------------------------------------
+    def _tasks_command(self, name: str, args: list[str]) -> None:
+        if self.tasks is None:
+            print(NO_TASKS, file=sys.stderr)
+        elif name == "bg":
+            self._bg(args)
+        elif name == "tasks":
+            self._list_tasks()
+        else:
+            self._task_by_id(name, args)
+
+    def _bg(self, args: list[str]) -> None:
+        if not args:
+            print("usage: /bg <command> [args...]", file=sys.stderr)
+            return
+        manifest, command = self.store.resolve(args[0], help_hint="/help")
+        try:
+            parse_for(manifest, command, args[1:])  # here, so a usage error shows now and not in a task that dies
+            task = self.tasks.start(sanitize(" ".join(args)), manifest, command, args[1:])
+        except UsageError as e:
+            print(f"dock: {sanitize(args[0])}: {e}", file=sys.stderr)
+        except TooMany as e:
+            print(f"dock: {e}", file=sys.stderr)
+        else:
+            print(f"[{task.id}] started: {task.line}")
+
+    def _list_tasks(self) -> None:
+        tasks = self.tasks.list()
+        if not tasks:
+            print("no background tasks")
+        for t in tasks:
+            m, sec = divmod(int(t.elapsed()), 60)
+            print(f"{t.id:<3} {t.state:<16} {f'{m}m{sec:02d}s' if m else f'{sec}s':<7} {t.line}")
+
+    def _task_by_id(self, name: str, args: list[str]) -> None:
+        if len(args) != 1 or not (args[0].isascii() and args[0].isdigit()):
+            print(f"usage: /{name} <id>", file=sys.stderr)
+            return
+        task_id = int(args[0])
+        task = self.tasks.find(task_id)
+        if task is None:
+            print(f"no task {task_id}", file=sys.stderr)
+        elif name == "cancel":
+            if not self.tasks.cancel(task_id):
+                print(f"task {task_id} is not running", file=sys.stderr)
+        else:
+            question = self.tasks.question(task_id)
+            if question is None or self.answer_with is None:
+                print(f"task {task_id} is not waiting for input", file=sys.stderr)
+                return
+            print(f"[{task_id}] {task.line}", file=sys.stderr)
+            self.tasks.answer(task_id, self.answer_with(question))  # Ctrl-C leaves it waiting
+
     def _status(self) -> None:
         procs = self.session.running()
-        if not procs:
+        running = [t for t in self.tasks.list() if t.active()] if self.tasks is not None else []
+        if not procs and not running:
             print("no plugins running")
         for plugin_id, idle, runtime in procs:
             m, sec = divmod(int(idle), 60)
             print(f"{plugin_id:<20} running   idle {m}m{sec:02d}s   {isolation.runtime_label(runtime)}")
+        for t in running:  # a task owns its own plugins: it is listed as the one thing running for it
+            print(f"[{t.id}] {t.state:<16} background task: {t.line}")
 
     def _plugin(self, main, args: list[str]) -> None:
         if len(args) == 2 and args[0] == "remove":
@@ -263,14 +357,30 @@ def start(store: Store, verbose: bool) -> int:
         try:
             dock = Dock(term)  # the editor draws the box only while the terminal is big enough for it
 
+            foreground = []  # the live area of the run that owns the terminal
+
             def make(pid):
                 ui = make_ui(pid, verbose, term)
                 ui.footer = dock.footer  # the status bar stays at the bottom while a plugin runs
+                foreground[:] = [ui]
                 return ui
+
+            def wake():  # a task changed: the status bar of a foreground run shows it now
+                for ui in foreground:
+                    getattr(ui, "wake", lambda: None)()
 
             shell = Shell(store, Session(store, make, verbose=verbose), readline=readline, verbose=verbose)
             editor = LineEditor(term, _history(readline), shell.candidates)
             shell.dock = editor.dock = dock
+            shell.tasks = dock.tasks = Tasks(term, lambda ui_factory: Session(store, ui_factory, verbose=verbose),
+                                             wake, verbose)  # one Session each: a Session runs one invoke at a time
+
+            def notice(text):  # an image build says so: never on stderr behind the box
+                if not shell.tasks.notice(text):
+                    dock.print_above(text)
+
+            store.notice = notice
+            shell.answer_with = lambda question: ask_question(term, question)
             shell.input_fn = editor.readline
             return shell.loop()
         finally:
