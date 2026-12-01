@@ -63,15 +63,23 @@ def pending(fd: int) -> bool:
     return bool(_pushback.get(fd)) or _ready(fd, 0)
 
 
-def _paste(fd: int, stall: float | None) -> str | None:
+def _paste(fd: int, stall: float | None, resumed: bool = False) -> str | None:
     """Read a paste (ESC[200~ is read) up to ESC[201~ and give the key "paste:..." ("" when it is empty). None when
-    nothing came for `stall` seconds: the paste is still on, and the next call goes on with it."""
+    nothing came for `stall` seconds: the paste is still on, and the next call goes on with it (`resumed`). In a
+    resumed paste a Ctrl-C byte is the user giving up on an end marker that never came: the paste is dropped and
+    the key is "ctrl-c" (a terminal strips controls from what it pastes, so it is not part of the paste)."""
     state = _pasting.setdefault(fd, [bytearray(), b""])
     kept, tail = state
     while True:
         chunk = _chunk(fd, stall)
         if chunk is None:
             return None
+        if resumed and b"\x03" in chunk:
+            rest = chunk[chunk.index(b"\x03") + 1:]
+            if rest:
+                _pushback[fd] = bytearray(rest)
+            del _pasting[fd]
+            return "ctrl-c"
         window = tail + chunk
         i = window.find(_PASTE_END)
         if i >= 0 or not chunk:  # the end marker, or the input ended
@@ -121,7 +129,7 @@ def read_key(fd: int, timeout: float | None = None) -> str:
     while True:
         left = None if end is None else max(0.0, end - time.monotonic())
         if fd in _pasting:  # a paste that stalled earlier: what comes is still the paste, never keys
-            key = _paste(fd, PASTE_WAIT if left is None else left)
+            key = _paste(fd, PASTE_WAIT if left is None else left, resumed=True)
             if key:
                 return key
             if end is not None and time.monotonic() >= end:

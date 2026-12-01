@@ -71,6 +71,15 @@ class ReadKey(unittest.TestCase):
                 self.assertEqual(read_key(r, timeout=0.2), "")  # still no end
                 os.write(w, b"01~x")
                 self.assertEqual([read_key(r, timeout=0.5), read_key(r, timeout=0.5)], ["paste:abcd\nef", "x"])
+        with self.subTest("Ctrl-C ends a paste whose end never comes; the paste is dropped"):
+            r, w = os.pipe()
+            self.addCleanup(os.close, r)
+            self.addCleanup(os.close, w)
+            with mock.patch.object(keys_mod, "PASTE_WAIT", 0.1):
+                os.write(w, b"\x1b[200~rm -rf x\n")
+                self.assertEqual(read_key(r, timeout=0.05), "")  # the end marker never comes
+                os.write(w, b"\x03y")
+                self.assertEqual([read_key(r, timeout=0.5), read_key(r, timeout=0.5)], ["ctrl-c", "y"])
 
 
 if __name__ == "__main__":
