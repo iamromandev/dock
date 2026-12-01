@@ -15,6 +15,7 @@ UV := uv
 	story-install story-check story-check-ci story-test story-clean \
 	narrate-install narrate-check narrate-check-ci narrate-test narrate-clean \
 	ocr-install ocr-check ocr-check-ci ocr-test ocr-clean ocr-server \
+	radio-install radio-check radio-check-ci radio-test radio-clean radio-server \
 	extract-install extract-check extract-check-ci extract-test extract-clean \
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
@@ -29,7 +30,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install extract:install transcribe:install summarize:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install transcribe:install summarize:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -201,6 +202,25 @@ ocr-clean: # Remove the ocr plugin's Python caches
 
 ocr-server: # Start the host-side Unlimited-OCR server the ocr plugin calls (Ctrl-C stops it)
 	$(UV) run --project plugins/ocr/server python plugins/ocr/server/src/serve.py
+
+## radio - delegates to plugins/radio/moon.yml
+radio-install: # Install the radio plugin's dev tools
+	$(MOON) run radio:install
+
+radio-check: # Lint + typecheck the radio plugin (fixes what ruff can)
+	$(MOON) run radio:check
+
+radio-check-ci: # Lint + typecheck the radio plugin without fixing anything. For CI.
+	$(MOON) run radio:check-ci
+
+radio-test: # Run the radio plugin's tests (stand-in player server and directory; no ffplay, Docker or internet needed)
+	$(MOON) run radio:test
+
+radio-clean: # Remove the radio plugin's Python caches
+	$(MOON) run radio:clean
+
+radio-server: # Start the host-side radio player server the radio plugin calls (needs ffplay; Ctrl-C stops it)
+	$(UV) run --project plugins/radio/server python plugins/radio/server/src/serve.py
 
 ## summarize - delegates to plugins/summarize/moon.yml
 summarize-install: # Install the summarize plugin's dev tools
