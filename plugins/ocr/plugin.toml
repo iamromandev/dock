@@ -1,0 +1,22 @@
+kit = "plugkit"
+id = "dev.dock.ocr"
+version = "0.1.0"
+api_version = "2"
+description = "Read the text of an image (PNG or JPEG) into a Markdown file with a local Unlimited-OCR server"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_OCR_URL"]
+
+[[commands]]
+name = "ocr"
+summary = "Read the text of an image (PNG or JPEG) into a Markdown file in the current folder (ocr, scan, text from image): ocr <file> [--format md] [-o name]"
+keywords = ["ocr", "scan", "text from image", "read text"]
+inputs = [
+  { name = "file", type = "string", required = true },
+  { name = "format", type = "string", flag = "--format" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
