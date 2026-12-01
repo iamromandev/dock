@@ -15,10 +15,12 @@ from hostkit.uimsg import sanitize
 
 from src.terminal.editor import LineEditor
 from src.terminal.term import Terminal
+from src.ui.dock import Dock
 from src.ui.ui import live_mode, make_ui
 
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
+SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search"]  # the same handlers, after a "/"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
 
@@ -32,6 +34,7 @@ class Shell:
         self.verbose = verbose
         self.interactive = interactive  # None: stdin is a terminal; a piped shell never asks
         self.ask = ask
+        self.dock = None  # the Dock when the inline TUI is on screen
         self._reap_error: str | None = None  # last config error shown, so it is shown once
 
     def _reap(self) -> None:
@@ -63,7 +66,9 @@ class Shell:
             print(f"dock: cannot write history: {e}", file=sys.stderr)
 
     def candidates(self, line: str, text: str) -> list[str]:
-        words = line.split()
+        if line.startswith("/") and " " not in line.lstrip():  # a slash command's name
+            return [f"/{n}" for n in SLASH if f"/{n}".startswith(text)]
+        words = line.lstrip().removeprefix("/").split()
         done = words if line.endswith(" ") else words[:-1]  # words before the one being typed
         if not done:
             names = set(BUILTINS)
@@ -92,7 +97,8 @@ class Shell:
                     print()
                     break
                 except KeyboardInterrupt:
-                    print()
+                    if self.dock is None or not self.dock.fits():  # the box's editor already ended the line
+                        print()
                     continue
                 self._reap()  # the wait at the prompt counts as idle time too
                 try:
@@ -119,10 +125,21 @@ class Shell:
             print(f"dock: {e}", file=sys.stderr)
             return True
         name, args = words[0], words[1:]
+        slash = name.startswith("/")
+        if slash:
+            name = name[1:]
+            if name not in SLASH:
+                print(f"unknown command: /{sanitize(name)} (try /help)", file=sys.stderr)
+                return True
         try:
             if name in ("exit", "quit"):
                 return False
-            if name == "help":
+            if slash and name == "clear":
+                if self.dock is not None:
+                    self.dock.clear_screen()
+                elif sys.stdout.isatty():
+                    print("\x1b[H\x1b[2J", end="", flush=True)
+            elif name == "help":
                 main.cmd_help(self.store, in_shell=True)
             elif name == "version":
                 print(f"dock {__version__}")
@@ -133,8 +150,8 @@ class Shell:
             elif name == "plugin":
                 self._plugin(main, args)
             else:
-                manifest, command = self.store.resolve(name)
-                code = self.session.invoke(manifest, command, args)
+                manifest, command = self.store.resolve(name, help_hint="/help")
+                code = self._invoke(manifest, command, args, name)
                 if code not in (0, 130):
                     print(f"exit {code}", file=sys.stderr)
         except ManifestError as e:
@@ -142,6 +159,17 @@ class Shell:
         except UsageError as e:
             print(f"dock: {name.split(':', 1)[-1]}: {e}", file=sys.stderr)
         return True
+
+    def _invoke(self, manifest, command, args: list[str], name: str) -> int:
+        """Run a plugin command. With the dock on screen, the live areas own the bottom while it runs."""
+        if self.dock is None:
+            return self.session.invoke(manifest, command, args)
+        self.dock.state = f"running {name}"
+        self.dock.hide()
+        try:
+            return self.session.invoke(manifest, command, args)
+        finally:
+            self.dock.state = "idle"
 
     def _status(self) -> None:
         procs = self.session.running()
@@ -199,8 +227,17 @@ def start(store: Store, verbose: bool) -> int:
         term = Terminal()
         term.install()
         try:
-            shell = Shell(store, Session(store, lambda pid: make_ui(pid, verbose, term), verbose=verbose), readline=readline, verbose=verbose)
-            shell.input_fn = LineEditor(term, _history(readline), shell.candidates).readline
+            dock = Dock(term)  # the editor draws the box only while the terminal is big enough for it
+
+            def make(pid):
+                ui = make_ui(pid, verbose, term)
+                ui.footer = dock.footer  # the status bar stays at the bottom while a plugin runs
+                return ui
+
+            shell = Shell(store, Session(store, make, verbose=verbose), readline=readline, verbose=verbose)
+            editor = LineEditor(term, _history(readline), shell.candidates)
+            shell.dock = editor.dock = dock
+            shell.input_fn = editor.readline
             return shell.loop()
         finally:
             term.close()

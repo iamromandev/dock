@@ -300,5 +300,94 @@ class ShellUnit(unittest.TestCase):
             self.assertGreaterEqual(session.reap_idle.call_count, 4)
 
 
+
+class SlashCommands(unittest.TestCase):
+    def setUp(self):
+        from src.commands.shell import Shell
+
+        self.store = Store(Path(tempfile.mkdtemp(prefix="dock-slash-")))
+        session = mock.Mock()
+        session.running.return_value = []
+        self.shell = Shell(self.store, session)
+
+    def run_line(self, line):
+        import contextlib
+        import io
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = self.shell.run_line(line)
+        return result, out.getvalue(), err.getvalue()
+
+    def test_slash_commands_behave_like_the_bare_builtins(self):
+        for name in ("help", "version", "status"):
+            with self.subTest(name):
+                self.assertEqual(self.run_line("/" + name), self.run_line(name))
+        self.assertIn("/clear", self.run_line("/help")[1])
+        self.assertEqual(self.run_line("/search"), self.run_line("search"))
+        self.assertEqual(self.run_line("/plugin list"), self.run_line("plugin list"))
+
+    def test_unknown_word_points_to_slash_help(self):
+        result, out, err = self.run_line("play music")
+        self.assertTrue(result)
+        self.assertEqual((out, err), ("", "dock: unknown command 'play'. Run /help.\n"))
+
+    def test_slash_exit_and_quit_end_the_shell(self):
+        self.assertFalse(self.run_line("/exit")[0])
+        self.assertFalse(self.run_line("/quit")[0])
+
+    def test_unknown_slash_command_is_reported_and_the_shell_continues(self):
+        result, out, err = self.run_line("/nope arg")
+        self.assertTrue(result)
+        self.assertEqual((out, err), ("", "unknown command: /nope (try /help)\n"))
+
+    def test_unknown_slash_command_name_is_sanitised(self):
+        _, _, err = self.run_line("/a\x1b[2Jb")
+        self.assertNotIn("\x1b", err)
+
+    def test_clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty(self):
+        import contextlib
+        import io
+
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        for tty, expected in ((io.StringIO(), ""), (Tty(), "\x1b[H\x1b[2J")):
+            with self.subTest(type(tty).__name__), contextlib.redirect_stdout(tty):
+                self.shell.run_line("/clear")
+            self.assertEqual(tty.getvalue(), expected)
+
+    def test_ctrl_c_in_the_box_adds_no_blank_line_after_the_echoed_one(self):
+        from src.commands.shell import Shell
+
+        dock = mock.Mock()
+        dock.fits.return_value = True
+        feed = iter([KeyboardInterrupt(), EOFError()])
+        self.shell.session.reap_idle.return_value = []
+
+        def input_fn(_prompt):
+            raise next(feed)
+
+        shell = Shell(self.store, self.shell.session, input_fn=input_fn)
+        shell.dock = dock
+        with mock.patch("builtins.print") as printed:
+            shell.loop()
+        self.assertEqual(printed.call_count, 1)  # the Ctrl-D one only
+
+    def test_clear_redraws_through_the_dock(self):
+        self.shell.dock = mock.Mock()
+        self.assertTrue(self.run_line("/clear")[0])
+        self.shell.dock.clear_screen.assert_called_once()
+
+    def test_tab_completes_slash_commands_and_plugin_names(self):
+        self.assertEqual(self.shell.candidates("/he", "/he"), ["/help"])
+        self.assertIn("/clear", self.shell.candidates("/", "/"))
+        with mock.patch.object(self.store, "index", return_value={"p": {"commands": {"radio": "x"}}}):
+            self.assertEqual(self.shell.candidates("ra", "ra"), ["radio"])
+            self.assertNotIn("/radio", self.shell.candidates("/", "/"))
+        self.assertEqual(self.shell.candidates("/plugin ", ""), ["list", "info", "install", "build", "remove", "update"])
+
+
 if __name__ == "__main__":
     unittest.main()

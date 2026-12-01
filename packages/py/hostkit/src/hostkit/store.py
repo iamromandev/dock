@@ -255,15 +255,15 @@ class Store:
         except NotAContainerPlugin as e:  # an install from before dock ran only containers
             raise ManifestError(f"{e}; reinstall a container build of it (dock plugin install <folder>)") from e
 
-    def resolve(self, name: str) -> tuple[Manifest, str]:
-        """'dm' -> the plugin that owns it. 'dev.dock.dm:dm' picks explicitly."""
+    def resolve(self, name: str, help_hint: str = "'dock help'") -> tuple[Manifest, str]:
+        """'dm' -> the plugin that owns it. 'dev.dock.dm:dm' picks explicitly. `help_hint` names how to get help."""
         if ":" in name:
             plugin_id, command = name.split(":", 1)
             return self.get(plugin_id), command
 
         owners = [pid for pid, e in self.index().items() if name in e["commands"]]
         if not owners:
-            raise ManifestError(catalog.hint(self, name) or f"unknown command '{name}'. Run 'dock help'.")
+            raise ManifestError(catalog.hint(self, name) or f"unknown command '{name}'. Run {help_hint}.")
         if len(owners) > 1:
             choices = ", ".join(f"{pid}:{name}" for pid in owners)
             raise ManifestError(f"'{name}' is provided by several plugins; use one of: {choices}")

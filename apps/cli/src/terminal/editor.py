@@ -7,7 +7,6 @@ write the row, clear to the end, put the cursor back".
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 
 from hostkit.uimsg import sanitize
@@ -124,6 +123,14 @@ def _columns(items: list[str], cols: int) -> list[str]:
     return [cut(r, cols) for r in [*rows, row] if r]
 
 
+def _common_prefix(items: list[str]) -> str:
+    first, last = min(items), max(items)
+    n = 0
+    while n < len(first) and first[n] == last[n]:
+        n += 1
+    return first[:n]
+
+
 class LineEditor:
     def __init__(self, term: Terminal, history: list[str], complete: Callable[[str, str], list[str]]):
         self.term = term
@@ -132,14 +139,32 @@ class LineEditor:
         self.complete = complete  # (line up to the cursor, word before the cursor) -> matches
         self._prompt = ""
         self._buf = LineBuffer()
+        self.dock = None  # a src.ui.dock.Dock: the prompt is its input box and output goes above it
 
     # drawing -----------------------------------------------------------------------
+    def _boxed(self) -> bool:
+        """Is the dock on screen? When the terminal got too small for it, the block is taken away and the single
+        line prompt is used until it fits again."""
+        if self.dock is None:
+            return False
+        if self.dock.fits():
+            return True
+        self.dock.hide()
+        return False
+
     def _redraw(self) -> None:
+        if self._boxed():
+            self.dock.draw("> ", [self._buf.text], self._buf.cursor)
+            return
         cols = self.term.size()[0]
         line, col = render(self._prompt, self._buf, cols)
         self.term.write(f"\r{line}\x1b[K\r" + (f"\x1b[{col}C" if col else ""))
 
     def _erase(self) -> None:
+        if self.dock is not None:
+            self.dock.hide()
+            if self.dock.fits():
+                return
         self.term.write("\r\x1b[K")
 
     # reading -----------------------------------------------------------------------
@@ -162,16 +187,14 @@ class LineEditor:
                         buf.insert(key)
                     elif key == "enter":
                         buf.end()
-                        self._redraw()
-                        term.write("\r\n")
+                        self._finish("")
                         text = buf.text
                         if text.strip() and (not self.history or self.history[-1] != text):
                             self.history.append(text)
                         return text
                     elif key == "ctrl-c":
                         buf.end()
-                        self._redraw()
-                        term.write("^C")
+                        self._finish("^C")
                         raise KeyboardInterrupt
                     elif key == "eof" or (key == "ctrl-d" and not buf.text):
                         raise EOFError
@@ -187,7 +210,10 @@ class LineEditor:
                     elif key == "tab":
                         self._tab()
                     elif key == "ctrl-l":
-                        term.write("\x1b[H\x1b[2J")
+                        if self.dock is not None:
+                            self.dock.clear_screen()
+                        else:
+                            term.write("\x1b[H\x1b[2J")
                     elif key == "ctrl-z":
                         term.suspend()
                     else:
@@ -195,7 +221,17 @@ class LineEditor:
                     if term.take_resized() or not keys.pending(term.fd_in):
                         self._redraw()
             finally:
+                if self.dock is not None:
+                    self.dock.hide()  # whatever the way out, the box does not stay on screen
                 term.on_resume = term.erase_region = None
+
+    def _finish(self, mark: str) -> None:
+        """The line is done (Enter or Ctrl-C): with the box it is echoed into scrollback and the box goes."""
+        if self._boxed():
+            self.dock.print_above(f"> {self._buf.text}{mark}\n")
+        else:
+            self._redraw()
+            self.term.write(mark + ("\r\n" if not mark else ""))
 
     def _edit(self, key: str) -> None:
         buf = self._buf
@@ -213,14 +249,17 @@ class LineEditor:
         matches = [sanitize(m) for m in self.complete(before, word)]  # the candidates come from manifests
         if not matches:
             return
-        common = os.path.commonprefix(matches)
+        common = _common_prefix(matches)
         if len(matches) == 1:
             insert = matches[0] + " "
         elif len(common) > len(word):
             insert = common
         else:
             rows = _columns(matches, self.term.size()[0])
-            self.term.write("\r\n" + "\r\n".join(rows) + "\r\n")
+            if self._boxed():
+                self.dock.print_above("\n".join(rows) + "\n")
+            else:
+                self.term.write("\r\n" + "\r\n".join(rows) + "\r\n")
             return
         start = buf.cursor - len(word)
         buf.text = buf.text[:start] + insert + buf.text[buf.cursor:]

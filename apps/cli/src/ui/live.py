@@ -263,6 +263,7 @@ class LiveUI:
     FRAME = 1 / 30   # seconds between two redraws
     POLL = 0.02      # how often an idle renderer looks for a resize or a spinner step
     PARTIAL_MAX = 65_536  # unfinished output past this is moved to scrollback as a line
+    footer: Callable[[], str] | None = None  # the frame's last line (the shell's status bar), "" for none
 
     def __init__(self, plugin_id: str, verbose: bool, term, out_is_tty: bool | None = None):
         self.plugin_id, self.verbose, self.term = plugin_id, verbose, term
@@ -289,7 +290,8 @@ class LiveUI:
     def begin(self) -> None:
         with self._cv:
             self._areas, self._partial, self._tail = Areas(), "", []
-            self._dirty = self._paused = self._failed = self._halted = False
+            self._paused = self._failed = self._halted = False
+            self._dirty = self.footer is not None  # draw the footer before the first update
         self._stop.clear()
         self._quiet = self.term.quiet()
         self._quiet.__enter__()
@@ -382,6 +384,9 @@ class LiveUI:
             started = None
         tick = int(time.monotonic() * 10)
         lines = layout(self._areas.items(), self._partial, cols, rows, tick, self.color, self._tail)
+        foot = self.footer() if self.footer is not None else ""
+        if foot:
+            lines.append(foot)
         self._dirty, self._last_tick = False, tick
         self._region.draw(lines)
         self.frames += 1

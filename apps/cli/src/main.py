@@ -70,6 +70,10 @@ built-in:
   plugin update [--dry-run] [--yes] [<id>...]
                             update installed plugins from the catalog
 
+slash commands (the same as the built-ins, after a "/"):
+  /help /status /version /plugin /search /exit /quit    as above
+  /clear                    clear the screen
+
 anything else runs a plugin command: <command> [args...]
 """
 
