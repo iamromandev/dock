@@ -1,5 +1,7 @@
 """End-to-end tests for the interactive shell. Run `make test`."""
 
+import contextlib
+import io
 import os
 import signal
 import subprocess
@@ -16,7 +18,12 @@ PROBE = ROOT / "tests" / "fixtures" / "probe"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+sys.path.insert(0, str(ROOT / "tests" / "tui"))
+
 import dockenv
+from fakesession import FakeSession, hold_until_cancelled, wait_until as wait_until_fast
+from faketerm import FakeTerm
+from hostkit.inputs import UsageError
 from hostkit.store import Store
 
 PROMPT = "dock> "
@@ -319,7 +326,7 @@ class SlashCommands(unittest.TestCase):
             result = self.shell.run_line(line)
         return result, out.getvalue(), err.getvalue()
 
-    def test_slash_commands_behave_like_the_bare_builtins(self):
+    def _slash_commands_behave_like_the_bare_builtins(self):
         for name in ("help", "version", "status"):
             with self.subTest(name):
                 self.assertEqual(self.run_line("/" + name), self.run_line(name))
@@ -327,8 +334,10 @@ class SlashCommands(unittest.TestCase):
         self.assertEqual(self.run_line("/search"), self.run_line("search"))
         self.assertEqual(self.run_line("/plugin list"), self.run_line("plugin list"))
 
-    def test_unknown_commands_exit_and_quit(self):
-        for check in (self._unknown_word_points_to_slash_help, self._slash_exit_and_quit_end_the_shell, self._unknown_slash_command_is_reported_and_the_shell_continues, self._unknown_slash_command_name_is_sanitised):
+    def test_slash_commands_unknown_commands_exit_quit_and_clear(self):
+        for check in (self._slash_commands_behave_like_the_bare_builtins, self._clear_redraws_through_the_dock,
+                      self._clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty,
+                      self._unknown_word_points_to_slash_help, self._slash_exit_and_quit_end_the_shell, self._unknown_slash_command_is_reported_and_the_shell_continues, self._unknown_slash_command_name_is_sanitised):
             with self.subTest(check.__name__.strip("_")):
                 self.setUp()
                 check()
@@ -381,12 +390,6 @@ class SlashCommands(unittest.TestCase):
             shell.loop()
         self.assertEqual(printed.call_count, 1)  # the Ctrl-D one only
 
-    def test_clear(self):
-        for check in (self._clear_redraws_through_the_dock, self._clear_without_a_dock_writes_no_escape_codes_unless_stdout_is_a_tty):
-            with self.subTest(check.__name__.strip("_")):
-                self.setUp()
-                check()
-
     def _clear_redraws_through_the_dock(self):
         self.shell.dock = mock.Mock()
         self.assertTrue(self.run_line("/clear")[0])
@@ -400,6 +403,161 @@ class SlashCommands(unittest.TestCase):
             self.assertNotIn("/radio", self.shell.candidates("/", "/"))
         self.assertEqual(self.shell.candidates("/plugin ", ""), ["list", "info", "install", "build", "remove", "update"])
 
+
+class BackgroundTasks(unittest.TestCase):
+    """/bg, /tasks, /cancel, /fg and the exit question, with the real Tasks on fake sessions."""
+
+    def setUp(self):
+        from src.commands.shell import Shell
+        from src.ui.tasks import Tasks
+
+        self.store = mock.Mock()
+        self.store.resolve.return_value = (mock.Mock(), "play")
+        self.store.index.return_value = {"p": {"commands": {"radio": "x", "web": "y"}}}
+        self.scripts, self.asked, self.reply = [], [], "n"
+
+        def make(factory):
+            return FakeSession(factory, self.scripts.pop(0) if self.scripts else hold_until_cancelled(0))
+
+        session = mock.Mock()
+        session.reap_idle.return_value = []
+        session.running.return_value = []
+        self.shell = Shell(self.store, session, ask=self._ask)
+        self.shell.tasks = Tasks(FakeTerm(), make, lambda: None)
+        self.shell.answer_with = lambda question: {"text": "bob"}
+        self.addCleanup(self.shell.tasks.cancel_all_and_wait, 5)
+        patch = mock.patch("src.commands.shell.parse_for")
+        self.parse_for = patch.start()
+        self.addCleanup(patch.stop)
+
+    def _ask(self, question):
+        self.asked.append(question)
+        return self.reply
+
+    def run_line(self, line):
+        import contextlib
+        import io
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = self.shell.run_line(line)
+        return result, out.getvalue() + err.getvalue()
+
+    def test_bg_tasks_cancel_and_fg_commands(self):
+        for check in (self._bg_runs_in_the_background_and_refuses_a_fifth, self._bg_without_the_interactive_terminal_or_with_bad_args,
+                      self._tasks_lists_and_cancel_stops_only_the_named_task, self._fg_answers_a_waiting_task_only,
+                      self._tab_completes_task_ids_and_commands):
+            with self.subTest(check.__name__.strip("_")):
+                self.setUp()
+                check()
+
+    def _bg_runs_in_the_background_and_refuses_a_fifth(self):
+        result, out = self.run_line("/bg radio play jazz")
+        self.assertTrue(result)  # the prompt is back at once
+        self.assertIn("[1]", out)
+        self.assertEqual(self.shell.tasks.running(), 1)
+        self.store.resolve.assert_called_with("radio", help_hint="/help")
+        for _ in range(3):
+            self.run_line("/bg radio")
+        self.assertIn("at most 4 background tasks", self.run_line("/bg radio")[1])
+        self.assertEqual(self.shell.tasks.running(), 4)
+
+    def _bg_without_the_interactive_terminal_or_with_bad_args(self):
+        self.parse_for.side_effect = UsageError("needs a station")
+        self.assertIn("needs a station", self.run_line("/bg radio")[1])  # shown now, nothing started
+        self.assertEqual(self.shell.tasks.list(), [])
+        self.assertIn("usage: /bg", self.run_line("/bg")[1])
+        self.shell.tasks = None
+        self.assertIn("background tasks need the interactive terminal", self.run_line("/bg radio")[1])
+        self.assertIn("background tasks need the interactive terminal", self.run_line("/tasks")[1])
+
+    def _tasks_lists_and_cancel_stops_only_the_named_task(self):
+        self.assertIn("no background tasks", self.run_line("/tasks")[1])
+        self.run_line("/bg radio play")
+        self.run_line("/bg web serve")
+        listing = self.run_line("/tasks")[1]
+        self.assertRegex(listing, r"1\s+running\s+\d+s\s+radio play")
+        self.assertRegex(listing, r"2\s+running\s+\d+s\s+web serve")
+        status = self.run_line("/status")[1]  # the plugins of the tasks are running too
+        self.assertRegex(status, r"\[1\]\s+running\s+background task: radio play")
+        self.assertNotIn("no plugins running", status)
+        self.assertIn("no task 9", self.run_line("/cancel 9")[1])
+        self.assertIn("usage: /cancel", self.run_line("/cancel x")[1])
+        self.run_line("/cancel 1")
+        self.assertTrue(wait_until_fast(lambda: self.shell.tasks.find(1).state == "cancelled"))
+        self.assertEqual(self.shell.tasks.find(2).state, "running")
+
+    def _fg_answers_a_waiting_task_only(self):
+        got = []
+        self.scripts.append(lambda ui, s: got.append(ui.prompt_user({"prompt": "name? "})) or 0)
+        self.run_line("/bg radio")
+        self.run_line("/bg web")
+        self.assertTrue(wait_until_fast(lambda: self.shell.tasks.question(1) is not None))
+        self.assertIn("task 2 is not waiting for input", self.run_line("/fg 2")[1])
+        self.assertIn("no task 7", self.run_line("/fg 7")[1])
+        self.run_line("/fg 1")
+        self.assertTrue(wait_until_fast(lambda: self.shell.tasks.find(1).state == "done"))
+        self.assertEqual(got, [{"text": "bob"}])
+
+    def _tab_completes_task_ids_and_commands(self):
+        self.run_line("/bg radio")
+        self.assertEqual(self.shell.candidates("/cancel ", ""), ["1"])
+        self.assertEqual(self.shell.candidates("/bg ra", "ra"), ["radio"])
+        self.assertTrue({"/bg", "/tasks", "/cancel", "/fg"} <= set(self.shell.candidates("/", "/")))
+
+    def test_exit_with_running_tasks_asks_first_and_the_loop_never_leaves_one_behind(self):
+        self.run_line("/bg radio")
+        for line in ("/exit", "/quit"):  # n: back to the prompt
+            self.assertTrue(self.run_line(line)[0])
+        self.assertEqual(self.asked[0], "1 task running, exit anyway? [y/N] ")
+        self.assertEqual(self.shell.tasks.running(), 1)
+        self.run_line("/bg web")
+        self.reply = "y"
+        self.assertFalse(self.run_line("/exit")[0])
+        self.assertEqual(self.asked[-1], "2 tasks running, exit anyway? [y/N] ")
+        feed = iter([EOFError(), EOFError(), EOFError()])  # Ctrl-D asks too: Ctrl-C (= no), n, then y
+        answers = iter([KeyboardInterrupt(), "n", "y"])
+        alive = []
+
+        def ask(question):
+            alive.append(self.shell.tasks.running())
+            answer = next(answers)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        def input_fn(_prompt):
+            raise next(feed)
+
+        self.reply = None
+        self.shell.ask = ask
+        self.shell.input_fn = input_fn
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.shell.loop(), 0)
+        self.assertEqual(alive, [2, 2, 2])  # a Ctrl-C at the question left the loop running with its tasks
+        self.assertEqual(self.shell.tasks.running(), 0)  # the loop's finally cancelled and waited
+        self.assertEqual({t.state for t in self.shell.tasks.list()}, {"cancelled"})
+        self.assertIn("stopping 2 tasks…", out.getvalue())
+        self.assertNotIn("did not stop", out.getvalue())
+        self.shell.session.close.assert_called_once()
+
+        with self.subTest("a task that ignores the cancel is named when the shell leaves"):
+            self.setUp()
+            stuck = threading.Event()
+            self.addCleanup(stuck.set)
+            self.scripts.append(lambda ui, s: stuck.wait(5) and 0)
+            self.run_line("/bg radio")
+            self.assertTrue(wait_until_fast(lambda: self.shell.tasks.find(1).session.begun))
+            self.shell.input_fn = lambda _prompt: "/exit"
+            self.reply = "y"
+            out, err = io.StringIO(), io.StringIO()
+            with (contextlib.redirect_stdout(out), contextlib.redirect_stderr(err),
+                  mock.patch("src.commands.shell.CANCEL_GRACE", -0.9)):  # the wait is 0.1 s
+                self.assertEqual(self.shell.loop(), 0)
+            self.assertIn("stopping 1 task…", out.getvalue())
+            self.assertIn("dock: task 1 did not stop", err.getvalue())
+            self.shell.session.close.assert_called_once()  # the shell's own plugins are still stopped
 
 if __name__ == "__main__":
     unittest.main()

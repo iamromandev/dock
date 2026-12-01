@@ -224,6 +224,15 @@ class LineEditor:
         line, col = render(search or self._prompt, one, cols)
         self.term.write(f"\r{line}\x1b[K\r" + (f"\x1b[{col}C" if col else ""))
 
+    def _print_task_lines(self) -> bool:
+        """What background tasks finished goes above the line being typed; True when the line must be drawn again."""
+        if self.dock is None or not self.dock.dirty():
+            return False
+        if not self._boxed():
+            self.term.write("\r\x1b[K")  # the one-line prompt: its row is where the lines start
+        self.dock.refresh_tasks()
+        return True
+
     def _erase(self) -> None:
         if self.dock is not None:
             self.dock.hide()
@@ -245,7 +254,8 @@ class LineEditor:
                 while True:
                     key = keys.read_key(term.fd_in, 0.05)
                     if key == "":
-                        if term.take_resized():
+                        changed = self._print_task_lines()  # first: it takes the box away, so it is drawn again
+                        if term.take_resized() or changed:
                             self._redraw()
                         continue
                     undo, cleared = cleared, None  # what Esc cleared can be had back only by an Esc right after

@@ -363,6 +363,11 @@ class LiveUI:
         self._dirty = True
 
     # the render thread ---------------------------------------------------------------
+    def wake(self) -> None:
+        """Draw the frame again soon (what its footer shows has changed). Safe from any thread."""
+        with self._cv:
+            self._mark_dirty()
+
     def _mark_dirty(self) -> None:  # called with the lock held
         if not self._dirty:
             self._dirty = True
@@ -618,3 +623,11 @@ class LiveUI:
             "output": self.output, "log": self.log, "bar": self.bar, "table": self.table, "panel": self.panel,
             "clear": self.clear, "prompt_user": self.prompt_user, "form": self.form,
         }
+
+
+def ask_question(term, question: dict) -> dict:
+    """Ask the question a background task left (`TaskUI.question`) the way a foreground run asks it: a prompt or a
+    form on the terminal. The caller owns the terminal meanwhile (no box, no live region)."""
+    ui = LiveUI("task", False, term, out_is_tty=True)
+    handler = ui.form if question["method"] == "form" else ui.prompt_user
+    return handler(question["params"])

@@ -70,9 +70,10 @@ class Dock:
     MIN_COLS, MIN_ROWS = 20, 5
     BLOCK_ROWS = 4  # the box (3) and the status bar
 
-    def __init__(self, term, cwd: Callable[[], str] = os.getcwd):
+    def __init__(self, term, cwd: Callable[[], str] = os.getcwd, tasks=None):
         self.term = term
         self._cwd = cwd
+        self.tasks = tasks            # a src.ui.tasks.Tasks: its areas are drawn above the box, its status in the bar
         self.state = "idle"
         self._drawn: list[str] = []   # the rows on screen
         self._crow = self._ccol = 0   # where the cursor is within them
@@ -98,11 +99,28 @@ class Dock:
             up = sum(rows_of(r) for r in self._drawn[:self._crow]) + rows_of(self._drawn[self._crow]) - 1
         return "\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J"
 
+    def dirty(self) -> bool:
+        """Did a background task change something the block shows (or the lines to print above it)?"""
+        return self.tasks is not None and self.tasks.dirty()
+
+    def refresh_tasks(self) -> None:
+        """Print what the tasks finished above the block; the caller draws the block again."""
+        lines = self.tasks.take_lines() if self.tasks is not None else []
+        if lines:
+            self.print_above("\n".join(lines) + "\n")
+
+    def _status(self, cols: int) -> str:
+        state = " · ".join(p for p in (self.state, self.tasks.status() if self.tasks is not None else "") if p)
+        return status_line(short_cwd(self._cwd()), state, HINT, cols)
+
     def draw(self, prompt: str, buf_lines: list[str], cursor: int, row: int | None = None) -> None:
         with self.term.lock:
             cols, rows = self.term.size()
             box, (crow, ccol) = box_lines(prompt, buf_lines, cols, cursor, row, max(1, min(MAX_INPUT_ROWS, rows - 4)))
-            frame = [*box, status_line(short_cwd(self._cwd()), self.state, HINT, cols)]
+            room = min(rows // 3, rows - len(box) - 1)  # the tasks' areas get a third of the screen at most
+            above = self.tasks.area_lines(cols, room) if self.tasks is not None else []
+            crow += len(above)
+            frame = [*above, *box, self._status(cols)]
             up = len(frame) - 1 - crow
             out = (self._clear() or "\r") + "\r\n".join(frame)
             out += (f"\x1b[{up}A" if up else "") + "\r" + (f"\x1b[{ccol}C" if ccol else "")
@@ -113,7 +131,7 @@ class Dock:
         """The status bar alone, for the live area's last line while a plugin runs ("" when the box does not fit)."""
         if not self.fits():
             return ""
-        return status_line(short_cwd(self._cwd()), self.state, HINT, self.term.size()[0])
+        return self._status(self.term.size()[0])
 
     def print_above(self, text: str) -> None:
         """Write `text` where the box starts; the box is drawn again by the next draw."""
