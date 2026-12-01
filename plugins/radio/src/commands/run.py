@@ -36,10 +36,8 @@ def find(url, words, call):
     return found[0]
 
 
-def search(req, url, call):
-    found = directory.search(call, req["words"], req["country"], req["tag"])
-    if not found:
-        return "No stations found"
+def station_list(found, url, call):
+    """The numbered list, stored on the player server as the last list so `play <n>` can use it."""
     text = show.stations(found)
     try:
         player.request(url, "PUT", "/last", {"stations": found}, call)
@@ -48,6 +46,18 @@ def search(req, url, call):
     except cancel.Failure as e:
         text += "\n" + NOTE_SAVE.format(clean(str(e))[:100])
     return text
+
+
+def search(req, url, call):
+    found = directory.search(call, req["words"], req["country"], req["tag"])
+    return station_list(found, url, call) if found else "No stations found"
+
+
+def channels(req, url, call):
+    if req["mode"] == "list":
+        return show.channel_list(directory.channels(call, req["kind"], req["word"] or None))
+    found = directory.stations_in(call, req["kind"], req["value"])
+    return station_list(found, url, call) if found else "No stations found"
 
 
 def play(req, url, call):
@@ -83,6 +93,8 @@ def act(req, url, call):
         return search(req, url, call)
     if action == "play":
         return play(req, url, call)
+    if action == "channels":
+        return channels(req, url, call)
     if action == "stop":
         stopped = player.request(url, "POST", "/stop", None, call).get("stopped")
         return "Stopped" if stopped is True else "Nothing is playing"

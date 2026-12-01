@@ -24,6 +24,23 @@ number is within it; otherwise it is looked up as a favorite, then as a station 
 `search` stores its list on the server (in memory), which is what `play <n>` and `fav add <n>` read. If the server is
 down, `search` still prints the list with a note.
 
+## Browse channels
+
+```sh
+dock radio channels                      # the 30 genres with most stations, with counts
+dock radio channels genres jazz          # genres whose name contains "jazz", any case (also: countries, languages)
+dock radio channels jazz                 # the top 20 stations of the genre "jazz"
+dock radio channels country DE           # a country, by name or 2-letter code
+dock radio channels country United Kingdom
+dock radio channels language german
+```
+
+A filter word is matched against the whole list (all of about 11,500 genres), not only the top 30. Station lists are
+numbered and stored like `search` results, so `dock radio play 2` plays station 2. A genre of several words needs
+quotes: `dock radio channels "smooth jazz"`; a country or language may take two words unquoted. `--country` and
+`--tag` belong to `search`, not `channels`. A genre literally named `genres`, `countries`, `languages`, `country` or
+`language` cannot be listed by name (the word selects a list instead).
+
 ## The server
 
 Start it on the host (see [server/README.md](server/README.md)):

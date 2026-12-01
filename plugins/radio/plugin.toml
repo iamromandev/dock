@@ -13,7 +13,7 @@ env = ["DOCK_RADIO_URL", "DOCK_RADIO_DIRECTORY"]
 
 [[commands]]
 name = "radio"
-summary = "Search internet radio stations and play them on this Mac (radio, stream, station, music): radio search <words> [--country X] [--tag T] | play <n|favorite|name> | stop | now | fav add <n> <name> | fav list | fav remove <name> (quote multi-word names, at most 4 words are taken: radio search \"smooth jazz\", radio fav add 3 \"Jazz FM\")"
+summary = "Search internet radio stations and play them on this Mac (radio, stream, station, music): radio search <words> [--country X] [--tag T] | play <n|favorite|name> | stop | now | fav add <n> <name> | fav list | fav remove <name> | channels [genres|countries|languages [word]] | channels <genre> | channels country <name|code> | channels language <name> (quote multi-word names, at most 4 words are taken: radio search \"smooth jazz\", radio fav add 3 \"Jazz FM\")"
 keywords = ["radio", "stream", "station", "music", "listen", "play"]
 inputs = [
   { name = "action", type = "string", required = true },

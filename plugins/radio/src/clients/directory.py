@@ -19,6 +19,8 @@ USER_AGENT = "dock-radio/0.1"
 TIMEOUT = 10  # seconds per request
 MAX_REPLY = 2_000_000  # bytes accepted in one reply
 LIMIT = 20
+CHANNELS = 30  # genres, countries or languages in one list
+WORD_LIMIT = 100_000  # with a word, ask for the whole list: about 460 KB for tags, under MAX_REPLY
 MAX_MIRRORS = 5
 MAX_URL = 2000  # the player server refuses longer stream URLs
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
@@ -123,6 +125,21 @@ def station(item):
     return {"name": name, "url": url, "country": country, "tags": tags, "bitrate": max(0, bitrate)}
 
 
+def _get(call, path, query, mirrors=None):
+    """The JSON list the first mirror gives for path?query. Raises Failure when none answers with a list."""
+    full = path + "?" + urllib.parse.urlencode(query)
+    insecure = mirrors is not None or bool(os.environ.get(DIRECTORY_VAR))
+    for base in mirrors if mirrors is not None else bases(call):
+        try:
+            items = cancel.run_worker(fetch, (base + full, insecure), call, "directory")
+        except Failure:
+            continue
+        if isinstance(items, list):
+            return items
+    raise Failure("cannot reach the station directory (Radio Browser); try again later, or set "
+                  f"{DIRECTORY_VAR} to another directory server")
+
+
 def search(call, words, country, tag, mirrors=None):
     """Up to 20 stations matching the words, country (a name, or a 2-letter code) and tag, best known first."""
     query = {"hidebroken": "true", "order": "clickcount", "reverse": "true", "limit": str(LIMIT)}
@@ -133,14 +150,45 @@ def search(call, words, country, tag, mirrors=None):
             country.upper() if len(country) == 2 and country.isalpha() else country)
     if tag:
         query["tag"] = tag
-    path = "/json/stations/search?" + urllib.parse.urlencode(query)
-    insecure = mirrors is not None or bool(os.environ.get(DIRECTORY_VAR))
-    for base in mirrors if mirrors is not None else bases(call):
-        try:
-            items = cancel.run_worker(fetch, (base + path, insecure), call, "directory")
-        except Failure:
+    items = _get(call, "/json/stations/search", query, mirrors)
+    return [s for s in map(station, items) if s][:LIMIT]
+
+
+def channels(call, kind, word=None, mirrors=None):
+    """Up to 30 genres (kind tags), countries or languages with their station counts, biggest first.
+    A word keeps the names that contain it (any case). It is matched here, not sent as /json/<kind>/<word>: that
+    filter is prefix-only for tags and languages and answers [] for every country."""
+    query = {"order": "stationcount", "reverse": "true", "hidebroken": "true"}
+    # without a word only the top 30 are needed; with one, ask for the whole list: with no limit the tags list
+    # stops at the top 1000 (of about 11,500), and a rare genre would never be found
+    query["limit"] = str(WORD_LIMIT if word else CHANNELS)
+    needle = word.casefold() if word else ""
+    found = []
+    for item in _get(call, f"/json/{kind}", query, mirrors):
+        if not isinstance(item, dict):
             continue
-        if isinstance(items, list):
-            return [s for s in map(station, items) if s][:LIMIT]
-    raise Failure("cannot reach the station directory (Radio Browser); try again later, or set "
-                  f"{DIRECTORY_VAR} to another directory server")
+        name, count = item.get("name"), item.get("stationcount")
+        if not isinstance(name, str) or not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            continue
+        name = clean(name)
+        if name and needle in name.casefold():
+            found.append({"name": name, "count": count})
+            if len(found) == CHANNELS:
+                break
+    return found
+
+
+def stations_in(call, kind, value, mirrors=None):
+    """Up to 20 stations of one tag, country or language, best known first.
+    The value is matched exactly, so a tag shown cleaned (control characters dropped) may not match its raw name."""
+    query = {"hidebroken": "true", "order": "clickcount", "reverse": "true", "limit": str(LIMIT)}
+    if kind == "tag":
+        query.update(tag=value, tagExact="true")
+    elif kind == "country" and len(value) == 2 and value.isascii() and value.isalpha():
+        query["countrycode"] = value.upper()
+    elif kind == "country":
+        query.update(country=value, countryExact="true")
+    else:
+        query.update(language=value, languageExact="true")
+    items = _get(call, "/json/stations/search", query, mirrors)
+    return [s for s in map(station, items) if s][:LIMIT]

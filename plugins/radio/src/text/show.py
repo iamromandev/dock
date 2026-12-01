@@ -18,6 +18,12 @@ def stations(items):
     return "\n".join(f"{i}. {station_line(s)}" for i, s in enumerate(items, 1))
 
 
+def channel_list(items):
+    if not items:
+        return "No channels found"
+    return "\n".join(f"{i}. {clean(c['name'])} ({c['count']:,})" for i, c in enumerate(items, 1))
+
+
 def now(reply):
     station = reply.get("station")
     if not isinstance(station, dict):
