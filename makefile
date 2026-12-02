@@ -18,6 +18,7 @@ UV := uv
 	radio-install radio-check radio-check-ci radio-test radio-clean radio-server \
 	extract-install extract-check extract-check-ci extract-test extract-clean \
 	convert-install convert-check convert-check-ci convert-test convert-clean \
+	web-install web-check web-check-ci web-test web-clean \
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -31,7 +32,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install transcribe:install summarize:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install transcribe:install summarize:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -181,6 +182,22 @@ convert-test: # Run the convert plugin's tests (they drive main.py over stdio ag
 
 convert-clean: # Remove the convert plugin's Python caches
 	$(MOON) run convert:clean
+
+## web - delegates to plugins/web/moon.yml
+web-install: # Install the web plugin's dev tools
+	$(MOON) run web:install
+
+web-check: # Lint + typecheck the web plugin (fixes what ruff can)
+	$(MOON) run web:check
+
+web-check-ci: # Lint + typecheck the web plugin without fixing anything. For CI.
+	$(MOON) run web:check-ci
+
+web-test: # Run the web plugin's tests (they drive main.py over stdio against a local HTTP server; no Docker or internet needed)
+	$(MOON) run web:test
+
+web-clean: # Remove the web plugin's Python caches
+	$(MOON) run web:clean
 
 ## transcribe - delegates to plugins/transcribe/moon.yml
 transcribe-install: # Install the transcribe plugin's dev tools

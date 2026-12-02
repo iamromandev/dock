@@ -1,0 +1,23 @@
+kit = "plugkit"
+id = "dev.dock.web"
+version = "0.1.0"
+api_version = "2"
+description = "Fetch one web page and save its main content as readable Markdown"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:write:cwd"]
+env = ["DOCK_WEB_ALLOW_PRIVATE", "DOCK_WEB_MAX_BYTES", "DOCK_WEB_TIMEOUT"]
+
+[[commands]]
+name = "web"
+summary = "Fetch one web page (http or https) and save its main content as readable Markdown, with its title, source and links: web <url> [-o name] [--no-links] [--no-images]"
+keywords = ["web", "webpage", "page", "article", "website", "url", "read", "scrape", "clip"]
+inputs = [
+  { name = "url", type = "string", required = true },
+  { name = "out", type = "string", flag = "--out", short = "-o" },
+  { name = "no_links", type = "bool", flag = "--no-links" },
+  { name = "no_images", type = "bool", flag = "--no-images" },
+]
