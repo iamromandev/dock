@@ -13,6 +13,7 @@ from hostkit.manifest import ManifestError
 from hostkit.store import Store
 from hostkit.uimsg import sanitize
 
+from src.commands import flow, route
 from src.terminal.editor import LineEditor
 from src.terminal.stdio import ask_stdin
 from src.terminal.term import Terminal
@@ -24,7 +25,7 @@ from src.ui.ui import live_mode, make_ui
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
 SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search",   # the same handlers, after a "/"
-         "bg", "tasks", "cancel", "fg"]                                             # and the ones only a "/" has
+         "bg", "tasks", "cancel", "fg", "do"]                                       # and the ones only a "/" has
 NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
@@ -193,16 +194,77 @@ class Shell:
                 self._tasks_command(name, args)
             elif name == "plugin":
                 self._plugin(main, args)
+            elif slash and name == "do":
+                self._do(main, line.lstrip()[3:].strip())
+            elif self.dock is not None and self._unknown(name):
+                self._routed(main, line, words)
             else:
                 manifest, command = self.store.resolve(name, help_hint="/help")
-                code = self._invoke(manifest, command, args, name)
-                if code not in (0, 130):
-                    print(f"exit {code}", file=sys.stderr)
+                self._run(manifest, command, args, name)
         except ManifestError as e:
             print(f"dock: {e}", file=sys.stderr)
         except UsageError as e:
             print(f"dock: {name.split(':', 1)[-1]}: {e}", file=sys.stderr)
         return True
+
+    def _run(self, manifest, command, args: list[str], name: str) -> None:
+        code = self._invoke(manifest, command, args, name)
+        if code not in (0, 130):
+            print(f"exit {code}", file=sys.stderr)
+
+    def _unknown(self, name: str) -> bool:
+        """No installed command is called `name` (and it is not a `plugin:command` pick)."""
+        return ":" not in name and not any(name in e["commands"] for e in self.store.index().values())
+
+    def _hide(self) -> None:
+        if self.dock is not None:  # the terminal is cooked once the box is erased: questions and output are plain
+            self.dock.hide()
+
+    def _routed(self, main, line: str, words: list[str]) -> None:
+        """An unknown request: one keyword match runs (installing first, after the usual question), else the planner."""
+        try:
+            r = route.route(self.store, words)
+        except ManifestError as e:  # a broken catalog config or installed manifest
+            print(f"dock: {e}", file=sys.stderr)
+            return
+        if isinstance(r, route.Run):
+            self._hide()
+            print(route.describe(r))
+            self._run(r.manifest, r.command, r.args, r.command)
+        elif isinstance(r, route.Install):
+            self._hide()
+            print(route.describe(r))
+            try:
+                code = main.cmd_plugin_install(self.store, [str(r.match.folder)], stop=self.session.stop_plugin,
+                                               interactive=self.interactive, ask=self.ask, expect=r.match.manifest,
+                                               confirm=route.question(r))
+            except KeyboardInterrupt:  # Ctrl-C at the question or during the install: back to the prompt
+                print()
+                return
+            if code == 0:
+                manifest, command = self.store.resolve(f"{r.match.plugin}:{r.command}")
+                self._run(manifest, command, r.args, r.command)
+        elif route.planner_ready(self.store):
+            self._do(main, line)
+        else:
+            print(sanitize(f"dock: {r.hint or f'unknown command {words[0]!r}. Run /help.'}"), file=sys.stderr)
+            for text in route.candidate_lines(r.candidates):
+                print(text, file=sys.stderr)
+
+    def _do(self, main, request: str) -> None:
+        if not request:
+            print("usage: /do <request>", file=sys.stderr)
+            return
+        self._hide()
+        if self.dock is not None:
+            self.dock.state = "running do"
+        try:
+            flow.cmd_do(self.store, ["--", request], interactive=self.interactive, ask=self.ask, verbose=self.verbose)
+        except KeyboardInterrupt:  # Ctrl-C: back to the prompt
+            print()
+        finally:
+            if self.dock is not None:
+                self.dock.state = "idle"
 
     def _invoke(self, manifest, command, args: list[str], name: str) -> int:
         """Run a plugin command. With the dock on screen, the live areas own the bottom while it runs."""

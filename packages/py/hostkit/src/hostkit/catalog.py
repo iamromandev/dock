@@ -142,11 +142,15 @@ def _matches(words: list[str], name: str, summary: str, keywords) -> bool:
     return all(any(w in f for f in fields) for w in words)
 
 
-def search(store, words: list[str], warn: Callable[[str], None] | None = None) -> list[Match]:
-    """Commands of installed and catalog plugins for which every word is in the name, summary or a keyword."""
+def search(store, words: list[str], warn: Callable[[str], None] | None = None,
+           available: list[Available] | None = None) -> list[Match]:
+    """Commands of installed and catalog plugins for which every word is in the name, summary or a keyword.
+
+    `available` is a catalog already read by `load` (a caller that searches twice reads it once)."""
     words = [w.lower() for w in words]
     index = store.index()
-    available = load(store, warn)
+    if available is None:
+        available = load(store, warn)
     by_id: dict[str, list[Available]] = {}
     for a in available:
         by_id.setdefault(a.manifest.id, []).append(a)
@@ -177,9 +181,11 @@ def _install_target(a: Available, by_id: dict[str, list[Available]]) -> str:
     return a.manifest.id if len(by_id[a.manifest.id]) == 1 else str(a.folder)
 
 
-def hint(store, command: str, warn: Callable[[str], None] | None = None) -> str | None:
+def hint(store, command: str, warn: Callable[[str], None] | None = None,
+         available: list[Available] | None = None) -> str | None:
     """The 'unknown command' message naming the catalog plugins that have `command`; None when none has it."""
-    available = load(store, warn)
+    if available is None:
+        available = load(store, warn)
     by_id: dict[str, list[Available]] = {}
     for a in available:
         by_id.setdefault(a.manifest.id, []).append(a)

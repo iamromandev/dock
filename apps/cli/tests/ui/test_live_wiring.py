@@ -178,6 +178,7 @@ class ShellStart(unittest.TestCase):
         sh.dock = dock
         sh.store = mock.Mock()
         sh.store.resolve.return_value = (mock.Mock(), "cmd")
+        sh.store.index.return_value = {"p": {"commands": {"echo": "says hi"}}}  # `echo` is an installed command
         dock.draw("> ", [""], 0)
         self.assertTrue(sh.run_line("echo hi"))
         self.assertEqual(seen, [("running echo", [])])
