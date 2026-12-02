@@ -400,7 +400,7 @@ class Available(unittest.TestCase):
         self.assertIn(f"using {self.src}", err)
 
     def test_install_failure_runs_no_step_and_exits_1(self):  # catches: running after a failed install
-        def boom(folder):
+        def boom(folder, server_granted=False):
             raise ManifestError("disk full")
 
         self.store.install = boom
@@ -456,8 +456,12 @@ class RealStoreInstall(unittest.TestCase):
         return code, err.getvalue()
 
     def test_y_installs_the_plugin_and_the_step_runs(self):  # catches: install skipped or run before install
+        with (self.src / "plugin.toml").open("a", encoding="utf-8") as f:
+            f.write('\n[server]\ncmd = "serve"\nport = 2000\n')
         code, err = self.go(["get it"], lambda q: "y")
         self.assertEqual(code, 0, err)
+        self.assertIn("host:server (serve on port 2000)", err)  # shown with the flow, and the y grants it
+        self.assertTrue(self.store.server_granted(self.store.get("dev.dock.dm")))
         self.assertEqual(self.store.get("dev.dock.dm").id, "dev.dock.dm")
         self.assertEqual([c[:2] for c in self.runner.calls[1:]], [("dev.dock.dm", "dm")])
 

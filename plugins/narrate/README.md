@@ -22,11 +22,14 @@ Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, voice, spe
 
 ## Setup
 
-Start the server on the host (Apple Silicon only):
+dock starts the server for you the first time you run `narrate` (after you approved `host:server` at install; log in
+`~/.dock/logs/dev.dock.narrate-server.log`). To run it yourself on the host (Apple Silicon only):
 
 ```
 uv run --project plugins/narrate/server python plugins/narrate/server/src/serve.py
 ```
+
+A server you start by hand on another port (`DOCK_NARRATE_PORT`) is not seen by dock: when `host:server` is granted, dock starts its own on the manifest port (7861).
 
 | Env var | Default |
 |---|---|

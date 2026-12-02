@@ -27,13 +27,16 @@ Errors: wrong input types are JSON-RPC errors (`-32602`). A bad file, format, la
 
 ## Setup
 
-Start the server on the host (Apple Silicon only):
+dock starts the server for you the first time you run `transcribe` (after you approved `host:server` at install; log
+in `~/.dock/logs/dev.dock.transcribe-server.log`). To run it yourself on the host (Apple Silicon only):
 
 ```
 uv run --project plugins/transcribe/server python plugins/transcribe/server/src/serve.py
 ```
 
 (or `make transcribe-server`)
+
+A server you start by hand on another port (`DOCK_TRANSCRIBE_PORT`) is not seen by dock: when `host:server` is granted, dock starts its own on the manifest port (7862).
 
 | Env var | Default |
 |---|---|

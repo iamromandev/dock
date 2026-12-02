@@ -17,8 +17,10 @@ ocr <file> [--format md|txt] [-o name]
   code, links, quotes, list markers) and turns tables, including the server's HTML tables, into lines with cells
   separated by two spaces.
 - The plugin runs in a container and calls the host server at `http://host.docker.internal:7863`; set
-  `DOCK_OCR_URL` if it runs elsewhere. Start the server with `make ocr-server`
+  `DOCK_OCR_URL` if it runs elsewhere. dock starts the server the first time you run `ocr` (after you approved `host:server` at install; log in
+  `~/.dock/logs/dev.dock.ocr-server.log`). To run it yourself: `make ocr-server`
   (`uv run --project plugins/ocr/server python plugins/ocr/server/src/serve.py`, see `server/README.md`).
+  A server you start by hand on another port (`DOCK_OCR_PORT`) is not seen by dock: when `host:server` is granted, dock starts its own on the manifest port (7863).
 
 ## Limits
 

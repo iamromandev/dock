@@ -214,3 +214,23 @@ def test_mlx_cache_is_freed_after_every_render(monkeypatch, fail):
     else:
         serve.generate(req, lambda n, total: None)
     assert cleared == [True]
+
+
+def test_main_binds_loopback_on_dock_server_port_then_the_old_variable_then_7860(monkeypatch):
+    seen = []
+
+    class Stub:
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(serve, "make_server", lambda host, port: seen.append((host, port)) or Stub())
+    monkeypatch.delenv("DOCK_SERVER_PORT", raising=False)
+    monkeypatch.setenv("DOCK_IMAGE_PORT", "7999")
+    serve.main()
+    monkeypatch.setenv("DOCK_SERVER_PORT", "7998")  # what dock sets from [server].port: it wins over the old variable
+    serve.main()
+    monkeypatch.delenv("DOCK_IMAGE_PORT")
+    serve.main()
+    monkeypatch.delenv("DOCK_SERVER_PORT")
+    serve.main()
+    assert seen == [("127.0.0.1", 7999), ("127.0.0.1", 7998), ("127.0.0.1", 7998), ("127.0.0.1", 7860)]

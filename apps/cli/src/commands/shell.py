@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
+import signal
 import sys
+import threading
 
-from hostkit import __version__, isolation
+from hostkit import __version__, isolation, server
 from hostkit.inputs import UsageError, parse_for
 from hostkit.lifecycle import CANCEL_GRACE, Session
 from hostkit.manifest import ManifestError
@@ -25,7 +28,7 @@ from src.ui.ui import live_mode, make_ui
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
 SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search",   # the same handlers, after a "/"
-         "bg", "tasks", "cancel", "fg", "do"]                                       # and the ones only a "/" has
+         "bg", "tasks", "cancel", "fg", "do", "servers"]                            # and the ones only a "/" has
 NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
@@ -44,6 +47,16 @@ class Shell:
         self.tasks: Tasks | None = None  # background tasks: only with the dock
         self.answer_with = None  # (question of a task) -> reply: asks it on the terminal
         self._reap_error: str | None = None  # last config error shown, so it is shown once
+        # (id, pid, lstart) of the servers this shell (or a /bg task of it) started: stopped when it ends, and only
+        # while the record is still that very process
+        self.started_servers: set[tuple[str, int, str]] = set()
+        self._leaving = False  # a SIGTERM/SIGHUP is already ending the shell
+        self.adopt(session)
+
+    def adopt(self, session: Session) -> Session:
+        """Have this session note the servers it starts in the shell's set (every /bg task has a Session of its own)."""
+        session.started_servers = self.started_servers
+        return session
 
     def _reap(self) -> None:
         try:
@@ -92,6 +105,10 @@ class Shell:
             return sorted(n for n in names if n.startswith(text))
         if done[0] in ("cancel", "fg") and len(done) == 1 and self.tasks is not None:
             return [str(t.id) for t in self.tasks.list() if t.active() and str(t.id).startswith(text)]
+        if done == ["servers"]:
+            return [s for s in ("stop",) if s.startswith(text)]
+        if done == ["servers", "stop"]:
+            return sorted(e["id"] for e in server.running(self.store) if e["id"].startswith(text))
         if done == ["plugin"]:
             return [s for s in PLUGIN_SUBS if s.startswith(text)]
         if len(done) == 2 and done[0] == "plugin" and done[1] in ("info", "build", "remove"):
@@ -105,6 +122,28 @@ class Shell:
         return matches[state] if state < len(matches) else None
 
     def loop(self) -> int:
+        with self._exit_signals():
+            return self._loop()
+
+    @contextlib.contextmanager
+    def _exit_signals(self):
+        """SIGTERM and SIGHUP end the shell through its normal way out (SystemExit), so what it started is stopped."""
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        old = {sig: signal.signal(sig, self._on_signal) for sig in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            yield
+        finally:
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
+
+    def _on_signal(self, signum, frame) -> None:
+        if not self._leaving:  # a second signal does not cut the stopping short
+            self._leaving = True
+            raise SystemExit(128 + signum)
+
+    def _loop(self) -> int:
         try:
             while True:
                 self._reap()
@@ -126,20 +165,40 @@ class Shell:
                 except KeyboardInterrupt:
                     print()
         finally:
+            self._leaving = True  # first: a signal from here on is a no-op, so the cleanup below always finishes
             self._save_history()
             try:
-                if self.tasks is not None:  # no task, thread or container outlives the shell
-                    self._stop_tasks()
-            except KeyboardInterrupt:  # a second Ctrl-C: stop waiting
-                pass
+                try:
+                    if self.tasks is not None:  # no task, thread or container outlives the shell
+                        self._stop_tasks()
+                except KeyboardInterrupt:  # a second Ctrl-C: stop waiting
+                    pass
+                finally:
+                    self.session.close()
             finally:
-                self.session.close()
+                self._stop_servers()  # after the plugins that use them
         return 0
+
+    def _stop_servers(self) -> None:
+        """Stop every server this shell started (not one an earlier run started, nor one started by hand)."""
+        owned = {i: (pid, lstart) for i, pid, lstart in self.started_servers}
+        ids = sorted(owned)
+        if not ids:
+            return
+        with contextlib.suppress(OSError):  # the message is best-effort: a hung-up terminal fails every write (EIO)
+            print(f"stopping {len(ids)} server{'s' if len(ids) != 1 else ''}…", flush=True)
+        try:
+            server.stop_many(self.store, ids, expected=owned)
+        except KeyboardInterrupt:  # a second Ctrl-C: they are stopped within seconds anyway
+            server.stop_many(self.store, ids, grace=1.0, expected=owned)
+        finally:
+            self.started_servers.clear()
 
     def _stop_tasks(self) -> None:
         n = self.tasks.running()
         if n:
-            print(f"stopping {n} task{'s' if n != 1 else ''}…", flush=True)
+            with contextlib.suppress(OSError):  # best-effort, as in _stop_servers
+                print(f"stopping {n} task{'s' if n != 1 else ''}…", flush=True)
         for task in self.tasks.cancel_all_and_wait(CANCEL_GRACE + 1):
             print(f"dock: task {task.id} did not stop", file=sys.stderr)
 
@@ -194,6 +253,8 @@ class Shell:
                 self._tasks_command(name, args)
             elif name == "plugin":
                 self._plugin(main, args)
+            elif slash and name == "servers":
+                self._servers(main, args)
             elif slash and name == "do":
                 self._do(main, line.lstrip()[3:].strip())
             elif self.dock is not None and self._unknown(name):
@@ -341,6 +402,15 @@ class Shell:
         for t in running:  # a task owns its own plugins: it is listed as the one thing running for it
             print(f"[{t.id}] {t.state:<16} background task: {t.line}")
 
+    def _servers(self, main, args: list[str]) -> None:
+        if args in ([], ["list"]):
+            main.cmd_server(self.store, ["list"])
+        elif len(args) == 2 and args[0] == "stop":
+            if main.cmd_server(self.store, args) == 0:
+                self.started_servers.difference_update({t for t in self.started_servers if t[0] == args[1]})
+        else:
+            print("usage: /servers [stop <id>]", file=sys.stderr)
+
     def _plugin(self, main, args: list[str]) -> None:
         if len(args) == 2 and args[0] == "remove":
             self.session.stop_plugin(args[1])
@@ -434,7 +504,7 @@ def start(store: Store, verbose: bool) -> int:
             shell = Shell(store, Session(store, make, verbose=verbose), readline=readline, verbose=verbose)
             editor = LineEditor(term, _history(readline), shell.candidates)
             shell.dock = editor.dock = dock
-            shell.tasks = dock.tasks = Tasks(term, lambda ui_factory: Session(store, ui_factory, verbose=verbose),
+            shell.tasks = dock.tasks = Tasks(term, lambda ui_factory: shell.adopt(Session(store, ui_factory, verbose=verbose)),
                                              wake, verbose)  # one Session each: a Session runs one invoke at a time
 
             def notice(text):  # an image build says so: never on stderr behind the box

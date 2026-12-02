@@ -4,6 +4,7 @@ without running any plugin code."""
 from __future__ import annotations
 
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +91,60 @@ def _container_run(path: Path, root: Path, spec) -> ContainerRun:
     return ContainerRun(cmd, list(args), dockerfile)
 
 
+_BARE_CMD = re.compile(r"[A-Za-z0-9._+-]+")
+_SERVER_KEYS = ("cmd", "args", "port", "health", "start_timeout")
+
+
+@dataclass(frozen=True)
+class ServerSpec:
+    """[server]: a program on the host that dock keeps answering before it runs the plugin's commands."""
+    cmd: str
+    args: tuple[str, ...]
+    port: int
+    health: str = "/health"
+    start_timeout: int = 60
+
+    def key(self) -> str:
+        """What the user approves: the command line and the port. A change to either is a new grant."""
+        return shlex.join([self.cmd, *self.args]) + f" :{self.port}"
+
+
+def _int_in(where: str, name: str, value, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ManifestError(f"{where} '{name}' must be an integer from {low} to {high}")
+    return value
+
+
+def _server_spec(path: Path, root: Path, spec) -> ServerSpec:
+    where = f"{path}: [server]"
+    if not isinstance(spec, dict):
+        raise ManifestError(f"{where} must be a table")
+    for key in spec:
+        if key not in _SERVER_KEYS:
+            raise ManifestError(f"{where} {key!r}: unknown key (known: {', '.join(_SERVER_KEYS)})")
+    cmd = spec.get("cmd")
+    if not isinstance(cmd, str) or not cmd:
+        raise ManifestError(f"{where} needs a 'cmd'")
+    if "/" in cmd:  # a path: relative, and it must stay under the plugin folder
+        if cmd.startswith("/") or ".." in Path(cmd).parts or not (root / cmd).resolve().is_relative_to(root):
+            raise ManifestError(f"{where} 'cmd' must be a bare name or a relative path inside the plugin folder: {cmd!r}")
+    elif not _BARE_CMD.fullmatch(cmd) or cmd in (".", ".."):
+        raise ManifestError(f"{where} 'cmd' must be a bare program name (letters, digits, . _ + -) or a relative path: {cmd!r}")
+    args = spec.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ManifestError(f"{where} 'args' must be a list of strings")
+    if "port" not in spec:
+        raise ManifestError(f"{where} needs a 'port'")
+    port = _int_in(where, "port", spec["port"], 1024, 65535)
+    health = spec.get("health", "/health")
+    if (not isinstance(health, str) or not health.startswith("/")
+            or any(c in health for c in "?#") or any(c.isspace() for c in health)
+            or not health.isascii() or not health.isprintable()):
+        raise ManifestError(f"{where} 'health' must be a path starting with '/', ascii, without ?, # or spaces")
+    timeout = _int_in(where, "start_timeout", spec.get("start_timeout", 60), 1, 1800)
+    return ServerSpec(cmd, tuple(args), port, health, timeout)
+
+
 @dataclass
 class Manifest:
     id: str
@@ -102,6 +157,7 @@ class Manifest:
     permissions: list[str] = field(default_factory=list)
     env: list[str] = field(default_factory=list)  # host variables passed into the container, by name
     kit: str | None = None  # "plugkit": dock adds the kit to the plugin when it installs it
+    server: ServerSpec | None = None  # [server]: a host program dock starts (once approved) before a command runs
 
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
@@ -197,6 +253,8 @@ class Manifest:
             if p not in KNOWN_PERMISSIONS:
                 raise ManifestError(f"{path}: unknown permission {p!r} (known: {', '.join(KNOWN_PERMISSIONS)})")
 
+        server = _server_spec(path, root, data["server"]) if "server" in data else None
+
         return cls(
             id=data["id"],
             version=str(data["version"]),
@@ -208,6 +266,7 @@ class Manifest:
             permissions=list(permissions),
             env=env,
             kit=kit,
+            server=server,
         )
 
     def command(self, name: str) -> Command | None:

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from hostkit import catalog, isolation, kit
+from hostkit import catalog, isolation, kit, server
 from hostkit.manifest import Manifest, ManifestError, NotAContainerPlugin, check_removed_tables
 from hostkit.notice import default_notice
 
@@ -132,7 +132,7 @@ class Store:
         tmp.replace(self.index_path)
 
     # install / remove ----------------------------------------------------
-    def install(self, src: Path) -> Manifest:
+    def install(self, src: Path, server_granted: bool = False) -> Manifest:
         manifest = Manifest.load(src)
         dest = child(child(self.plugin_dir, manifest.id, "plugin id"), manifest.version, "plugin version")
         _refuse_own_kit(manifest, allow_copy=True)  # before anything is replaced
@@ -172,12 +172,14 @@ class Store:
             "commands": {c.name: c.summary for c in installed.commands},
             "keywords": {c.name: c.keywords for c in installed.commands if c.keywords},
         }
+        if server_granted and installed.server:  # the key, not a flag: another command line is another grant
+            idx[installed.id]["server_granted"] = installed.server.key()
         self._save_index(idx)
         if reinstall:
             isolation.forget_image(self, installed)
         return installed
 
-    def update(self, plugin_id: str, folder: Path) -> tuple[str, Manifest]:
+    def update(self, plugin_id: str, folder: Path, server_granted: bool = False) -> tuple[str, Manifest]:
         """Install `folder` over the installed plugin, then drop the old version's folder and image.
 
         The old folder goes only after the index names the new version; a failed install changes nothing.
@@ -199,13 +201,18 @@ class Store:
         except ManifestError:
             new_dir = None  # install reports it
         new_existed = new_dir is not None and os.path.lexists(new_dir)
+        was_granted = old_manifest is not None and self.server_granted(old_manifest)
         try:
-            manifest = self.install(folder)  # ManifestError: nothing was changed
+            manifest = self.install(folder, server_granted)  # ManifestError: nothing was changed
         except (ManifestError, OSError):
             if new_dir is not None and not new_existed and new_dir.is_dir() and not new_dir.is_symlink():
                 _make_writable(new_dir)
                 shutil.rmtree(new_dir, ignore_errors=True)  # a half-copied folder
             raise
+        old_key = old_manifest.server.key() if old_manifest is not None and old_manifest.server else None
+        new_key = manifest.server.key() if manifest.server else None
+        if old_manifest is None or old_key != new_key or (was_granted and not self.server_granted(manifest)):
+            self._stop_server(plugin_id)  # another command line, or no approval: the old one must not keep running
         if old_dir != child(plugin_root, manifest.version, "plugin version"):
             if Path(os.path.abspath(entry["path"])) != old_dir:
                 self.notice(f"dock: left {entry['path']} in place: it is not {old_dir}")
@@ -230,6 +237,7 @@ class Store:
             installed = Manifest.load(Path(idx[plugin_id]["path"]), any_api=True)  # before the folder goes: names the image to drop
         except (ManifestError, OSError, KeyError):
             installed = None  # damaged or old install: there is nothing to name an image by
+        self._stop_server(plugin_id)  # it runs from this folder
         _make_writable(folder)
         try:
             if folder.is_symlink():
@@ -244,6 +252,20 @@ class Store:
         self._save_index(idx)
         if installed is not None:
             isolation.forget_image(self, installed)  # a later install of the same version must not reuse it
+
+    def _stop_server(self, plugin_id: str) -> None:
+        """Stop the server dock started for this plugin, if any; a failure is said, not raised."""
+        try:
+            server.stop(self, plugin_id)
+        except OSError as e:
+            self.notice(f"dock: could not stop the {plugin_id} server: {e}")
+
+    def server_granted(self, m: Manifest) -> bool:
+        """Whether the user approved this exact [server] (command line and port). Old installs never did."""
+        if m.server is None:
+            return False
+        entry = self.index().get(m.id)
+        return entry is not None and entry.get("server_granted") == m.server.key()
 
     # lookup ----------------------------------------------------------------
     def get(self, plugin_id: str, any_api: bool = False) -> Manifest:

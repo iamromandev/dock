@@ -327,7 +327,8 @@ def _install_missing(missing: list[str], folders: dict[str, tuple[Path, Manifest
     """Install each staged copy (already approved with the flow); False after the first failure."""
     for pid in missing:
         try:
-            m = store.install(folders[pid][0])
+            # the list shown with the flow held host:server, and the user answered y: that is the grant
+            m = store.install(folders[pid][0], server_granted=approve.server_added(folders[pid][1], None))
         except (ManifestError, OSError) as e:
             _err(f"dock: do: cannot install {uimsg.sanitize(pid)}: {uimsg.sanitize(str(e))}")
             return False

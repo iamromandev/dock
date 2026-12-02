@@ -3,7 +3,7 @@
 MLX needs Metal, so it cannot run in a container. The transcribe plugin posts raw PCM windows here.
 POST /transcribe[?language=xx] with int16 LE mono 16 kHz PCM (application/octet-stream) answers JSON
 {"language", "segments": [{"start", "end", "text"}]} or {"error"}.
-GET /health reports the model. Binds 127.0.0.1 only; port from DOCK_TRANSCRIBE_PORT (default 7862).
+GET /health reports the model. Binds 127.0.0.1 only; port from DOCK_SERVER_PORT (set by dock) or DOCK_TRANSCRIBE_PORT (default 7862).
 """
 
 import json
@@ -185,7 +185,8 @@ def make_server(host, port):
 
 
 def main():
-    port = int(os.environ.get("DOCK_TRANSCRIBE_PORT", "7862"))
+    # dock starts this with DOCK_SERVER_PORT set from [server].port in plugin.toml; DOCK_TRANSCRIBE_PORT is for a hand start
+    port = int(os.environ.get("DOCK_SERVER_PORT") or os.environ.get("DOCK_TRANSCRIBE_PORT", "7862"))
     print(f"dock transcribe server on http://127.0.0.1:{port}", flush=True)
     make_server("127.0.0.1", port).serve_forever()
 

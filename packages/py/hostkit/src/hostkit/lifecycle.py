@@ -12,7 +12,7 @@ import os
 import time
 from collections.abc import Callable
 
-from hostkit import API_VERSION, __version__, isolation
+from hostkit import API_VERSION, __version__, isolation, server
 from hostkit.broker import LlmBroker
 from hostkit.inputs import parse_for
 from hostkit.manifest import Manifest
@@ -37,6 +37,8 @@ class Session:
         self.last_used: dict[PluginProcess, float] = {}  # time.monotonic()
         self._cancels = itertools.count(1)           # next() is atomic: cancel() needs no lock
         self._issued = 0                             # the number of the latest cancel()
+        # (id, pid, lstart) of the servers this session started (see server.identity): the shell stops them on exit
+        self.started_servers: set[tuple[str, int, str]] = set()
         self.broker: LlmBroker | None = None         # llm.chat: made on the first call, closed when the run ends
 
     def _ui(self, plugin_id: str) -> UI:
@@ -266,6 +268,12 @@ class Session:
                 self.stop_proc(proc)
                 proc = None
             if proc is None:
+                try:  # a granted [server] is checked, and started if down, before the plugin starts
+                    server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled,
+                                  on_start=lambda record: self.started_servers.add(server.identity(record)))
+                except server.ServerError as e:
+                    ui.warn(str(e))
+                    return {"exit_code": 1}
                 proc = self.start(manifest, ui)
                 self.commands[manifest.id] = proc
 

@@ -2,7 +2,7 @@
 
 MLX needs Metal, so it cannot run in a container. The narrate plugin calls this server instead.
 POST /speak answers JSON {"audio": base64 int16 LE mono PCM, "sample_rate": 24000} or {"error"}.
-GET /health lists the models and voices. Binds 127.0.0.1 only; port from DOCK_NARRATE_PORT (default 7861).
+GET /health lists the models and voices. Binds 127.0.0.1 only; port from DOCK_SERVER_PORT (set by dock) or DOCK_NARRATE_PORT (default 7861).
 """
 
 import base64
@@ -172,7 +172,8 @@ def make_server(host, port):
 
 
 def main():
-    port = int(os.environ.get("DOCK_NARRATE_PORT", "7861"))
+    # dock starts this with DOCK_SERVER_PORT set from [server].port in plugin.toml; DOCK_NARRATE_PORT is for a hand start
+    port = int(os.environ.get("DOCK_SERVER_PORT") or os.environ.get("DOCK_NARRATE_PORT", "7861"))
     print(f"dock narrate server on http://127.0.0.1:{port}", flush=True)
     make_server("127.0.0.1", port).serve_forever()
 

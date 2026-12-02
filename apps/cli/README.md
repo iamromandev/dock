@@ -105,8 +105,14 @@ On the inline prompt, `/bg <command> [args...]` runs a command in the background
 plugin session), `/tasks` lists them, `/cancel <id>` stops one, and `/fg <id>` answers a question a task is waiting
 on. Their output appears above the prompt as `[id] ...` lines and their status in the status bar. Leaving the shell
 (`exit`, Ctrl-D) asks first while tasks run, then cancels them and waits for their containers to stop; a task that
-does not stop in time is named. Closing the terminal window (SIGHUP) or SIGTERM does not cancel tasks: their
-containers are swept at the next start of dock.
+does not stop in time is named. SIGHUP and SIGTERM end the shell the same way as exit: tasks are cancelled, plugins
+and servers stopped. Only SIGKILL or a crash leaves containers for the next-start sweep.
+
+Servers dock started for plugins (see "Plugin servers") are the shell's to stop: every server started while the
+shell ran, by the prompt or by a `/bg` task, is stopped when it ends, whichever way: `exit`, Ctrl-D, an error in the
+loop, SIGTERM or SIGHUP (SIGTERM to the server's process group, SIGKILL after 5 s). `/servers` lists the servers
+dock started and `/servers stop <id>` stops one. A shell ended by a signal exits with 128 plus the signal number (143 for SIGTERM, 129
+for SIGHUP).
 
 Ctrl-C cancels the running operation and returns to the prompt. A non-zero exit
 code is printed as `exit <n>`. Every plugin is stopped on exit.
@@ -289,6 +295,49 @@ a TTY, which includes a piped `dock shell`) dock never reads stdin: without `--y
 
 **Behaviour change:** scripts and CI that install a plugin with permissions or env without a terminal now need
 `--yes`. Installs of plugins that ask for nothing (such as `dm`) are unchanged.
+
+### Plugin servers
+
+A plugin whose work needs a program on the host (a model server, the radio player) declares it in `plugin.toml`:
+
+```toml
+[server]
+cmd = "uv"                                   # a program on PATH, or a path inside the plugin folder (bin/serve)
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7864                                  # 1024-65535; the server listens on 127.0.0.1:<port>
+health = "/health"                           # optional, default /health: must answer 200 when it is up
+start_timeout = 30                           # optional, default 60 (1-1800): seconds to wait for it to answer
+```
+
+dock gives the server `DOCK_SERVER_PORT` (the `port` above), so it listens where the plugin's container looks.
+It runs in the plugin folder with a short allowlist of variables (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
+`TMPDIR`, `LC_*`) plus the `DOCK_*` names the plugin lists in `[capabilities] env`; nothing else from your
+environment.
+
+**The grant.** Running a program on the host is a permission of its own, `host:server`, shown at install and update
+as `host:server (<command line> on port <port>)`. It names the exact command line and port. `--yes` never grants it:
+only a typed `y` does (without a terminal the plugin installs without it, and dock says to rerun interactively).
+If the command, the arguments or the port change in an update, it is asked again. Without the grant dock never
+starts the server.
+
+**Auto-start.** Before a command of such a plugin runs, dock asks `health` on the port. If it answers 200, nothing
+starts (a server you started yourself is used, and never stopped by dock). Otherwise dock starts the granted
+command, says `starting <name> server… (log: <path>)`, and waits up to `start_timeout` seconds for it. Its output
+goes to `~/.dock/logs/<plugin id>-server.log`. A server that exits, never answers, or finds the port taken by
+something else is an error that names the log. What dock started is recorded in `~/.dock/servers.json` (id, pid,
+process group, port, start time); a record whose process is gone is dropped.
+
+**Stopping.** `dock <command>` from outside the shell leaves the server it started running, so the next command is
+fast; stop it with `dock server stop <id>`. The shell stops what it started when it ends (see "Interactive shell").
+`dock plugin remove` and `dock plugin update` stop the plugin's server too.
+
+```
+dock server list           one line per server dock started: id, port, pid, uptime (3m12s), health (ok / not answering)
+dock server stop <id>      stop one: prints "stopped <id>"; an id dock started no server for exits 1
+```
+
+With none running, `server list` prints `no servers started by dock`. In the shell the same are `/servers` and
+`/servers stop <id>`.
 
 ### dm
 

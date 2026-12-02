@@ -13,10 +13,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_catalog as tc
-from hostkit import catalog
+from test_server import SERVE, ServerCase, dead
+from hostkit import catalog, server
 from hostkit.manifest import Manifest, ManifestError
 
 PID = "dev.t.p"
+PID_S = "dev.t.radio"
 
 
 class CheckUpdates(tc.TmpCase):
@@ -95,6 +97,56 @@ class StoreUpdate(tc.TmpCase):
             self.store_.update(PID, self.new)
         self.assertEqual(seen, [f"dock: old image dock/{PID}:0.1.0 was not removed: "
                                 f"could not read the old manifest ({why})"])
+
+    def test_changed_server_args_clear_the_grant_unless_approved_again(self):
+        # bug: an update keeps the old approval for a new command line
+        def with_server(parent, args, version):
+            root = tc.make_plugin(parent, "s", PID, version)
+            with (root / "plugin.toml").open("a") as f:
+                f.write(f'\n[server]\ncmd = "serve"\nargs = {args}\nport = 2000\n')
+            return root
+
+        store = self.store()
+        store.install(with_server(self.tmp / "a", '["one"]', "0.3.0"), server_granted=True)
+        self.assertTrue(store.server_granted(store.get(PID)))
+        with mock.patch("hostkit.isolation.forget_image"):
+            store.update(PID, with_server(self.tmp / "b", '["two"]', "0.4.0"))
+            self.assertFalse(store.server_granted(store.get(PID)))
+            store.update(PID, with_server(self.tmp / "c", '["three"]', "0.5.0"), server_granted=True)
+        self.assertTrue(store.server_granted(store.get(PID)))
+
+
+class StoreStopsServers(ServerCase):
+    """The server dock started for a plugin goes when the plugin is removed or its [server] is changed or unapproved."""
+
+    def started(self):
+        self.ensure(self.store.get(PID_S))
+        (entry,) = server.running(self.store)
+        return entry["pid"]
+
+    def test_remove_stops_the_recorded_server(self):
+        # bug: removing a plugin leaves its server running from a deleted folder
+        self.plugin()
+        pid = self.started()
+        with mock.patch("hostkit.isolation.forget_image"):
+            self.store.remove(PID_S)
+        self.assertTrue(dead(pid))
+        self.assertEqual(server.running(self.store), [])
+
+    def test_update_stops_it_only_when_the_server_changed_or_the_grant_went(self):
+        # bug: an update keeps running the old command line, or restarts a server it did not change
+        self.plugin()
+        pid = self.started()
+        args = [str(SERVE), str(self.port), "ok"]
+        with mock.patch("hostkit.isolation.forget_image"):
+            self.store.update(PID_S, self.folder(args=args, version="0.2.0"), server_granted=True)
+            self.assertFalse(dead(pid))  # same server, still approved
+            self.store.update(PID_S, self.folder(args=args, version="0.3.0"), server_granted=False)
+            self.assertTrue(dead(pid))  # approval dropped
+            self.store.install(self.folder(args=args, version="0.3.0"), server_granted=True)
+            pid = self.started()
+            self.store.update(PID_S, self.folder(args=[*args, "x"], version="0.4.0"), server_granted=True)
+            self.assertTrue(dead(pid))  # another command line
 
 
 def tree(home):

@@ -11,6 +11,12 @@ container = { cmd = "python3", args = ["/plugin/main.py"] }
 permissions = ["network", "fs:read:in", "fs:write:cwd"]
 env = ["DOCK_TRANSCRIBE_URL", "DOCK_TRANSCRIBE_MAX_SECONDS"]
 
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7862
+start_timeout = 600
+
 [[commands]]
 name = "transcribe"
 summary = "Transcribe speech in an audio or video file into text and subtitle files in the current folder (speech to text, captions, whisper): transcribe <file> [--format txt,srt,vtt] [--language en] [-o name]"
