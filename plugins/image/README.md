@@ -11,7 +11,9 @@ dock plugin install plugins/image
 
 ## Start the server
 
-On the host, see [server/README.md](server/README.md):
+dock starts it for you the first time you run `image` (after you approved `host:server` at install; the log is
+`~/.dock/logs/dev.dock.image-server.log`; the first start loads the model, so it can take a few minutes). To run it
+yourself, see [server/README.md](server/README.md):
 
 ```sh
 uv run --project plugins/image/server python plugins/image/server/src/serve.py
@@ -19,6 +21,8 @@ uv run --project plugins/image/server python plugins/image/server/src/serve.py
 
 The model is Z-Image-Turbo 4-bit (`filipstrand/Z-Image-Turbo-mflux-4bit`). It is not gated: no Hugging Face
 login or token is needed. The first request downloads about 5.5 GB. Steps: 1 to 50 (default 9).
+
+A server you start by hand on another port (`DOCK_IMAGE_PORT`) is not seen by dock: when `host:server` is granted, dock starts its own on the manifest port (7860).
 
 ## Use
 

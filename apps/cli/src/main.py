@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from hostkit import __version__, approve, catalog, isolation, lifecycle, uimsg
+from hostkit import __version__, approve, catalog, isolation, lifecycle, server, uimsg
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import Manifest, ManifestError
 from hostkit.store import Store, staged
@@ -39,6 +39,8 @@ built-in:
   plugin remove <id>        uninstall a plugin
   plugin update [--dry-run] [--yes] [<id>...]
                             update installed plugins from the catalog
+  server list               list the plugin servers dock started (id, port, pid, uptime, health)
+  server stop <id>          stop a server dock started
   flow run [--yes] [--keep] <file> [name=value...]
                             run a flow: several plugins' commands, in order
   flow check <file>         check a flow and show what it would do
@@ -74,6 +76,8 @@ slash commands (the same as the built-ins, after a "/"):
   /help /status /version /plugin /search /exit /quit    as above
   /clear                    clear the screen
   /bg <command> [args...]   run a command in the background (at most 4)
+  /servers                  list the plugin servers dock started
+  /servers stop <id>        stop one of them (the ones this shell started also stop when it ends)
   /tasks                    list background tasks
   /cancel <id>              stop one background task
   /fg <id>                  answer the question a background task is waiting on
@@ -119,8 +123,8 @@ def search_line(m: catalog.Match) -> str:
     return f"{m.name:<16} {m.summary}  {m.plugin} {m.version}  {status}"
 
 
-def install_from(store: Store, folder: Path) -> int:
-    m = store.install(folder)
+def install_from(store: Store, folder: Path, server_granted: bool = False) -> int:
+    m = store.install(folder, server_granted)
     print(f"installed {m.id} {m.version}")
     if m.commands:
         print(f"  commands:    {', '.join(c.name for c in m.commands)}")
@@ -167,8 +171,10 @@ def cmd_plugin_install(store: Store, args: list[str], stop: Callable[[str], obje
         index = store.index()
         installed = new.id in index
         old = installed_manifest(store, new.id) if installed else None
-        add = approve.added(new, old)
-        if expect is not None and (new.id, new.version, add) != (expect.id, expect.version, approve.added(expect, old)):
+        server_new = approve.server_added(new, old, store)
+        add = approve.added(new, old, store)
+        if expect is not None and (new.id, new.version, add) != (expect.id, expect.version,
+                                                                   approve.added(expect, old, store)):
             print(f"dock: {new.id} {new.version} is not what was shown ({expect.id} {expect.version}); not installed",
                   file=sys.stderr)
             return 1
@@ -192,9 +198,12 @@ def cmd_plugin_install(store: Store, args: list[str], stop: Callable[[str], obje
                 return 1
             if decision == "refused":
                 return 1
+        granted = new.server is not None and old is not None and store.server_granted(old) and not server_new
+        if server_new:  # a typed yes to the list that held host:server grants it; --yes alone never does
+            granted = _approver(yes, interactive, ask, store).server(new) if yes and confirm is None else True
         if stop is not None:
             stop(new.id)
-        return install_from(store, folder)
+        return install_from(store, folder, granted)
 
 
 def cmd_plugin_update(store: Store, args: list[str], stop: Callable[[str], object] | None = None,
@@ -217,12 +226,17 @@ def cmd_plugin_update(store: Store, args: list[str], stop: Callable[[str], objec
         if c.status == "update":
             try:
                 if dry_run:
-                    add = approve.added(Manifest.load(c.folder), installed_manifest(store, c.plugin_id))
+                    add = approve.added(Manifest.load(c.folder), installed_manifest(store, c.plugin_id), store)
                     print(f"would update {c.plugin_id} {c.old} → {c.new}" + (f" (adds: {', '.join(add)})" if add else ""))
                     changed = True
                     continue
                 with staged(c.folder) as folder:  # what is shown and approved is what gets installed
-                    add = approve.added(Manifest.load(folder), installed_manifest(store, c.plugin_id))
+                    before = installed_manifest(store, c.plugin_id)
+                    new_manifest = Manifest.load(folder)
+                    add = approve.added(new_manifest, before, store)
+                    server_new = approve.server_added(new_manifest, before, store)
+                    granted = new_manifest.server is not None and before is not None \
+                        and store.server_granted(before) and not server_new  # unchanged: keep the grant
                     if add:
                         line = f"{c.plugin_id} {c.old} → {c.new} adds: {', '.join(add)}"
                         decision = approver.decide(line, "Update it? [y/N] ")
@@ -233,9 +247,11 @@ def cmd_plugin_update(store: Store, args: list[str], stop: Callable[[str], objec
                         if decision == "refused":
                             failed = True
                             continue
+                    if server_new:  # asked about; --yes alone never grants it
+                        granted = approver.server(new_manifest) if approver.yes else True
                     if stop is not None:
                         stop(c.plugin_id)
-                    old, m = store.update(c.plugin_id, folder)
+                    old, m = store.update(c.plugin_id, folder, granted)
             except (ManifestError, OSError) as e:  # shutil.Error is an OSError
                 print(f"dock: {c.plugin_id}: {e}", file=sys.stderr)
                 failed = True
@@ -253,6 +269,22 @@ def cmd_plugin_update(store: Store, args: list[str], stop: Callable[[str], objec
     if not ids and not changed and not failed:
         print("all plugins up to date")
     return 1 if failed else 0
+
+
+def cmd_server(store: Store, args: list[str]) -> int:
+    """`server list` and `server stop <id>`: the servers dock started for plugins' [server]."""
+    if args == ["list"]:
+        lines = server.list_lines(store)
+        print("\n".join(lines) if lines else "no servers started by dock")
+        return 0
+    if len(args) == 2 and args[0] == "stop":
+        if server.stop(store, args[1]):
+            print(f"stopped {args[1]}")
+            return 0
+        print(f"no server started by dock for {uimsg.sanitize(args[1])}", file=sys.stderr)
+        return 1
+    print("usage: dock server list | dock server stop <id>", file=sys.stderr)
+    return 2
 
 
 def cmd_plugin(store: Store, args: list[str]) -> int:
@@ -353,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_plugin(store, argv[1:])
         if argv[0] == "search":
             return cmd_search(store, argv[1:])
+        if argv[0] == "server":
+            return cmd_server(store, argv[1:])
         if argv[0] == "flow":
             from src.commands import flow
 

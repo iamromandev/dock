@@ -18,7 +18,8 @@ def _tagged(m: Manifest) -> list[Grant]:
     first = [p for p in ORDER if p in m.permissions]
     rest = [p for p in m.permissions if p not in ORDER]
     out: list[Grant] = []
-    for g in [*(("perm", p) for p in [*first, *rest]), *(("env", n) for n in m.env)]:
+    extra = [("server", m.server.key())] if m.server else []
+    for g in [*(("perm", p) for p in [*first, *rest]), *(("env", n) for n in m.env), *extra]:
         if g not in out:
             out.append(g)
     return out
@@ -45,8 +46,13 @@ def _show(grant: Grant, dirs=None, writes: bool = False) -> str:
         folder = dirs.in_dir if dirs.in_dir is not None else dirs.out_dir
         mode = "same folder as fs:write:cwd, read-write" if writes and folder == dirs.out_dir else "read-only"
         return f"{value} → {_folder(folder)} ({mode})"
+    port = ""
+    if kind == "server":  # the key ends in " :<port>"
+        value, _, port = value.rpartition(" :")
     if not value.isprintable():  # a terminal control sequence must not reach the prompt
         value = value.encode("unicode_escape").decode("ascii")
+    if kind == "server":
+        return f"host:server ({value} on port {port})"
     return value if kind == "perm" else f"env {value}"
 
 
@@ -58,10 +64,32 @@ def grants(m: Manifest, dirs=None) -> list[str]:
     return [_show(g, dirs, writes) for g in _tagged(m)]
 
 
-def added(new: Manifest, old: Manifest | None) -> list[str]:
-    """The grants of `new` that `old` does not have; all of them when `old` is None."""
-    have = set(_tagged(old)) if old is not None else set()
+def _have(old: Manifest | None, store=None) -> set[Grant]:
+    """The grants `old` already holds. With `store`, a [server] counts only when the user approved it (an install
+    from before the grant, or one that went without it, holds none)."""
+    if old is None:
+        return set()
+    have = set(_tagged(old))
+    if store is not None and not store.server_granted(old):
+        have = {g for g in have if g[0] != "server"}
+    return have
+
+
+def added(new: Manifest, old: Manifest | None, store=None) -> list[str]:
+    """The grants of `new` that `old` does not have; all of them when `old` is None. See _have for `store`."""
+    have = _have(old, store)
     return [_show(g) for g in _tagged(new) if g not in have]
+
+
+def server_added(new: Manifest, old: Manifest | None, store=None) -> bool:
+    """Whether `new` has a [server] grant that `old` lacks (a changed command line or port counts)."""
+    return new.server is not None and ("server", new.server.key()) not in _have(old, store)
+
+
+def server_line(m: Manifest) -> str:
+    """`host:server (<cmd args> on port <p>)` for the manifest's [server]."""
+    assert m.server is not None
+    return _show(("server", m.server.key()))
 
 
 class Approver:
@@ -85,3 +113,12 @@ class Approver:
         if answer is None:
             return "no"
         return "yes" if answer.strip().lower() in ("y", "yes") else "no"
+
+    def server(self, m: Manifest) -> bool:
+        """Whether the user allows the plugin's [server]. --yes never does: it takes a terminal and a typed yes."""
+        line = server_line(m)
+        if not self.interactive:
+            self.notice(f"dock: {m.id} is installed without {line}; rerun interactively to approve host:server")
+            return False
+        answer = self.ask(f"Allow {line}? [y/N] ")
+        return answer is not None and answer.strip().lower() in ("y", "yes")

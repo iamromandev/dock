@@ -396,11 +396,12 @@ def test_on_signal_stops_the_player_and_exits(fakes):
     assert fakes.playing is None
 
 
-def test_the_script_serves_on_the_port_from_the_environment_and_exits_on_sigterm(tmp_path):
+@pytest.mark.parametrize("name", ["DOCK_RADIO_PORT", "DOCK_SERVER_PORT"])
+def test_the_script_serves_on_the_port_from_the_environment_and_exits_on_sigterm(tmp_path, name):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {**os.environ, "DOCK_RADIO_PORT": str(port), "HOME": str(tmp_path)}
+    env = {**os.environ, name: str(port), "HOME": str(tmp_path)}
     proc = subprocess.Popen([sys.executable, str(SERVE_PY)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         for _ in range(100):

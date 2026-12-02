@@ -1,7 +1,7 @@
 """Host-side radio server: plays internet radio with ffplay, keeps favorites and the plugin's last search.
 
 The radio plugin (in a container) calls this server because the sound must come out of the host. Binds 127.0.0.1
-only; port from DOCK_RADIO_PORT (default 7864). See the README for the routes.
+only; port from DOCK_SERVER_PORT (set by dock) or DOCK_RADIO_PORT (default 7864). See the README for the routes.
 """
 
 import json
@@ -289,7 +289,8 @@ def make_server(host, port):
 
 
 def main():
-    port = int(os.environ.get("DOCK_RADIO_PORT", "7864"))
+    # dock starts this with DOCK_SERVER_PORT set from [server].port in plugin.toml; DOCK_RADIO_PORT is for a hand start
+    port = int(os.environ.get("DOCK_SERVER_PORT") or os.environ.get("DOCK_RADIO_PORT", "7864"))
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     print(f"dock radio server on http://127.0.0.1:{port}", file=sys.stderr, flush=True)

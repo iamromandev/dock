@@ -1,7 +1,9 @@
 """End-to-end tests for the interactive shell. Run `make test`."""
 
 import contextlib
+import errno
 import io
+import json
 import os
 import signal
 import subprocess
@@ -23,11 +25,36 @@ sys.path.insert(0, str(ROOT / "tests" / "tui"))
 import dockenv
 from fakesession import FakeSession, hold_until_cancelled, wait_until as wait_until_fast
 from faketerm import FakeTerm
+from hostkit import server
 from hostkit.inputs import UsageError
 from hostkit.manifest import ManifestError
 from hostkit.store import Store
 
 PROMPT = "dock> "
+SERVE = ROOT.parents[1] / "packages" / "py" / "hostkit" / "tests" / "fixtures" / "server" / "serve.py"  # a stand-in
+
+
+def free_port():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def server_plugin(parent, pid, port):
+    """A plugin folder (command `go`) whose [server] runs the stand-in on `port`."""
+    root = Path(parent) / pid
+    (root / "bin").mkdir(parents=True)
+    (root / "bin" / "py").write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    (root / "bin" / "py").chmod(0o755)
+    (root / "Dockerfile").write_text("FROM scratch\n")
+    (root / "plugin.toml").write_text(
+        f'id = "{pid}"\nversion = "0.1.0"\napi_version = "2"\n\n[run]\ncontainer = {{ cmd = "x" }}\n\n'
+        f'[[commands]]\nname = "go"\n\n[server]\ncmd = "bin/py"\nargs = ["{SERVE}", "{port}", "ok"]\n'
+        f"port = {port}\nstart_timeout = 30\n"
+    )
+    return root
 
 
 def wait_until(predicate, timeout=15.0, interval=0.05):
@@ -224,7 +251,7 @@ class ShellE2E(unittest.TestCase):
         from src.commands.shell import Shell
         from hostkit.store import Store
 
-        return Shell(Store(Path(self.home)), None)
+        return Shell(Store(Path(self.home)), mock.Mock())
 
     def test_completion(self):
         import types
@@ -343,7 +370,9 @@ class SlashCommands(unittest.TestCase):
                       self._tab_completes_slash_commands_and_plugin_names, self._keyword_routing_runs_installed_command,
                       self._keyword_routing_installs_after_the_question, self._keyword_routing_updates_only_after_the_question,
                       self._keyword_routing_ignores_exact_names_builtins_and_no_dock,
-                      self._unmatched_request_goes_to_the_planner_or_lists_candidates, self._slash_do_hands_the_request_to_the_planner):
+                      self._unmatched_request_goes_to_the_planner_or_lists_candidates, self._slash_do_hands_the_request_to_the_planner,
+                      self._every_way_out_stops_the_servers_this_shell_started_and_only_those,
+                      self._servers_lists_and_stops_what_dock_started):
             with self.subTest(check.__name__.strip("_")):
                 self.setUp()
                 check()
@@ -567,6 +596,150 @@ class SlashCommands(unittest.TestCase):
             with mock.patch("src.commands.shell.flow.cmd_do", side_effect=interrupted):
                 self.assertTrue(self.run_line("/do make a zip")[0])
             self.assertEqual((states, self.shell.dock.state), (["running do"], "idle"))
+
+    # ---- servers ----------------------------------------------------------------------------
+    def _two_servers(self):
+        """Two real stand-in servers dock started (ids `mine` and `theirs`); killed at the end whatever happens."""
+        store = self.store
+        killed = []
+
+        def kill_all():
+            reg = store.home / "servers.json"
+            if reg.exists():
+                for e in json.loads(reg.read_text()).values():
+                    with contextlib.suppress(OSError):
+                        os.killpg(e["pgid"], signal.SIGKILL)
+            killed.append(1)
+
+        self.addCleanup(kill_all)
+        ports = {}
+        for pid in ("dev.t.mine", "dev.t.theirs"):
+            ports[pid] = free_port()
+            store.install(server_plugin(store.home.parent / (store.home.name + "-src"), pid, ports[pid]), server_granted=True)
+        return ports
+
+    def _pid_of(self, pid):
+        return next(e["pid"] for e in server.running(self.store) if e["id"] == pid)
+
+    def _gone(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    def _every_way_out_stops_the_servers_this_shell_started_and_only_those(self):
+        # bug: a way out of the shell (or a /bg task's server) leaves its server running, or stops one it did not start
+        from src.commands.shell import Shell
+
+        def run(lines, final=EOFError, term=None, via_task=False, again=False):
+            self.setUp()
+            self._two_servers()
+            session = mock.Mock()
+            session.reap_idle.return_value = []
+            owner = [session]  # whose invoke starts the server: the shell's session, or a /bg task's (adopted)
+
+            def invoke(manifest, command, args):  # what a run does when the plugin has a server: start it, note it
+                noted = owner[0].started_servers
+                server.ensure(self.store, manifest, lambda text: None, lambda: False,
+                              on_start=lambda record: noted.add(server.identity(record)))
+                return 0
+
+            session.invoke.side_effect = invoke
+            # the other server is recorded and running, but this shell did not start it (an earlier one-shot run did)
+            server.ensure(self.store, self.store.get("dev.t.theirs"), lambda text: None, lambda: False)
+            feed = iter(lines)
+
+            def input_fn(_prompt):
+                try:
+                    return next(feed)
+                except StopIteration:
+                    if term is not None:
+                        # never signal pytest itself when the shell installed no handler
+                        self.assertNotIn(signal.getsignal(term), (signal.SIG_DFL, signal.SIG_IGN))
+                        os.kill(os.getpid(), term)
+                    raise final from None
+
+            shell = Shell(self.store, session, input_fn=input_fn)
+            if via_task:  # a /bg task has a session of its own, adopted by the shell; it starts the server, not the shell
+                owner[0] = shell.adopt(mock.Mock())
+                invoke(self.store.get("dev.t.mine"), "go", [])
+            mine = None
+
+            def spy(*a, **kw):
+                nonlocal mine
+                mine = self._pid_of("dev.t.mine")
+                if again:  # another SIGTERM while the stops run: the cleanup still finishes
+                    self.assertNotIn(signal.getsignal(signal.SIGTERM), (signal.SIG_DFL, signal.SIG_IGN))
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return real(*a, **kw)
+
+            real = server.stop_many
+            theirs = self._pid_of("dev.t.theirs")
+            # a dead terminal (after SIGHUP) fails every write with EIO: the stops must not depend on a message
+            dead_tty = mock.patch("builtins.print", side_effect=OSError(errno.EIO, "Input/output error"))
+            with dead_tty if term is not None else mock.patch("builtins.print"), \
+                    mock.patch.object(server, "stop_many", spy):
+                yield shell
+            self.assertIsNotNone(mine)
+            self.assertTrue(self._gone(mine))
+            self.assertFalse(self._gone(theirs))
+            self.assertEqual([e["id"] for e in server.running(self.store)], ["dev.t.theirs"])
+            self.assertEqual(shell.started_servers, set())
+
+        cases = {"/exit": (["dev.t.mine:go", "/exit"], EOFError, None),
+                 "EOF": (["dev.t.mine:go"], EOFError, None),
+                 "an exception": (["dev.t.mine:go"], RuntimeError, None),
+                 "SIGTERM": (["dev.t.mine:go"], EOFError, signal.SIGTERM),
+                 "SIGHUP": (["dev.t.mine:go"], EOFError, signal.SIGHUP),
+                 "a second SIGTERM while stopping": (["dev.t.mine:go"], EOFError, None, False, True),
+                 "a /bg task's server": ([], EOFError, None, True)}
+        for name, (lines, final, term, *more) in cases.items():
+            with self.subTest(name):
+                gen = run(lines, final, term, *more)
+                shell = next(gen)
+                before = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP)}
+                expect = {"an exception": RuntimeError, "SIGTERM": SystemExit, "SIGHUP": SystemExit}.get(name)
+                if expect is None:
+                    self.assertEqual(shell.loop(), 0)
+                else:
+                    with self.assertRaises(expect):
+                        shell.loop()
+                self.assertEqual({n: signal.getsignal(n) for n in before}, before)  # the handlers are given back
+                with self.assertRaises(StopIteration):
+                    next(gen)
+
+    def _servers_lists_and_stops_what_dock_started(self):
+        # bug: /servers or `dock server` prints the wrong thing, stops an unknown id with success, or keeps the id
+        # in the shell's list after it was stopped
+        self.assertEqual(self.run_line("/servers"), (True, "no servers started by dock\n", ""))
+        self._two_servers()
+        for pid in ("dev.t.mine", "dev.t.theirs"):
+            server.ensure(self.store, self.store.get(pid), lambda text: None, lambda: False)
+        _, out, _ = self.run_line("/servers")
+        rows = sorted(line.split() for line in out.splitlines())
+        self.assertEqual([r[0] for r in rows], ["dev.t.mine", "dev.t.theirs"])
+        self.assertEqual([r[4] for r in rows], ["ok", "ok"])
+        self.assertEqual(rows[0][2], str(self._pid_of("dev.t.mine")))
+        self.shell.started_servers.add(("dev.t.mine", 1, "lstart"))
+        self.assertEqual(self.run_line("/servers stop dev.t.mine")[1:], ("stopped dev.t.mine\n", ""))
+        self.assertEqual(self.shell.started_servers, set())
+        self.assertEqual([e["id"] for e in server.running(self.store)], ["dev.t.theirs"])
+        self.assertEqual(self.run_line("/servers stop dev.t.mine")[1:],
+                         ("", "no server started by dock for dev.t.mine\n"))
+        from src import main
+
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            codes = (main.cmd_server(self.store, ["stop", "nope"]), main.cmd_server(self.store, ["list"]),
+                     main.cmd_server(self.store, ["stop"]), main.cmd_server(self.store, ["stop", "dev.t.theirs"]))
+        self.assertEqual(codes, (1, 0, 2, 0))
+        self.assertIn("no server started by dock for nope", err.getvalue())
+        self.assertIn("stopped dev.t.theirs", buf.getvalue())
+        self.assertIn("usage: dock server", err.getvalue())
+        with self.subTest("help and completion know them"):
+            self.assertIn("/servers", self.run_line("/help")[1])
+            self.assertIn("/servers", self.shell.candidates("/ser", "/ser"))
 
     def _clear_redraws_through_the_dock(self):
         self.shell.dock = mock.Mock()

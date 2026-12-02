@@ -282,8 +282,13 @@ def test_main_binds_loopback_on_env_port(monkeypatch):
             pass
 
     monkeypatch.setattr(serve, "make_server", lambda host, port: seen.append((host, port)) or Stub())
+    monkeypatch.delenv("DOCK_SERVER_PORT", raising=False)
     monkeypatch.setenv("DOCK_OCR_PORT", "7999")
+    serve.main()
+    monkeypatch.setenv("DOCK_SERVER_PORT", "7998")  # what dock sets from [server].port: it wins over the old variable
     serve.main()
     monkeypatch.delenv("DOCK_OCR_PORT")
     serve.main()
-    assert seen == [("127.0.0.1", 7999), ("127.0.0.1", 7863)]
+    monkeypatch.delenv("DOCK_SERVER_PORT")
+    serve.main()
+    assert seen == [("127.0.0.1", 7999), ("127.0.0.1", 7998), ("127.0.0.1", 7998), ("127.0.0.1", 7863)]

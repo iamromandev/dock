@@ -43,7 +43,8 @@ quotes: `dock radio channels "smooth jazz"`; a country or language may take two 
 
 ## The server
 
-Start it on the host (see [server/README.md](server/README.md)):
+dock starts it for you the first time you run `radio` (after you approved `host:server` at install; log in
+`~/.dock/logs/dev.dock.radio-server.log`). To run it yourself on the host (see [server/README.md](server/README.md)):
 
 ```sh
 make radio-server
@@ -51,6 +52,8 @@ make radio-server
 
 The plugin reaches it at `http://host.docker.internal:7864`; set `DOCK_RADIO_URL` for another address. Playing needs
 `ffplay` on the host: `brew install ffmpeg`. Favorites live in `~/.config/dock/radio.json`.
+
+A server you start by hand on another port (`DOCK_RADIO_PORT`) is not seen by dock: when `host:server` is granted, dock starts its own on the manifest port (7864).
 
 `DOCK_RADIO_DIRECTORY` sets one directory base URL (http or https, a host, no user:password, query or fragment; no fallback). Mirror names from the list
 are used only if they end in `.api.radio-browser.info`. Without it the plugin asks

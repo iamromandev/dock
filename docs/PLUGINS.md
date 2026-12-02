@@ -61,6 +61,21 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 
 A plugin that needs a model answer declares `llm` in `[capabilities].permissions` and calls `plugkit.llm.chat`, which sends the `llm.chat` request (see [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)). The host starts `dev.dock.llm`, the only plugin that talks to Ollama, and forwards its progress bar and logs. The plugin gets no network, no `DOCK_<NAME>_URL` or model setting: the user configures `DOCK_LLM_URL` and `DOCK_LLM_MODEL` once and installs `plugins/llm`. A plugin not on the kit sends the same request itself (brain does, in about 25 lines).
 
+## A host-side server
+
+A plugin that needs a program on the host declares `[server]` (`cmd`, `args`, `port`, and optionally `health`, default
+`/health`, and `start_timeout`, default 60 s). dock starts it before a command when `GET <health>` on `127.0.0.1:<port>`
+does not answer 200, but only after the user granted `host:server` for that exact command line and port (a typed yes;
+`--yes` never grants it, and a change to `cmd`, `args` or `port` is asked again). The server gets `DOCK_SERVER_PORT`,
+so read it first and keep your own variable as a fallback for a hand start, as `plugins/radio/server/src/serve.py`
+does. It must listen on that port on `127.0.0.1` and answer `/health` with 200 when ready; the container side
+(`DOCK_<NAME>_URL`) must default to the same port. The server sees only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
+`TMPDIR`, `LC_*` and the `DOCK_*` names in the plugin's `[capabilities] env`: another variable has to be listed there
+(and starts with `DOCK_`) or the server must not need it. Its log is `~/.dock/logs/<id>-server.log` and what dock started
+is in `~/.dock/servers.json`. The shell stops the servers it started when it ends; a one-shot `dock <command>`
+leaves its server running. `dock server list` and `dock server stop <id>` (in the shell `/servers`) manage them. See
+the CLI README, "Plugin servers".
+
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `plugin.toml`, `src/main.py`, the `src/<group>/` folders, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.

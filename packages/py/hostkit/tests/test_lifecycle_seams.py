@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import dockenv
-from hostkit import process
+from hostkit import process, server
 from hostkit.lifecycle import Session
 from hostkit.store import Store
 
@@ -159,6 +159,51 @@ class InvokeInputs(unittest.TestCase):
             with mock.patch.object(session.hub, "pump", side_effect=pump):
                 result = session.invoke_inputs(manifest, "go", {})
             self.assertEqual((result, proc.sent), ({"exit_code": 130}, []))  # cancelled, and no request was sent
+
+    def session_to_start(self, **manifest_kw):
+        """A session with no running plugin, whose start() hands out a fake one."""
+        session, manifest, proc = self.session_with({"exit_code": 0})
+        manifest.configure_mock(**manifest_kw)
+        session.commands.clear()
+        session.events = []
+        session.ui_factory = lambda _id: RecordingUI("p", session.events)
+        patcher = mock.patch.object(Session, "start", return_value=proc)
+        self.start = patcher.start()
+        self.addCleanup(patcher.stop)
+        return session, manifest
+
+    def test_no_server_table_means_no_health_check_and_no_socket(self):
+        # bug: every plugin pays a health check, or a socket, before it starts
+        session, manifest = self.session_to_start(server=None)
+        with mock.patch.object(server, "healthy") as healthy, mock.patch("socket.create_connection") as sock:
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 0})
+        healthy.assert_not_called()
+        sock.assert_not_called()
+        self.assertEqual(session.started_servers, set())
+
+    def test_server_started_is_remembered(self):
+        # bug: the session forgets which servers it started
+        session, manifest = self.session_to_start()
+        record = {"id": "p", "pid": 42, "lstart": "Mon Jan  1 00:00:00 2026"}
+
+        def started(store, m, notice, cancelled, on_start=None):  # ensure tells the session the moment it is recorded
+            on_start(record)
+            return record
+
+        with mock.patch.object(server, "ensure", side_effect=started) as ensure:
+            session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(session.started_servers, {("p", 42, "Mon Jan  1 00:00:00 2026")})
+        self.assertIs(ensure.call_args.args[1], manifest)
+
+    def test_a_server_error_is_exit_1_and_the_plugin_is_not_started(self):
+        # bug: the plugin starts without its server, or the error is lost
+        session, manifest = self.session_to_start()
+        with mock.patch.object(server, "ensure", side_effect=server.ServerError("dock: no server")):
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 1})
+        self.start.assert_not_called()
+        self.assertIn(("p", "warn", "dock: no server"), session.events)
 
 
 class InvokeBracketsTheUI(unittest.TestCase):

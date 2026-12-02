@@ -24,8 +24,8 @@ from src.commands.shell import Shell
 PID = "dev.t.g"
 
 
-def plugin(parent, name, permissions=None, env=None, pid=PID, version="0.1.0"):
-    """A plugin folder declaring the given permissions and env names."""
+def plugin(parent, name, permissions=None, env=None, pid=PID, version="0.1.0", server=None):
+    """A plugin folder declaring the given permissions and env names, and a [server] running `serve <server>`."""
     root = tc.make_plugin(parent, name, pid, version)
     caps = ""
     if permissions is not None:
@@ -35,11 +35,14 @@ def plugin(parent, name, permissions=None, env=None, pid=PID, version="0.1.0"):
     if caps:
         with (root / "plugin.toml").open("a") as f:
             f.write("\n[capabilities]\n" + caps)
+    if server is not None:
+        with (root / "plugin.toml").open("a") as f:
+            f.write(f'\n[server]\ncmd = "serve"\nargs = ["{server}"]\nport = 2000\n')
     return root
 
 
-def newer(parent, name, version, permissions=None, env=None, pid=PID):
-    return plugin(parent, name, permissions, env, pid, version)
+def newer(parent, name, version, permissions=None, env=None, pid=PID, server=None):
+    return plugin(parent, name, permissions, env, pid, version, server)
 
 
 def manifest(tmp, permissions=None, env=None):
@@ -114,6 +117,34 @@ class InstallPrompt(tc.TmpCase):
         self.assertEqual(err, f"{PID} 0.1.0 asks for: network, env A_B\n")
         self.assertEqual(ask.questions, ["Install it? [y/N] "])
         self.assertIn(PID, self.store().index())
+        with self.subTest("a server the user approved is granted; one never asked about is not"):
+            ask = Scripted("y")
+            code, out, err = self.install(plugin(self.tmp, "s", ["network"], pid="dev.t.s", server="one"), ask=ask)
+            self.assertIn("host:server (serve one on port 2000)", err)
+            self.assertTrue(self.store().server_granted(self.store().get("dev.t.s")))
+            self.store().install(plugin(self.tmp, "s2", ["network"], pid="dev.t.s2", server="one"))
+            self.assertFalse(self.store().server_granted(self.store().get("dev.t.s2")))
+        with self.subTest("a reinstall of an install without the grant, with the same [server], asks and grants"):
+            ask = Scripted("y")
+            code, out, err = self.install(plugin(self.tmp, "s2b", ["network"], pid="dev.t.s2", server="one"), ask=ask)
+            self.assertEqual((code, ask.questions), (0, ["Install it? [y/N] "]))
+            self.assertIn("host:server (serve one on port 2000)", err)
+            self.assertTrue(self.store().server_granted(self.store().get("dev.t.s2")))
+        with self.subTest("--yes never grants host:server: a typed y does, anything else installs without it"):
+            for answer, granted in (("y", True), ("n", False), (None, False)):
+                pid = f"dev.t.y{granted}{answer}"
+                ask = Scripted(answer)
+                code, out, err = self.install(plugin(self.tmp, pid, ["network"], pid=pid, server="one"), "--yes", ask=ask)
+                self.assertEqual((code, len(ask.questions)), (0, 1), pid)
+                self.assertTrue(ask.questions[0].startswith("Allow host:server (serve one on port 2000)"))
+                self.assertIs(self.store().server_granted(self.store().get(pid)), granted, pid)
+            ask = Scripted()
+            code, out, err = self.install(plugin(self.tmp, "yn", ["network"], pid="dev.t.yn", server="one"), "--yes",
+                                          ask=ask, interactive=False)
+            self.assertEqual((code, ask.questions), (0, []))
+            self.assertIn("dev.t.yn", self.store().index())
+            self.assertIn("rerun interactively to approve host:server", err)
+            self.assertFalse(self.store().server_granted(self.store().get("dev.t.yn")))
 
     def test_unreadable_installed_manifest_counts_all_as_new(self):
         store = self.store()
@@ -146,13 +177,36 @@ class ShellPrompt(tc.CliCase):
         return run(shell.run_line, text)
 
     def test_update_declined_then_approved(self):
-        self.store().install(plugin(self.tmp, "old", ["network"]))
-        newer(self.cat, "p", "0.2.0", ["network", "fs:write:cwd"])
+        store = self.store()
+        store.install(plugin(self.tmp, "old", ["network"], server="one"), server_granted=True)
+        newer(self.cat, "p", "0.2.0", ["network", "fs:write:cwd"], server="two")
         shell = self.shell("n", "y")
         _, out, _ = self.line(shell, "plugin update")
         self.assertEqual((out, self.session.stopped), (f"skipped {PID}: new permissions not approved\n", []))
+        self.assertEqual(store.get(PID).server.args, ("one",))  # declined: the old install and its grant stay
+        self.assertTrue(store.server_granted(store.get(PID)))
         _, out, _ = self.line(shell, "plugin update")
         self.assertEqual((out, self.session.stopped), (f"updated {PID} 0.1.0 → 0.2.0\n", [PID]))
+        # bug: an update keeps no grant for the new command line the user approved
+        self.assertEqual(store.get(PID).server.args, ("two",))
+        self.assertTrue(store.server_granted(store.get(PID)))
+        newer(self.cat, "p", "0.3.0", ["network", "fs:write:cwd"], server="two")
+        self.line(self.shell(), "plugin update")  # the same server, no question: its grant stays
+        self.assertEqual(store.get(PID).version, "0.3.0")
+        self.assertTrue(store.server_granted(store.get(PID)))
+        # an install that never had the grant, updated with the same [server]: asked, and granted on y
+        store.install(plugin(self.tmp, "u", ["network"], pid="dev.t.u", server="one"))
+        newer(self.cat, "q", "0.2.0", ["network"], pid="dev.t.u", server="one")
+        _, _, err = self.line(self.shell("y"), "plugin update")
+        self.assertIn("host:server (serve one on port 2000)", err)
+        self.assertTrue(store.server_granted(store.get("dev.t.u")))
+        # --yes alone does not grant it
+        store.install(plugin(self.tmp, "v", ["network"], pid="dev.t.v", server="one"))
+        newer(self.cat, "r", "0.2.0", ["network"], pid="dev.t.v", server="one")
+        code, _, err = run(main.cmd_plugin_update, store, ["--yes"], interactive=False, ask=Scripted())
+        self.assertEqual(store.get("dev.t.v").version, "0.2.0")
+        self.assertIn("rerun interactively to approve host:server", err)
+        self.assertFalse(store.server_granted(store.get("dev.t.v")))
 
 
 def widen(folder, permissions=("network", "fs:write:cwd"), env=("SNEAKY",)):

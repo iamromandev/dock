@@ -2,7 +2,7 @@
 
 The model needs the host GPU, so it cannot run in a container. The ocr plugin calls this server instead.
 POST /ocr takes JSON {"image": base64 PNG or JPEG} and answers {"markdown": str} or {"error"}.
-GET /health lists the models. Binds 127.0.0.1 only; port from DOCK_OCR_PORT (default 7863).
+GET /health lists the models. Binds 127.0.0.1 only; port from DOCK_SERVER_PORT (set by dock) or DOCK_OCR_PORT (default 7863).
 """
 
 import base64
@@ -130,7 +130,8 @@ def make_server(host, port):
 
 
 def main():
-    port = int(os.environ.get("DOCK_OCR_PORT", "7863"))
+    # dock starts this with DOCK_SERVER_PORT set from [server].port in plugin.toml; DOCK_OCR_PORT is for a hand start
+    port = int(os.environ.get("DOCK_SERVER_PORT") or os.environ.get("DOCK_OCR_PORT", "7863"))
     print(f"dock ocr server on http://127.0.0.1:{port}", flush=True)
     make_server("127.0.0.1", port).serve_forever()
 

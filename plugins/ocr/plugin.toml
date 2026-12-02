@@ -11,6 +11,12 @@ container = { cmd = "python3", args = ["/plugin/main.py"] }
 permissions = ["network", "fs:read:in", "fs:write:cwd"]
 env = ["DOCK_OCR_URL"]
 
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7863
+start_timeout = 600
+
 [[commands]]
 name = "ocr"
 summary = "Read the text of an image (PNG, JPEG, WEBP, TIFF) or a scanned PDF into a Markdown or plain text file in the current folder (ocr, scan, text from image): ocr <file> [--format md] [-o name]"
