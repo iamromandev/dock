@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Configuration - Widget Toolkit 2.1 Documentation</title>
+</head>
+<body>
+<div class="cookie-notice">This site uses cookies. <a href="/cookies">Learn more</a> <button>Got it</button></div>
+<header class="docs-header"><a href="/">Widget Toolkit</a> <span class="version">v2.1</span> <input type="search" placeholder="Search the docs"></header>
+<div class="docs-layout">
+<nav class="docs-sidebar"><h4>Guide</h4><ul><li><a href="/docs/install">Installation</a></li><li><a href="/docs/config">Configuration</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/faq">FAQ</a></li></ul></nav>
+<main class="docs-content">
+<h1>Configuration</h1>
+<p>Widget Toolkit reads its settings from a file named <code>widget.toml</code> in the project root. Every key is optional, and a missing key falls back to the default listed below.</p>
+<h2>Core options</h2>
+<table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>port</code></td><td>8080</td><td>The port the development server listens on</td></tr>
+<tr><td><code>theme</code></td><td>light</td><td>The colour theme of rendered widgets</td></tr>
+<tr><td><code>cache_dir</code></td><td>.widget</td><td>Where compiled widgets are stored</td></tr>
+</tbody>
+</table>
+<h2>Example</h2>
+<pre><code>port = 9000
+theme = "dark"
+cache_dir = "build/cache"</code></pre>
+<p>See the <a href="../api/server.html">server API</a> for the options that can also be set from code, and the <a href="https://example.org/themes">theme gallery</a> for ready-made themes.</p>
+<p>Changes to <code>widget.toml</code> are picked up when the server restarts; there is no hot reload for configuration.</p>
+<div class="pager"><a href="/docs/install">Previous: Installation</a> <a href="/docs/api">Next: API reference</a></div>
+</main>
+<aside class="toc"><h4>On this page</h4><ul><li>Core options</li><li>Example</li></ul></aside>
+</div>
+<footer><p>Documentation built with Widget Docs. Last updated 2025-03-01. Edit this page on a code host.</p></footer>
+</body>
+</html>
