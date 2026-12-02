@@ -32,6 +32,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ radio/       searches internet radio stations and plays them on this Mac through a local player server (moon project `radio`)
 │  │  └─ server/   the host-side ffplay player server the plugin calls
 │  ├─ extract/     unpacks an archive safely into a new folder (moon project `extract`)
+│  ├─ convert/     converts audio and video files with ffmpeg (moon project `convert`)
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
 │  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
@@ -71,6 +72,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make ocr-install`, `ocr-check`, `ocr-check-ci`, `ocr-test`, `ocr-clean`, `ocr-server` | The same for the ocr plugin (its tests need no Docker or model; `ocr-server` starts the host OCR server) |
 | `make radio-install`, `radio-check`, `radio-check-ci`, `radio-test`, `radio-clean`, `radio-server` | The same for the radio plugin (its tests need no ffplay, Docker or internet; `radio-server` starts the host player server) |
 | `make extract-install`, `extract-check`, `extract-check-ci`, `extract-test`, `extract-clean` | The same for the extract plugin (its tests need no Docker) |
+| `make convert-install`, `convert-check`, `convert-check-ci`, `convert-test`, `convert-clean` | The same for the convert plugin (its tests need ffmpeg on PATH, no Docker) |
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |

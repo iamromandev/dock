@@ -17,6 +17,7 @@ UV := uv
 	ocr-install ocr-check ocr-check-ci ocr-test ocr-clean ocr-server \
 	radio-install radio-check radio-check-ci radio-test radio-clean radio-server \
 	extract-install extract-check extract-check-ci extract-test extract-clean \
+	convert-install convert-check convert-check-ci convert-test convert-clean \
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -30,7 +31,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install transcribe:install summarize:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install transcribe:install summarize:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -164,6 +165,22 @@ extract-test: # Run the extract plugin's tests (they drive main.py over stdio; n
 
 extract-clean: # Remove the extract plugin's Python caches
 	$(MOON) run extract:clean
+
+## convert - delegates to plugins/convert/moon.yml
+convert-install: # Install the convert plugin's dev tools
+	$(MOON) run convert:install
+
+convert-check: # Lint + typecheck the convert plugin (fixes what ruff can)
+	$(MOON) run convert:check
+
+convert-check-ci: # Lint + typecheck the convert plugin without fixing anything. For CI.
+	$(MOON) run convert:check-ci
+
+convert-test: # Run the convert plugin's tests (they drive main.py over stdio against the host's ffmpeg; no Docker needed)
+	$(MOON) run convert:test
+
+convert-clean: # Remove the convert plugin's Python caches
+	$(MOON) run convert:clean
 
 ## transcribe - delegates to plugins/transcribe/moon.yml
 transcribe-install: # Install the transcribe plugin's dev tools

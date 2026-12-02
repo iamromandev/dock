@@ -1,0 +1,26 @@
+kit = "plugkit"
+id = "dev.dock.convert"
+version = "0.1.0"
+api_version = "2"
+description = "Convert an audio or video file to another format with ffmpeg, optionally trimmed, scaled or compressed"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+env = ["DOCK_CONVERT_MAX_BYTES", "DOCK_CONVERT_MAX_SECONDS"]
+
+[[commands]]
+name = "convert"
+summary = "Convert an audio or video file from the in folder to another format (audio: mp3 m4a aac wav flac ogg opus; video: mp4 mkv webm mov; gif), with optional trim, size and quality: convert <file> <to> [--start T] [--end T] [--size <height>p, 16p-4320p (e.g. 480p, 720p, 1080p)] [--quality low|medium|high] [-o name]"
+keywords = ["convert", "mp3", "mp4", "m4a", "wav", "audio", "video", "trim", "cut", "compress", "gif"]
+inputs = [
+  { name = "file", type = "string", required = true },
+  { name = "to", type = "string", required = true },
+  { name = "start", type = "string", flag = "--start" },
+  { name = "end", type = "string", flag = "--end" },
+  { name = "size", type = "string", flag = "--size" },
+  { name = "quality", type = "string", flag = "--quality" },
+  { name = "out", type = "string", flag = "--out", short = "-o" },
+]
