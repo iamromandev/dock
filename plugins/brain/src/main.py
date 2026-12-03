@@ -32,7 +32,8 @@ cancelled = threading.Event()
 state_lock = threading.Lock()
 pending = 0  # invokes read from stdin and not yet finished; guarded by state_lock. A cancel with none is ignored.
 
-VALUE = {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "boolean"}]}
+VALUE = {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "boolean"},
+                   {"type": "array", "items": {"type": "string"}}]}
 FLOW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -72,7 +73,7 @@ Rules:
 - Do not add steps the request does not ask for: use the fewest steps that do what it asks.
 - Do not declare params: write the concrete values from the request into the inputs.
 - At most {MAX_STEPS} steps. They run strictly in order; a failing step stops the flow.
-- Input values are strings, integers or booleans.
+- Input values are strings, integers, booleans or lists of strings (for a `list` input).
 - References inside string values: {{work}} is a private folder every step can write to, {{steps.N.field}} is the
   output field `field` of step N (1-based, an earlier step), {{steps.N.field[i]}} is item i of a list output.
 - {{work}} is scratch space, deleted after a successful run. Put a file there only when a later step reads it.

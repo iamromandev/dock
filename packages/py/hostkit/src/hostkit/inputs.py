@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 TYPES = ("string", "int", "bool")
+INPUT_TYPES = (*TYPES, "list")  # a command's inputs may also be a list of strings; flow params may not
 _FLAG = re.compile(r"--[A-Za-z0-9][A-Za-z0-9-]*")
 _SHORT = re.compile(r"-[A-Za-z0-9]")
 _INT = re.compile(r"[+-]?[0-9]+")
@@ -37,6 +38,7 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
     names: set[str] = set()
     flags: set[str] = set()
     seen_optional_positional = False
+    list_name: str | None = None
     for item in raw:
         name = item.get("name") if isinstance(item, dict) else None
         if not isinstance(name, str) or not name:
@@ -51,11 +53,16 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
         if "type" not in item:
             raise fail("missing 'type'")
         typ = item["type"]
-        if typ not in TYPES:
+        if typ not in INPUT_TYPES:
             raise fail(f"unknown type '{typ}'")
         required = item.get("required", False)
         if not isinstance(required, bool):
             raise fail("'required' must be a boolean")
+        if typ == "list":
+            if "default" in item:
+                raise fail("list inputs cannot have a default")
+            if list_name is not None:
+                raise fail("a list input may appear only once")
         if typ == "bool":
             if "default" in item:
                 raise fail("bool inputs cannot have a default")
@@ -63,7 +70,7 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
                 raise fail("bool inputs cannot be required")
         default = item.get("default")
         if "default" in item:
-            ok = {"string": isinstance(default, str), "bool": isinstance(default, bool),
+            ok = {"list": False, "string": isinstance(default, str), "bool": isinstance(default, bool),
                   "int": isinstance(default, int) and not isinstance(default, bool)}[typ]
             if not ok:
                 raise fail(f"default must be {typ}")
@@ -77,6 +84,12 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
                 raise fail("'short' needs a 'flag'")
             if not (isinstance(short, str) and _SHORT.fullmatch(short)):
                 raise fail(f"malformed short '{short}'")
+        if typ == "list":
+            if flag is not None or short is not None:
+                raise fail("a list input cannot have a flag or short")
+            list_name = name
+        elif flag is None and list_name is not None:
+            raise ValueError(f"command '{command}': input '{list_name}': a list input must be the last positional")
         for f in (flag, short):
             if f is not None:
                 if f in flags:
@@ -91,6 +104,12 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
                 seen_optional_positional = True
         specs.append(InputSpec(name, typ, required, default, flag, short))
     return specs
+
+
+def _items(name: str, value) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise UsageError(f"input '{name}' must be a list of strings, got {value!r}")
+    return value
 
 
 def _convert(spec: InputSpec, value: str):
@@ -139,10 +158,17 @@ def parse_args(specs: list[InputSpec], args: list[str]) -> dict:
                     val = args[i]  # consumed even if it starts with '-'
                 values[spec.name] = _convert(spec, val)
         i += 1
-    if len(pos) > len(positionals):
-        raise UsageError(f"unexpected argument '{pos[len(positionals)]}'")
-    for spec, v in zip(positionals, pos):
-        values[spec.name] = _convert(spec, v)
+    if positionals and positionals[-1].type == "list":
+        *single, rest = positionals
+        for spec, v in zip(single, pos):
+            values[spec.name] = _convert(spec, v)
+        if len(pos) > len(single):
+            values[rest.name] = pos[len(single):]
+    else:
+        if len(pos) > len(positionals):
+            raise UsageError(f"unexpected argument '{pos[len(positionals)]}'")
+        for spec, v in zip(positionals, pos):
+            values[spec.name] = _convert(spec, v)
     for s in specs:
         if s.name in values:
             continue
@@ -150,6 +176,8 @@ def parse_args(specs: list[InputSpec], args: list[str]) -> dict:
             raise UsageError(f"missing required input '{s.name}'")
         if s.type == "bool":
             values[s.name] = False
+        elif s.type == "list":
+            values[s.name] = []
         elif s.default is not None:
             values[s.name] = s.default
     return values
@@ -178,6 +206,10 @@ def check_values(specs: list[InputSpec], values: dict) -> dict:
             if not isinstance(value, bool):
                 raise UsageError(f"input '{name}' must be a boolean, got {value!r}")
             out[name] = value
+        elif spec.type == "list":
+            out[name] = _items(name, value)
+            if not out[name] and spec.required:
+                raise UsageError(f"missing required input '{name}'")
         elif spec.type == "int":
             if isinstance(value, str):
                 out[name] = _convert(spec, value)
@@ -196,6 +228,8 @@ def check_values(specs: list[InputSpec], values: dict) -> dict:
             raise UsageError(f"missing required input '{s.name}'")
         if s.type == "bool":
             out[s.name] = False
+        elif s.type == "list":
+            out[s.name] = []
         elif s.default is not None:
             out[s.name] = s.default
     return out

@@ -18,6 +18,13 @@ FETCH = [
 ]
 
 
+MERGE = [
+    {"name": "action", "type": "string", "required": True},
+    {"name": "files", "type": "list", "required": True},
+    {"name": "out", "type": "string", "flag": "--out", "short": "-o"},
+]
+
+
 class CheckValuesTests(unittest.TestCase):
     SPECS = specs_from_toml("fetch", FETCH)
 
@@ -31,6 +38,20 @@ class CheckValuesTests(unittest.TestCase):
         self.fails({"url": "u", "retries": True}, "must be an integer")
         self.fails({"url": 3}, "must be a string")
         self.fails({"url": "u", "quiet": "yes"}, "must be a boolean")
+
+    def test_list_values_must_be_lists_of_strings(self):
+        specs = specs_from_toml("merge", MERGE)
+        for bad in ("a.pdf", ["a.pdf", 2], ("a.pdf",), None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(UsageError) as cm:
+                    check_values(specs, {"action": "merge", "files": bad})
+                self.assertIn("input 'files' must be a list of strings, got", str(cm.exception))
+        self.assertEqual(check_values(specs, {"action": "merge", "files": ["a", "b"]}), {"action": "merge", "files": ["a", "b"]})
+        optional = specs_from_toml("m", [{"name": "files", "type": "list"}])
+        self.assertEqual(check_values(optional, {}), {"files": []})
+        with self.assertRaises(UsageError) as cm:
+            check_values(specs, {"action": "merge"})
+        self.assertEqual(str(cm.exception), "missing required input 'files'")
 
 
 class DeclarationTests(unittest.TestCase):
@@ -129,6 +150,24 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(label):
                 self.bad(raw, reason)
 
+    def test_list_placement_errors_name_the_input(self):
+        cases = [
+            ("flag", [{"name": "x", "type": "list", "flag": "--x"}], "a list input cannot have a flag or short"),
+            ("not last", [{"name": "x", "type": "list"}, {"name": "y", "type": "string"}],
+             "a list input must be the last positional"),
+            ("twice", [{"name": "w", "type": "list"}, {"name": "x", "type": "list"}], "a list input may appear only once"),
+            ("default", [{"name": "x", "type": "list", "default": []}], "list inputs cannot have a default"),
+        ]
+        for label, raw, reason in cases:
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as cm:
+                    specs_from_toml("fetch", raw)
+                self.assertIn("input 'x'", str(cm.exception))
+                self.assertIn(reason, str(cm.exception))
+        # flags after the list are fine; the list is still the last positional
+        specs_from_toml("fetch", MERGE)
+        self.assertEqual(specs_from_toml("fetch", MERGE)[1], InputSpec("files", "list", True))
+
 
 def S(name, type="string", **kw):
     return InputSpec(name, type, **kw)
@@ -174,6 +213,29 @@ class ParseTests(unittest.TestCase):
             with self.subTest(args=args, specs=specs):
                 self.err(args, message, specs=specs)
         self.assertEqual(parse_args([], []), {})
+
+    def test_list_takes_the_rest_of_the_positionals(self):
+        specs = specs_from_toml("pdf", MERGE)
+        cases = [
+            (["merge", "a", "b", "c"], {"action": "merge", "files": ["a", "b", "c"]}),
+            (["merge", "-o", "x", "a", "b"], {"action": "merge", "files": ["a", "b"], "out": "x"}),
+            (["merge", "a", "-o", "x", "b"], {"action": "merge", "files": ["a", "b"], "out": "x"}),
+            (["merge", "--", "-a.pdf"], {"action": "merge", "files": ["-a.pdf"]}),
+            (["merge", "a", "--", "-b.pdf", "-o"], {"action": "merge", "files": ["a", "-b.pdf", "-o"]}),
+            (["merge", "a", "--out=x", "b"], {"action": "merge", "files": ["a", "b"], "out": "x"}),  # --flag=value
+        ]
+        for args, expected in cases:
+            with self.subTest(args=args):
+                self.ok_with(specs, args, expected)
+        optional = specs_from_toml("pdf", [MERGE[0], {"name": "files", "type": "list"}])
+        self.ok_with(optional, ["info"], {"action": "info", "files": []})
+        after_optional = specs_from_toml("pdf", [{"name": "mode", "type": "string"}, {"name": "files", "type": "list"}])
+        self.ok_with(after_optional, ["m", "a", "b"], {"mode": "m", "files": ["a", "b"]})  # the list starts after the optional
+        self.err(["merge"], "missing required input 'files'", specs=specs)
+        self.err(["merge", "-o", "x"], "missing required input 'files'", specs=specs)
+
+    def ok_with(self, specs, args, expected):
+        self.assertEqual(parse_args(specs, args), expected)
 
 
 MANIFEST = """\

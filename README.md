@@ -34,6 +34,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ extract/     unpacks an archive safely into a new folder (moon project `extract`)
 │  ├─ convert/     converts audio and video files with ffmpeg (moon project `convert`)
 │  ├─ web/         fetches one web page and saves its main content as Markdown (moon project `web`)
+│  ├─ pdf/         inspects, merges, splits, rotates, compresses, encrypts and decrypts PDF files, and makes PDFs from images (moon project `pdf`)
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
 │  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
@@ -75,6 +76,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make extract-install`, `extract-check`, `extract-check-ci`, `extract-test`, `extract-clean` | The same for the extract plugin (its tests need no Docker) |
 | `make convert-install`, `convert-check`, `convert-check-ci`, `convert-test`, `convert-clean` | The same for the convert plugin (its tests need ffmpeg on PATH, no Docker) |
 | `make web-install`, `web-check`, `web-check-ci`, `web-test`, `web-clean` | The same for the web plugin (its tests use a local HTTP server, no Docker or internet) |
+| `make pdf-install`, `pdf-check`, `pdf-check-ci`, `pdf-test`, `pdf-clean` | The same for the pdf plugin (its tests generate their PDFs with pikepdf, no Docker needed) |
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
@@ -106,6 +108,7 @@ command = "extract"
 inputs = { file = "{steps.1.files[0]}" }
 ```
 
+- A step input may be a list of strings, for a command that declares a `list` input: `inputs = { files = ["a.pdf", "{params.x}"] }`. A flow parameter is still a `string`, `int` or `bool`.
 - `dock flow check <file>` checks it and shows what it would do, starting nothing.
 - `dock flow run [--yes] [--keep] <file> [name=value...]` shows the steps, asks `Run this flow? [y/N/s]` (`s` saves
   it as `<name>.flow.toml` in the current folder first), then runs them. `--yes` skips the question.
