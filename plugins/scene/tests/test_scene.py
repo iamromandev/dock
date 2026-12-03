@@ -101,9 +101,9 @@ def test_model_cannot_change_the_narration(fake, folder):  # bug: model text lea
 
 
 def test_two_bad_answers_fail_and_write_nothing(fake, folder):  # bug: partial file after a failed run (AC3, AC5)
-    gap = model_answer(6, 3)
-    gap["scenes"][1]["first"] += 1
-    ctx = fake([gap], cwd=str(folder), in_dir=str(folder))
+    disorder = model_answer(6, 3)
+    disorder["scenes"][0], disorder["scenes"][1] = disorder["scenes"][1], disorder["scenes"][0]
+    ctx = fake([disorder], cwd=str(folder), in_dir=str(folder))
     with pytest.raises(Failure, match="did not return usable scenes"):
         run({"file": "fox.md"}, ctx)
     assert len(ctx.requests) == 2 and written(folder) == []

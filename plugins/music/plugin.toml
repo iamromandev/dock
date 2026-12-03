@@ -1,0 +1,29 @@
+kit = "plugkit"
+id = "dev.dock.music"
+version = "0.1.0"
+api_version = "2"
+description = "Generate instrumental music from a text prompt with a local MusicGen server, into the current folder"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:write:cwd"]
+env = ["DOCK_MUSIC_URL"]
+
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7865
+start_timeout = 600
+
+[[commands]]
+name = "music"
+summary = "Generate instrumental music (background music, soundtrack) from a text prompt into a WAV file in the current folder: music <prompt> [--seconds 1-90] [--seed N] [-o name.wav]"
+keywords = ["music", "song", "soundtrack", "background music", "melody", "tune"]
+inputs = [
+  { name = "prompt", type = "string", required = true },
+  { name = "seconds", type = "int", flag = "--seconds" },
+  { name = "seed", type = "int", flag = "--seed" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

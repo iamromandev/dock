@@ -12,6 +12,7 @@ UV := uv
 	dm-install dm-check dm-check-ci dm-test dm-clean \
 	brain-install brain-check brain-check-ci brain-test brain-clean \
 	image-install image-check image-check-ci image-test image-clean \
+	music-install music-check music-check-ci music-test music-clean \
 	story-install story-check story-check-ci story-test story-clean \
 	narrate-install narrate-check narrate-check-ci narrate-test narrate-clean \
 	ocr-install ocr-check ocr-check-ci ocr-test ocr-clean ocr-server \
@@ -35,7 +36,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -121,6 +122,22 @@ image-test: # Run the image plugin's tests (a local stand-in server; no Docker o
 
 image-clean: # Remove the image plugin's Python caches
 	$(MOON) run image:clean
+
+## music - delegates to plugins/music/moon.yml
+music-install: # Install the music plugin's dev tools
+	$(MOON) run music:install
+
+music-check: # Lint + typecheck the music plugin (fixes what ruff can)
+	$(MOON) run music:check
+
+music-check-ci: # Lint + typecheck the music plugin without fixing anything. For CI.
+	$(MOON) run music:check-ci
+
+music-test: # Run the music plugin's tests (a local stand-in server; no Docker, GPU or model needed)
+	$(MOON) run music:test
+
+music-clean: # Remove the music plugin's Python caches
+	$(MOON) run music:clean
 
 ## story - delegates to plugins/story/moon.yml
 story-install: # Install the story plugin's dev tools

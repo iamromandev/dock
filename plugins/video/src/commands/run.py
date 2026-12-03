@@ -21,6 +21,9 @@ DEFAULT_IMAGE_URL = "http://host.docker.internal:7860"
 DEFAULT_NARRATE_URL = "http://host.docker.internal:7861"
 SIZES = {"1920x1080": (1920, 1080), "1080x1920": (1080, 1920)}
 DEFAULT_SIZE = "1920x1080"
+QUALITIES = ("fast", "full")
+DEFAULT_QUALITY = "fast"
+MIN_SIDE, MAX_SIDE = 256, 2048  # the image server's range
 VOICES = ("af_heart", "af_bella", "am_michael", "am_fenrir")
 DEFAULT_VOICE = "af_heart"
 MIN_CLIP = 0.5  # seconds: a shorter clip is padded with silence
@@ -114,6 +117,16 @@ def rounded_up(side):
     return -(-side // SIDE_MULTIPLE) * SIDE_MULTIPLE
 
 
+def render_size(size: tuple[int, int], quality: str) -> tuple[int, int]:
+    """The size the pictures are requested at: half of `size` for fast (ffmpeg scales them up), `size` for full,
+    each side rounded up for the image server and kept within its range."""
+    def side(value):
+        if quality == "fast":
+            value = -(-value // 2)
+        return min(MAX_SIDE, max(MIN_SIDE, rounded_up(value)))
+    return side(size[0]), side(size[1])
+
+
 def padded(pcm):
     """The PCM, with silence added when it is shorter than MIN_CLIP."""
     missing = round(MIN_CLIP * narrate.SAMPLE_RATE) - len(pcm) // 2
@@ -129,11 +142,11 @@ def step(done, total, message):
     ui.bar(done * SCENES_SHARE / total, message=message)
 
 
-def make_media(story: Story, work_dir, size, voice, max_seconds, call, image_url, narrate_url) -> list[float]:
+def make_media(story: Story, work_dir, render, voice, max_seconds, call, image_url, narrate_url) -> list[float]:
     """Runs in a thread: for each scene the narration first, then (when the total is still within the limit) the
     picture. Writes NN.wav and NN.png in `work_dir` and returns each clip's length in seconds."""
     total = len(story.scenes)
-    width, height = rounded_up(size[0]), rounded_up(size[1])
+    width, height = render
     durations: list[float] = []
     seed = None
     for number, scene in enumerate(story.scenes, 1):
@@ -212,6 +225,7 @@ def checked_run(inputs, ctx):
         raise Failure("output must be a string", -32602)
     voice = option(inputs, "voice", VOICES, DEFAULT_VOICE)
     size_name = option(inputs, "size", SIZES, DEFAULT_SIZE)
+    quality = option(inputs, "quality", QUALITIES, DEFAULT_QUALITY)
     image_url = (os.environ.get("DOCK_IMAGE_URL") or DEFAULT_IMAGE_URL).rstrip("/")
     narrate_url = (os.environ.get("DOCK_NARRATE_URL") or DEFAULT_NARRATE_URL).rstrip("/")
     net.check_url(image_url, "DOCK_IMAGE_URL")
@@ -236,7 +250,7 @@ def checked_run(inputs, ctx):
     part = None
     try:
         durations = cancel.run_worker(
-            make_media, (story, work_dir, size, voice, max_seconds, ctx.call, image_url, narrate_url), ctx.call, "video")
+            make_media, (story, work_dir, render_size(size, quality), voice, max_seconds, ctx.call, image_url, narrate_url), ctx.call, "video")
         try:
             files.Outputs.check([target])
         except Failure:

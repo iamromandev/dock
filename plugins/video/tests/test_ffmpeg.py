@@ -57,7 +57,7 @@ def test_three_scenes_make_an_mp4_with_the_planned_streams_timing_and_cues(tmp_p
 
 
 def test_portrait_size_is_rounded_up_for_the_server_then_cropped_horizontally(tmp_path, monkeypatch, servers):
-    # catches: a portrait frame that is the wrong size (192 wide) or squashed, or a wrong duration
+    # catches: a portrait frame that is the wrong size (256 wide) or squashed, or a wrong duration
     cwd, inn = tmp_path / "out", tmp_path / "in"
     cwd.mkdir()
     inn.mkdir()
@@ -68,8 +68,8 @@ def test_portrait_size_is_rounded_up_for_the_server_then_cropped_horizontally(tm
     monkeypatch.setattr(video, "SIZES", {"180x320": (180, 320)})
     story = {"version": 1, "source": "f.md", "scenes": [{"narration": "One.", "image_prompt": "p"}]}
     (inn / "f.scenes.json").write_text(json.dumps(story))
-    video.run({"file": "f.scenes.json", "size": "180x320"}, Context(str(cwd), str(inn), None, cancel.Call()))
-    assert (image.requests[0]["body"]["width"], image.requests[0]["body"]["height"]) == (192, 320)
+    video.run({"file": "f.scenes.json", "size": "180x320", "quality": "full"}, Context(str(cwd), str(inn), None, cancel.Call()))
+    assert (image.requests[0]["body"]["width"], image.requests[0]["body"]["height"]) == (256, 320)
     info = probe(cwd / "f.mp4", "-show_streams", "-show_format")
     kinds = {s["codec_type"]: s for s in info["streams"]}
     assert (kinds["video"]["width"], kinds["video"]["height"]) == (180, 320)

@@ -125,7 +125,7 @@ are all installed are offered to `dock do`. A template's description and keyword
 
 ## Not yet on the kit
 
-transcribe, summarize, translate, llm, story, image, narrate, ocr, radio, extract, convert, web, pdf, scene and video are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
+transcribe, summarize, translate, llm, story, image, music, narrate, ocr, radio, extract, convert, web, pdf, scene and video are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
 
 ## Kit renamed
 

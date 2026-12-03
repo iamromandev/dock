@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.scene"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Turn a story into a JSON scene file (style, characters, narrated scenes with image prompts) with a local Ollama model"
 

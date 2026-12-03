@@ -20,8 +20,9 @@ def test_bad_then_good_asks_twice_and_returns_the_good_answer(fake):  # bug: no 
 
 
 def test_wrong_coverage_counts_as_bad(fake):  # bug: the retry only covers bad JSON, not bad ranges
-    gap = {**GOOD, "scenes": [{"first": 1, "last": 2, "characters": [], "description": "x"}]}
-    ctx = fake([gap, GOOD])
+    disorder = {**GOOD, "scenes": [{"first": 1, "last": 2, "characters": [], "description": "x"},
+                                   {"first": 1, "last": 1, "characters": [], "description": "y"}]}
+    ctx = fake([disorder, GOOD])
     assert model.ask(ctx, NUMBERED, 1, 3) == GOOD
 
 

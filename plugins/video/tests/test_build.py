@@ -40,7 +40,7 @@ def test_ffmpeg_args_use_our_files_only_and_the_planned_encoding():
     assert args[-1] == "/o/.x.mp4.part"
     joined = " ".join(args)
     for part in ("-map 0:v", "-map 1:a", "-map 2:s", "-c:v libx264", "-c:a aac", "-c:s mov_text",
-                 "-movflags +faststart", "-shortest", "-f mp4", "scale=1920:1080", "crop=1920:1080", "fps=30",
+                 "-movflags +faststart", "-shortest", "-f mp4", "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos", "crop=1920:1080", "fps=30",
                  "format=yuv420p", "-progress pipe:1"):
         assert part in joined, part
     assert args.count("-i") == 3
