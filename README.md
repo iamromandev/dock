@@ -38,6 +38,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ transcribe/  turns speech in an audio or video file into text and subtitles with a local Whisper server (moon project `transcribe`)
 │  │  └─ server/   the host-side Whisper (mlx-whisper) server the plugin calls; Apple Silicon only
 │  ├─ summarize/   summarizes a text, Markdown or subtitle file with a local Ollama model (moon project `summarize`)
+│  ├─ scene/       turns a story into a checked JSON scene file (style, characters, narrated scenes with image prompts) with a local Ollama model (moon project `scene`)
 │  ├─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
 │  └─ llm/         the only plugin that talks to Ollama: one chat call that story, brain, summarize and translate reach through the host's `llm.chat` (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
@@ -79,6 +80,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make pdf-install`, `pdf-check`, `pdf-check-ci`, `pdf-test`, `pdf-clean` | The same for the pdf plugin (its tests generate their PDFs with pikepdf, no Docker needed) |
 | `make transcribe-install`, `transcribe-check`, `transcribe-check-ci`, `transcribe-test`, `transcribe-clean` | The same for the transcribe plugin (its tests need no Docker, model or ffmpeg) |
 | `make summarize-install`, `summarize-check`, `summarize-check-ci`, `summarize-test`, `summarize-clean` | The same for the summarize plugin (its tests need no Docker or model) |
+| `make scene-install`, `scene-check`, `scene-check-ci`, `scene-test`, `scene-clean` | The same for the scene plugin (its tests need no Docker or model) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
 | `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
 | `make plugkit-install`, `plugkit-check`, `plugkit-check-ci`, `plugkit-test`, `plugkit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |

@@ -22,6 +22,7 @@ UV := uv
 	pdf-install pdf-check pdf-check-ci pdf-test pdf-clean \
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
+	scene-install scene-check scene-check-ci scene-test scene-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
@@ -33,7 +34,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -288,6 +289,22 @@ summarize-test: # Run the summarize plugin's tests (the test driver answers llm.
 
 summarize-clean: # Remove the summarize plugin's Python caches
 	$(MOON) run summarize:clean
+
+## scene - delegates to plugins/scene/moon.yml
+scene-install: # Install the scene plugin's dev tools
+	$(MOON) run scene:install
+
+scene-check: # Lint + typecheck the scene plugin (fixes what ruff can)
+	$(MOON) run scene:check
+
+scene-check-ci: # Lint + typecheck the scene plugin without fixing anything. For CI.
+	$(MOON) run scene:check-ci
+
+scene-test: # Run the scene plugin's tests (the tests answer llm.chat with a fake model; no Docker, GPU or llm plugin needed)
+	$(MOON) run scene:test
+
+scene-clean: # Remove the scene plugin's Python caches
+	$(MOON) run scene:clean
 
 ## translate - delegates to plugins/translate/moon.yml
 translate-install: # Install the translate plugin's dev tools

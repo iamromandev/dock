@@ -1,0 +1,22 @@
+kit = "plugkit"
+id = "dev.dock.scene"
+version = "0.1.0"
+api_version = "2"
+description = "Turn a story into a JSON scene file (style, characters, narrated scenes with image prompts) with a local Ollama model"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_SCENE_MAX_BYTES"]
+
+[[commands]]
+name = "scene"
+summary = "Split a .md or .txt story into scenes (JSON file in the current folder): scene <file> [--scenes N] [-o name.json]"
+keywords = ["scene", "scenes", "storyboard", "story to video", "split story", "image prompts"]
+inputs = [
+  { name = "file", type = "string", required = true },
+  { name = "scenes", type = "int", flag = "--scenes" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

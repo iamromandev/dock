@@ -99,7 +99,7 @@ A plain `docker build plugins/<name>` no longer works, because the folder has no
 
 ## Not yet on the kit
 
-transcribe, summarize, translate, llm, story, image, narrate, ocr, radio, extract, convert, web and pdf are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
+transcribe, summarize, translate, llm, story, image, narrate, ocr, radio, extract, convert, web, pdf and scene are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
 
 ## Kit renamed
 
