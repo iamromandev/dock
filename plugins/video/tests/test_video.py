@@ -181,7 +181,7 @@ def test_total_length_limit_stops_before_the_next_picture(env, monkeypatch):
     # catches: checking the limit after all pictures are made, or requesting a picture before the check (R10, AC5)
     monkeypatch.setenv("DOCK_VIDEO_MAX_SECONDS", "2")
     env.narrate.seconds = [1.5]
-    with pytest.raises(Failure, match=r"scene 2: .*DOCK_VIDEO_MAX_SECONDS=2"):
+    with pytest.raises(Failure, match=r"scene 2: .*over the limit of 2s"):
         env.run()
     assert [r["body"]["prompt"] for r in env.image.requests] == ["picture 1"]
     assert len(env.narrate.requests) == 2
@@ -275,12 +275,31 @@ def test_cancel_during_ffmpeg_stops_it_and_leaves_no_file(env, monkeypatch):
     assert env.ctx.call.procs[0].poll() is not None
 
 
+@pytest.mark.parametrize("env_value, flag", [(None, 2), ("2", 500)])
+def test_max_seconds_flag_lowers_the_limit_but_never_raises_it(env, monkeypatch, env_value, flag):
+    # catches: the flag ignored, or a flag above DOCK_VIDEO_MAX_SECONDS raising the cap
+    if env_value:
+        monkeypatch.setenv("DOCK_VIDEO_MAX_SECONDS", env_value)
+    env.narrate.seconds = [1.5]
+    with pytest.raises(Failure, match=r"scene 2: .*over the limit of 2s"):
+        env.run(max_seconds=flag)
+
+
+@pytest.mark.parametrize("bad", [0, -1, "x", True])
+def test_max_seconds_flag_must_be_a_positive_integer(env, bad):
+    # catches: zero, negative, text or a bool accepted as a limit
+    with pytest.raises(Failure, match="--max-seconds must be a positive integer") as e:
+        env.run(max_seconds=bad)
+    assert e.value.code == -32602
+    assert env.requests() == 0
+
+
 def test_one_long_scene_stops_fetching_pieces_once_over_the_limit(env, monkeypatch):
     # catches: the limit checked only after all ~50 pieces of a scene were fetched and held
     monkeypatch.setenv("DOCK_VIDEO_MAX_SECONDS", "2")
     env.narrate.seconds = [1.5]
     sentence = "word " * 70 + "end."
-    with pytest.raises(Failure, match=r"scene 1: .*DOCK_VIDEO_MAX_SECONDS=2"):
+    with pytest.raises(Failure, match=r"scene 1: .*over the limit of 2s"):
         env.run(env.scene_file(narrations=(" ".join([sentence] * 6),)))
     assert len(env.narrate.requests) == 2
     assert env.image.requests == []

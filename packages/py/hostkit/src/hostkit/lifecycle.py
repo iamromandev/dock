@@ -15,10 +15,11 @@ from collections.abc import Callable
 from hostkit import API_VERSION, __version__, isolation, server
 from hostkit.broker import LlmBroker
 from hostkit.inputs import parse_for
-from hostkit.manifest import Manifest
+from hostkit.manifest import Manifest, ManifestError
 from hostkit.process import CANCELLED, Cancelled, Hub, PluginError, PluginProcess
 from hostkit.store import Store
 from hostkit.ui import UI
+from hostkit.uimsg import sanitize
 
 INIT_TIMEOUT = 10
 SESSION_WORK_DIR = object()  # Session.start's default: the session's own work folder
@@ -267,13 +268,32 @@ class Session:
             if proc is not None and not proc.alive():
                 self.stop_proc(proc)
                 proc = None
+            def on_start(record):
+                self.started_servers.add(server.identity(record))
+
+            try:  # on every invoke (a server may have died since): the granted servers it calls, then its own
+                for pid in manifest.uses_servers:
+                    shown = sanitize(pid)
+                    try:
+                        dep = self.store.get(pid)
+                    except ManifestError as e:
+                        if pid not in self.store.index():
+                            ui.warn(f"needs {shown}; install it with: dock plugin install {shown}")
+                        else:
+                            ui.warn(sanitize(str(e)))
+                        return {"exit_code": 1}
+                    if dep.server is None:
+                        ui.warn(f"{shown} has no server")
+                        return {"exit_code": 1}
+                    if not self.store.server_granted(dep):
+                        ui.warn(f"{shown}'s server is not approved; reinstall it: dock plugin install {shown}")
+                        return {"exit_code": 1}
+                    server.ensure(self.store, dep, ui.warn, lambda: self.cancelled, on_start=on_start)
+                server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled, on_start=on_start)
+            except server.ServerError as e:
+                ui.warn(str(e))
+                return {"exit_code": 1}
             if proc is None:
-                try:  # a granted [server] is checked, and started if down, before the plugin starts
-                    server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled,
-                                  on_start=lambda record: self.started_servers.add(server.identity(record)))
-                except server.ServerError as e:
-                    ui.warn(str(e))
-                    return {"exit_code": 1}
                 proc = self.start(manifest, ui)
                 self.commands[manifest.id] = proc
 

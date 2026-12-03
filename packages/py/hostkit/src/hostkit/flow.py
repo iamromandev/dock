@@ -24,7 +24,8 @@ MAX_STEPS = 16
 REF = re.compile(r"\{(params\.\w+|work|steps\.\d+\.\w+(?:\[\d+\])?)\}")
 _LOOKS_LIKE_REF = re.compile(r"\{(?:params|work|steps)\b[^{}]*\}")
 _NAME = re.compile(r"\w+")
-_TOP = {"params", "steps"}
+_TOP = {"params", "steps", "template"}
+_TEMPLATE_KEYS = {"description", "keywords"}
 _STEP_KEYS = {"plugin", "command", "inputs", "label"}
 _PARAM_KEYS = {"type", "required"}
 
@@ -50,6 +51,7 @@ class Step:
 class Flow:
     params: dict[str, dict]  # name -> {"type": ..., "required": ...}
     steps: tuple[Step, ...]
+    template: dict | None = None  # {"description": str, "keywords": tuple[str, ...]} for a flow template
 
 
 # loading -------------------------------------------------------------------------
@@ -81,6 +83,19 @@ def _step(n: int, raw) -> Step:
     return Step(raw["plugin"], raw["command"], dict(inputs), label)
 
 
+def _template(raw) -> dict:
+    if not isinstance(raw, dict):
+        raise FlowError(None, "template must be a table")
+    _unknown("template: ", raw, _TEMPLATE_KEYS, None)
+    desc = raw.get("description")
+    if not isinstance(desc, str) or not desc:
+        raise FlowError(None, "template: description must be a non-empty string")
+    keywords = raw.get("keywords", [])
+    if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
+        raise FlowError(None, "template: keywords must be a list of strings")
+    return {"description": desc, "keywords": tuple(keywords)}
+
+
 def from_json(obj) -> Flow:
     """A Flow from parsed JSON/TOML; strict: raises FlowError for anything unexpected."""
     if not isinstance(obj, dict):
@@ -107,7 +122,8 @@ def from_json(obj) -> Flow:
         raise FlowError(None, "a flow needs at least one step")
     if len(raw_steps) > MAX_STEPS:
         raise FlowError(None, f"a flow has at most {MAX_STEPS} steps, got {len(raw_steps)}")
-    return Flow(params, tuple(_step(i, s) for i, s in enumerate(raw_steps, 1)))
+    template = _template(obj["template"]) if "template" in obj else None
+    return Flow(params, tuple(_step(i, s) for i, s in enumerate(raw_steps, 1)), template)
 
 
 def load_toml(path: Path) -> Flow:
@@ -142,6 +158,9 @@ def _v(value) -> str:
 def to_toml(f: Flow) -> str:
     """The flow as TOML text that load_toml reads back to an equal Flow."""
     out: list[str] = []
+    if f.template is not None:
+        out += ["[template]", f"description = {_q(f.template['description'])}",
+                f"keywords = {_v(list(f.template['keywords']))}", ""]
     for name, p in f.params.items():
         out += [f"[params.{_q(name)}]", f"type = {_q(p['type'])}", f"required = {_v(p['required'])}", ""]
     for s in f.steps:
@@ -243,14 +262,49 @@ def _what(s: Step) -> str:
     return f"{s.plugin} {s.command}" + (f" ({s.label})" if s.label is not None else "")
 
 
-def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset()) -> list[str]:
+def _show_params(value, params: dict):
+    """`value` with the {params.x} references that `params` has a value for filled in; other references stay."""
+    if isinstance(value, list):
+        return [_show_params(v, params) for v in value]
+    if not isinstance(value, str):
+        return value
+
+    def sub(m: re.Match) -> str:
+        ref = m.group(1)
+        return str(params[ref[7:]]) if ref.startswith("params.") and ref[7:] in params else m.group(0)
+
+    return REF.sub(sub, value)
+
+
+def bind(f: Flow, params: dict) -> Flow:
+    """A plain flow with the values in `params` put into the step inputs ({params.x} only) and those params and
+    the [template] table dropped, so it runs without params. A value that is exactly one reference keeps its type."""
+    def put(value):
+        if isinstance(value, list):
+            return [put(v) for v in value]
+        if not isinstance(value, str):
+            return value
+        whole = REF.fullmatch(value)
+        if whole and whole.group(1).startswith("params.") and whole.group(1)[7:] in params:
+            return params[whole.group(1)[7:]]
+        return _show_params(value, params)
+
+    steps = tuple(replace(s, inputs={k: put(v) for k, v in s.inputs.items()}) for s in f.steps)
+    return Flow({n: p for n, p in f.params.items() if n not in params}, steps)
+
+
+def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(),
+           params: dict | None = None) -> list[str]:
     """What the flow will do, one line per step, then what each plugin may do; safe to print.
+
+    With `params`, {params.x} in the inputs is shown as its value; {work} and {steps...} stay as written.
 
     Plugins in `not_installed` are marked as such in the Permissions block (their manifest is still read)."""
     lines = []
     for n, s in enumerate(f.steps, 1):
+        shown = {k: _show_params(v, params) for k, v in s.inputs.items()} if params else s.inputs
         args = " ".join(f"{_s(k)}={_s(shlex.join(str(i) for i in v) if isinstance(v, list) else v)}"
-                        for k, v in s.inputs.items())
+                        for k, v in shown.items())
         lines.append(f"{n}. {_s(_what(s))}" + (f" {args}" if args else ""))
     lines += ["", "Permissions:"]
     for pid in dict.fromkeys(s.plugin for s in f.steps):

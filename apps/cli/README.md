@@ -186,6 +186,15 @@ routes or runs: install the plugins you need first with `dock plugin install`. I
 is not installed, dock prints `dock plugin install <id>` for it and exits 1 before showing the flow. `dock flow run`
 and `dock flow check` do the same. Only `dock plugin install` and `dock plugin update` read the catalog to add plugins.
 
+#### Flow templates
+
+`dock flow run <name> [param=value...]` and `dock flow check <name>` also take the name of a template: a flow file with
+a `[template]` table (`description`, optional `keywords`). A file in the current folder with that name wins over a
+template. Built-in templates live in the checkout's `templates/` folder; yours go in `~/.dock/templates/<name>.toml`
+(`$DOCK_HOME/templates`) and win on the same name. `dock flow list` prints each template, its params and whether
+it is `available` or which plugins are `missing`. `dock do` offers the available templates to the brain, which may answer
+with one and its params instead of planning steps. Run, check, render and approval are the same as for any flow.
+
 A command may list `keywords` in its `[[commands]]` entry (a list of non-empty strings) so people can find it:
 
 ```toml
@@ -324,6 +333,8 @@ command, says `starting <name> server… (log: <path>)`, and waits up to `start_
 goes to `~/.dock/logs/<plugin id>-server.log`. A server that exits, never answers, or finds the port taken by
 something else is an error that names the log. What dock started is recorded in `~/.dock/servers.json` (id, pid,
 process group, port, start time); a record whose process is gone is dropped.
+
+**Servers of other plugins.** A plugin that calls another plugin's server lists that plugin's id in `uses_servers` in its `plugin.toml`. dock then checks and starts those granted servers, in order, before the plugin runs; it asks for no new grant. If one is not installed, has no server, or was never approved, the run exits 1 and says to run `dock plugin install <id>`.
 
 **Stopping.** `dock <command>` from outside the shell leaves the server it started running, so the next command is
 fast; stop it with `dock server stop <id>`. The shell stops what it started when it ends (see "Interactive shell").

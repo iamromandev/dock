@@ -137,7 +137,7 @@ class InvokeInputs(unittest.TestCase):
 
     def session_with(self, result):
         session = Session(Store(Path(tempfile.mkdtemp(prefix="dock-seams-inputs-"))), lambda _id: RecordingUI("p", []))
-        manifest = mock.Mock(id="p", permissions=[])
+        manifest = mock.Mock(id="p", permissions=[], uses_servers=())
         proc = self.FakeProc(result)
         session.commands["p"] = proc
         return session, manifest, proc
@@ -204,6 +204,91 @@ class InvokeInputs(unittest.TestCase):
         self.assertEqual(result, {"exit_code": 1})
         self.start.assert_not_called()
         self.assertIn(("p", "warn", "dock: no server"), session.events)
+
+
+    def with_deps(self, deps, **manifest_kw):
+        session, manifest = self.session_to_start(uses_servers=("d1", "d2"), **manifest_kw)
+        session.store = mock.Mock()
+        session.store.get.side_effect = lambda pid: deps[pid]
+        return session, manifest
+
+    def test_used_servers_are_ensured_in_order_before_the_own_server(self):
+        # bug: a plugin starts before the servers it calls, or they start in the wrong order
+        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        session, manifest = self.with_deps({"d1": d1, "d2": d2})
+        with mock.patch.object(server, "ensure") as ensure:
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 0})
+        self.assertEqual([c.args[1] for c in ensure.call_args_list], [d1, d2, manifest])
+
+    def test_missing_or_ungranted_dependency_is_exit_1_and_the_plugin_is_not_started(self):
+        # bug: the plugin starts although a server it needs is not installed or not approved
+        from hostkit.manifest import ManifestError
+        cases = (
+            ("missing", ManifestError("d1 is not installed"), True, "needs d1; install it with: dock plugin install d1"),
+            ("broken", ManifestError("d1: bad manifest"), True, "d1: bad manifest"),
+            ("no server", mock.Mock(server=None), True, "d1 has no server"),
+            ("ungranted", mock.Mock(server=object()), False, "d1's server is not approved; reinstall it: dock plugin install d1"),
+        )
+        for name, dep, granted, message in cases:
+            with self.subTest(name):
+                session, manifest = self.session_to_start(uses_servers=("d1",))
+                session.store = mock.Mock()
+                session.store.server_granted.return_value = granted
+                session.store.index.return_value = {} if name == "missing" else {"d1": {}}
+                if isinstance(dep, Exception):
+                    session.store.get.side_effect = dep
+                else:
+                    session.store.get.return_value = dep
+                with mock.patch.object(server, "ensure") as ensure:
+                    result = session.invoke_inputs(manifest, "go", {})
+                self.assertEqual(result, {"exit_code": 1})
+                ensure.assert_not_called()
+                self.start.assert_not_called()
+                self.assertIn(("p", "warn", message), session.events)
+
+    def test_a_reused_live_process_still_gets_its_servers_ensured(self):
+        # bug: a dep or own server that died after the first run is not restarted while the plugin process lives
+        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        session, manifest = self.with_deps({"d1": d1, "d2": d2})
+        session.commands["p"] = self.FakeProc({"exit_code": 0})
+        with mock.patch.object(server, "ensure") as ensure:
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 0})
+        self.assertEqual([c.args[1] for c in ensure.call_args_list], [d1, d2, manifest])
+        self.start.assert_not_called()
+
+    def test_a_dependency_server_error_is_exit_1_and_the_plugin_is_not_started(self):
+        # bug: the plugin runs although a server it calls failed to start
+        session, manifest = self.with_deps({"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())})
+        with mock.patch.object(server, "ensure", side_effect=server.ServerError("no d1 server")) as ensure:
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 1})
+        self.assertEqual(ensure.call_count, 1)
+        self.start.assert_not_called()
+        self.assertIn(("p", "warn", "no d1 server"), session.events)
+
+    def test_a_dependency_server_started_is_remembered(self):
+        # bug: a dep server started by this session is not recorded, so it is never stopped
+        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        session, manifest = self.with_deps({"d1": d1, "d2": d2})
+        record = {"id": "d1", "pid": 7, "lstart": "Mon Jan  1 00:00:00 2026"}
+
+        def started(store, m, notice, cancelled, on_start=None):
+            if m is d1:
+                on_start(record)
+
+        with mock.patch.object(server, "ensure", side_effect=started):
+            session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(session.started_servers, {("d1", 7, "Mon Jan  1 00:00:00 2026")})
+
+    def test_interrupt_during_a_dependency_ensure_stops_before_the_plugin_starts(self):
+        # bug: Ctrl-C while a dep server starts still launches the plugin
+        session, manifest = self.with_deps({"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())})
+        with mock.patch.object(server, "ensure", side_effect=KeyboardInterrupt):
+            result = session.invoke_inputs(manifest, "go", {})
+        self.assertEqual(result, {"exit_code": 130})
+        self.start.assert_not_called()
 
 
 class InvokeBracketsTheUI(unittest.TestCase):

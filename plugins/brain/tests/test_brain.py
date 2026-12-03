@@ -118,7 +118,8 @@ class Brain(unittest.TestCase):
         answer, _ = self.invoke(m)
         self.assertEqual(answer["result"], {"exit_code": 0, "outputs": {}, "flow": FLOW})
         [req] = m.requests
-        self.assertIn("steps", req["format"]["properties"])
+        self.assertIn("steps", req["format"]["oneOf"][0]["properties"])
+        self.assertEqual(req["format"]["oneOf"][1]["required"], ["template"])
         self.assertEqual(req["text"], "get x")
         self.assertIn("dev.dock.dm", req["system"])
 
@@ -138,6 +139,25 @@ class Brain(unittest.TestCase):
         self.assertIn("current folder", system)
         self.assertNotIn("must go into {work}", system)
         self.assertIn("Do not add steps", system)
+
+    def test_a_template_answer_is_passed_through_and_the_prompt_has_the_template_rule(self):
+        # catches: a template answer dropped or rewrapped, the rule missing so the model never picks a template
+        answer = {"template": "reel", "params": {"topic": "baby story"}}
+        m = self.llm(ok(json.dumps(answer)))
+        got, _ = self.invoke(m)
+        self.assertEqual(got["result"], {"exit_code": 0, "outputs": {}, "flow": answer})
+        self.assertIn('"templates"', m.requests[0]["system"])
+        self.assertIn('{"template": "<name>", "params"', m.requests[0]["system"])
+        self.assertIn("every required param", m.requests[0]["system"])
+
+    def test_a_malformed_template_answer_gives_no_flow(self):
+        # catches: a template answer that is not {template: str, params?: object} reaching dock
+        for bad in ({"template": 5}, {"template": "reel", "params": "x"}, {"template": ""}, {"template": "r", "steps": []}):
+            with self.subTest(bad=bad):
+                answer, notes = self.invoke(self.llm(ok(json.dumps(bad))))
+                self.assertEqual(answer["result"], {"exit_code": 1})
+                self.assertIn("template", self.said(notes))
+                self.msgs.clear()
 
     def test_a_failed_model_call_gives_no_flow_and_logs_the_llm_message(self):
         answer, notes = self.invoke(self.llm(refusal("cannot reach Ollama at http://x")))
