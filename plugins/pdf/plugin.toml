@@ -1,0 +1,25 @@
+kit = "plugkit"
+id = "dev.dock.pdf"
+version = "0.1.0"
+api_version = "2"
+description = "Inspect, merge, split, rotate, compress, encrypt and decrypt PDF files, extract pages, and make a PDF from images"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+env = ["DOCK_PDF_MAX_BYTES", "DOCK_PDF_MAX_PAGES"]
+
+[[commands]]
+name = "pdf"
+summary = "Work with PDF files from the in folder. Actions: info (size, pages, metadata), merge (combine PDFs), split (one file per page or per N pages), pages (extract a page range), rotate, compress (shrink scanned PDFs), decrypt, encrypt (asks for the password), images (make a PDF from pictures): pdf info <file> | pdf merge <file>… | pdf split <file> [--every N] | pdf pages <file> <range, e.g. 1-3,5> | pdf rotate <file> <90|180|270> [--pages range] | pdf compress <file> [--quality low|medium|high] | pdf decrypt <file> | pdf encrypt <file> | pdf images <image>… [-o name]"
+keywords = ["pdf", "merge", "split", "pages", "rotate", "compress", "combine", "decrypt", "encrypt", "password"]
+inputs = [
+  { name = "action", type = "string", required = true },
+  { name = "files", type = "list", required = true },
+  { name = "every", type = "int", flag = "--every" },
+  { name = "pages", type = "string", flag = "--pages" },
+  { name = "quality", type = "string", flag = "--quality" },
+  { name = "out", type = "string", flag = "--out", short = "-o" },
+]

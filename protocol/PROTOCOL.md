@@ -265,11 +265,18 @@ inputs = [
 | Key        | Required | Meaning |
 |------------|----------|---------|
 | `name`     | yes      | Key in `inputs`. Unique within the command. |
-| `type`     | yes      | `string`, `int` (base-10 integer) or `bool`. |
+| `type`     | yes      | `string`, `int` (base-10 integer), `bool` or `list` (a list of strings; see below). |
 | `required` | no       | Default `false`. Cannot be combined with `default`; not allowed for `bool`. |
 | `default`  | no       | Value used when not given; must match `type`. Not allowed for `bool` (a `bool` is `false` unless its flag is given). |
 | `flag`     | no       | `--long` form. An input without `flag` is positional (not allowed for `bool`). |
 | `short`    | no       | `-x` form (one character, no bundling); needs `flag`. |
+
+A `list` input collects the rest of the positionals. It has no `flag` or `short`, must be the
+last positional, and may appear at most once per command; it has no `default` and is `[]` when
+not given. A required list needs at least one item. The earlier positionals each take one word and
+the list takes every word after them, including everything after `--`, so `merge -o x a b` and
+`merge a -o x b` both give `["a", "b"]`. In `inputs` it is a JSON array of strings. In a flow step it
+is an array of strings whose items may each be a reference (`{steps.N.x}`, `{params.x}`).
 
 Other keys in an input table are ignored, so newer manifests that add keys
 still load on this host.

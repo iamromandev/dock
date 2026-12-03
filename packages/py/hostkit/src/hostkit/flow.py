@@ -8,9 +8,10 @@ Nothing here starts a process: the caller passes in a StepRunner.
 from __future__ import annotations
 
 import re
+import shlex
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -69,8 +70,11 @@ def _step(n: int, raw) -> Step:
     if not isinstance(inputs, dict):
         raise FlowError(n, "inputs must be a table")
     for k, v in inputs.items():
-        if not isinstance(v, (str, int, bool)):
-            raise FlowError(n, f"input '{k}' must be a string, integer or boolean")
+        if isinstance(v, list):
+            if not all(isinstance(i, str) for i in v):
+                raise FlowError(n, f"input '{k}' must be a list of strings")
+        elif not isinstance(v, (str, int, bool)):
+            raise FlowError(n, f"input '{k}' must be a string, integer, boolean or list of strings")
     label = raw.get("label")
     if label is not None and not isinstance(label, str):
         raise FlowError(n, "'label' must be a string")
@@ -128,6 +132,8 @@ def _q(text: str) -> str:
 
 
 def _v(value) -> str:
+    if isinstance(value, list):
+        return "[" + ", ".join(_q(i) for i in value) + "]"
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value) if isinstance(value, int) else _q(value)
@@ -148,21 +154,26 @@ def to_toml(f: Flow) -> str:
 
 
 # checking ------------------------------------------------------------------------
+def _items(value) -> list:
+    """The strings to look at in an input value: its items for a list, else the value itself."""
+    return value if isinstance(value, list) else [value]
+
+
 def _refs(value) -> list[str]:
-    return REF.findall(value) if isinstance(value, str) else []
+    return [r for v in _items(value) if isinstance(v, str) for r in REF.findall(v)]
 
 
 def _is_ref_valued(value) -> bool:
-    return isinstance(value, str) and (bool(REF.search(value)) or bool(_LOOKS_LIKE_REF.search(value)))
+    return any(isinstance(v, str) and (bool(REF.search(v)) or bool(_LOOKS_LIKE_REF.search(v))) for v in _items(value))
 
 
 def _check_refs(n: int, key: str, value, flow: Flow) -> list[FlowError]:
     errs: list[FlowError] = []
-    if not isinstance(value, str):
-        return errs
-    for token in _LOOKS_LIKE_REF.findall(value):
-        if not REF.fullmatch(token):
-            errs.append(FlowError(n, f"input '{key}': malformed reference {token}"))
+    for item in _items(value):
+        if isinstance(item, str):
+            for token in _LOOKS_LIKE_REF.findall(item):
+                if not REF.fullmatch(token):
+                    errs.append(FlowError(n, f"input '{key}': malformed reference {token}"))
     for ref in _refs(value):
         if ref.startswith("params."):
             if ref[7:] not in flow.params:
@@ -206,6 +217,14 @@ def check(f: Flow, store, params: dict | None = None) -> list[FlowError]:
         names = {sp.name for sp in cmd.inputs}
         for k in sorted(deferred - names):
             errs.append(FlowError(n, f"unknown input '{k}'"))
+        for k in sorted(deferred & names):
+            if isinstance(s.inputs[k], list):  # a list with references: its literal items are checkable now
+                spec = next(sp for sp in cmd.inputs if sp.name == k)
+                literal_items = [i for i in s.inputs[k] if not _is_ref_valued(i)]
+                try:
+                    check_values([replace(spec, required=False)], {k: literal_items})
+                except UsageError as e:
+                    errs.append(FlowError(n, str(e)))
         literal = {k: v for k, v in s.inputs.items() if k not in deferred}
         try:
             check_values([sp for sp in cmd.inputs if sp.name not in deferred], literal)
@@ -230,7 +249,8 @@ def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(
     Plugins in `not_installed` are marked as such in the Permissions block (their manifest is still read)."""
     lines = []
     for n, s in enumerate(f.steps, 1):
-        args = " ".join(f"{_s(k)}={_s(v)}" for k, v in s.inputs.items())
+        args = " ".join(f"{_s(k)}={_s(shlex.join(str(i) for i in v) if isinstance(v, list) else v)}"
+                        for k, v in s.inputs.items())
         lines.append(f"{n}. {_s(_what(s))}" + (f" {args}" if args else ""))
     lines += ["", "Permissions:"]
     for pid in dict.fromkeys(s.plugin for s in f.steps):

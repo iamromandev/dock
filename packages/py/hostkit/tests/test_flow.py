@@ -55,10 +55,11 @@ class FakeStore:
 def make_store(home=None):
     dm = Command("dm", "", [InputSpec("url", "string", True), InputSpec("dir", "string")])
     unzip = Command("unzip", "", [InputSpec("file", "string", True), InputSpec("count", "int")])
+    pack = Command("pack", "", [InputSpec("name", "string", True), InputSpec("files", "list", True)])
     free = Command("free")  # inputs undeclared
     return FakeStore(
         manifest("dev.dock.dm", [dm, free], ["network"], ["TOKEN"]),
-        manifest("dev.dock.unzip", [unzip]),
+        manifest("dev.dock.unzip", [unzip, pack]),
         home=home,
     )
 
@@ -117,6 +118,59 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any(s == 6 and "step 6" in r for s, r in got))
         self.assertTrue(any(s == 7 and "params.nope" in r for s, r in got))
         self.assertTrue(any(s == 8 and "unknown input 'bogus'" in r for s, r in got))
+
+
+class ListInputTests(unittest.TestCase):
+    PARAMS = {"a": {"type": "string", "required": True}}
+
+    def errors(self, files, params=None):
+        step = Step("dev.dock.unzip", "pack", {"name": "n", "files": files})
+        return [e.reason for e in flow.check(Flow(self.PARAMS, (Step("dev.dock.dm", "dm", {"url": "u"}), step)),
+                                              make_store(), params)]
+
+    def test_literal_and_reference_items_are_checked_per_item(self):
+        self.assertEqual(self.errors(["a.pdf", "{params.a}", "{steps.1.files[0]}"]), [])
+        errs = self.errors(["a.pdf", "{params.zz}", "{steps.2.files}", "{params.a x}", "{steps.x}"])
+        self.assertEqual(len(errs), 4, errs)
+        self.assertTrue(any("params.zz" in e for e in errs))
+        self.assertTrue(any("must refer to an earlier step" in e for e in errs))
+        self.assertTrue(any("malformed reference {params.a x}" in e for e in errs))
+        self.assertTrue(any("malformed reference {steps.x}" in e for e in errs))
+        self.assertIn("input 'files' must be a list of strings, got 'a.pdf'", self.errors("a.pdf"))
+        self.assertTrue(any("must be a list of strings" in e for e in self.errors(["a", 3])))
+        self.assertTrue(any("{params.a} has no value" in e for e in self.errors(["{params.a}"], params={})))
+
+    def test_a_non_string_literal_next_to_references_is_reported_at_check_time(self):
+        # catches: a list with any reference is deferred whole, so a literal 3 in it is found only at run time
+        errs = self.errors(["{params.a}", 3])
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("input 'files' must be a list of strings", errs[0])
+        self.assertEqual(self.errors(["{params.a}", "b.pdf"]), [])
+
+    def test_render_shows_a_list_as_quoted_words(self):
+        # catches: a list printed as a Python repr, ['a.pdf', ...]
+        f = Flow(self.PARAMS, (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["a.pdf", "b c.pdf", "{params.a}"]}),))
+        line = flow.render(f, make_store())[0]
+        self.assertEqual(line, "1. dev.dock.unzip pack name=n files=a.pdf 'b c.pdf' '{params.a}'")
+        self.assertNotIn("[", line)
+
+    def test_a_flow_file_can_hold_a_list_and_round_trips(self):
+        f = flow.load_toml(write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", "{params.x}"] }\n'))
+        self.assertEqual(f.steps[0].inputs, {"files": ["a", "{params.x}"]})
+        self.assertEqual(flow.load_toml(write(flow.to_toml(f))), f)
+        with self.assertRaises(FlowError):
+            flow.load_toml(write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", 1] }\n'))
+
+    def test_items_are_substituted_at_run_time(self):
+        f = Flow(self.PARAMS, (Step("dev.dock.dm", "dm", {"url": "u"}),
+                               Step("dev.dock.unzip", "pack", {"name": "n", "files": ["lit.pdf", "{params.a}", "{steps.1.files[0]}"]})))
+        rec = Recorder({"exit_code": 0, "outputs": {"files": ["out.pdf"]}}, {"exit_code": 0})
+        r = flow.run(f, {"a": "p.pdf"}, rec, Path(tempfile.mkdtemp()), lambda m: None, store=make_store())
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(rec.calls[1][2], {"name": "n", "files": ["lit.pdf", "p.pdf", "out.pdf"]})
+        bad = Flow(self.PARAMS, (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["{steps.1.files[0]}"]}),))
+        r = flow.run(bad, {}, Recorder(), Path(tempfile.mkdtemp()), lambda m: None, store=make_store())
+        self.assertFalse(r.ok)
 
 
 class Recorder:

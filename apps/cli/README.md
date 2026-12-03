@@ -689,8 +689,10 @@ Things to know:
    ]
    ```
 
-   Types are `string`, `int` and `bool`. A `bool` is a flag that is `false`
-   unless given, so it takes neither `default` nor `required`.
+   Types are `string`, `int`, `bool` and `list`. A `bool` is a flag that is `false`
+   unless given, so it takes neither `default` nor `required`. A `list` (of strings)
+   is positional, takes no `default`, `flag` or `short`, appears at most once and must
+   be the last positional; it takes the rest of the positional arguments.
 
 2. A program that answers `initialize`, `invoke` and `shutdown` on stdio
    (follow `plugins/brain/main.py` at the repository root, in any language).
