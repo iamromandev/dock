@@ -5,7 +5,7 @@ JSON-RPC 2.0, one JSON object line on stdin/stdout. See protocol/PROTOCOL.md.
 from commands.run import run
 from plugkit import rpc
 
-COMMANDS = {"write": run}
+COMMANDS = {"story": run}
 
 if __name__ == "__main__":
     rpc.run(COMMANDS, "story", "writing")

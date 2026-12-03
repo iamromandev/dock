@@ -5,7 +5,7 @@ Writes a text story from a prompt with a local Ollama model (through `dev.dock.l
 ## Use
 
 ```
-dock story write "a fox who learns to share" [--audience kids|adult] [--length short|medium|long] [-o name.md]
+dock story "a fox who learns to share" [--audience kids|adult] [--length short|medium|long] [-o name.md]
 ```
 
 - `prompt` (required, at most 2000 characters).

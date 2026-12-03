@@ -43,7 +43,7 @@ The code removes the Markdown markup (front matter, headings, emphasis, links, c
 ## A pipeline
 
 ```
-dock story write "a fox who is afraid of the dark" -o fox.md
+dock story "a fox who is afraid of the dark" -o fox.md
 dock scene fox.md --scenes 4            # fox.scenes.json
 # then, for each scene in the file:
 dock image "<image_prompt>"             # a picture
