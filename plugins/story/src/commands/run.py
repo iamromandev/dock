@@ -15,7 +15,7 @@ MAX_PROMPT = 2000
 def run(inputs, ctx):
     prompt = inputs.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
-        raise Failure("write needs the input prompt", -32602)
+        raise Failure("story needs the input prompt", -32602)
     if len(prompt) > MAX_PROMPT:
         raise Failure(f"prompt must be at most {MAX_PROMPT} characters", -32602)
     if any(not isinstance(inputs.get(k), str | None) for k in ("audience", "length", "output")):

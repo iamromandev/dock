@@ -11,8 +11,8 @@ container = { cmd = "python3", args = ["/plugin/main.py"] }
 permissions = ["llm", "fs:write:cwd"]
 
 [[commands]]
-name = "write"
-summary = "Write a story (Markdown file in the current folder): write <prompt> [--audience kids|adult] [--length short|medium|long] [-o name.md]"
+name = "story"
+summary = "Write a story (Markdown file in the current folder): story <prompt> [--audience kids|adult] [--length short|medium|long] [-o name.md]"
 keywords = ["story", "write", "tale", "fiction", "bedtime"]
 inputs = [
   { name = "prompt", type = "string", required = true },

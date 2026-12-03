@@ -97,7 +97,7 @@ class Story(unittest.TestCase):
         p = self.start(llm)
         inputs = {"prompt": "a brave fox"} if inputs is None else inputs
         self.send(p, id=1, method="initialize", params={})
-        self.send(p, id=2, method="invoke", params={"command": "write", "args": [], "cwd": str(self.dir),
+        self.send(p, id=2, method="invoke", params={"command": "story", "args": [], "cwd": str(self.dir),
                                                     "inputs": inputs})
         return p
 
@@ -252,7 +252,7 @@ class Story(unittest.TestCase):
     def test_a_cancel_with_nothing_running_is_ignored(self):  # finding 3 guard
         p = self.start(Llm())
         self.send(p, method="cancel", params={})
-        self.send(p, id=2, method="invoke", params={"command": "write", "cwd": str(self.dir),
+        self.send(p, id=2, method="invoke", params={"command": "story", "cwd": str(self.dir),
                                                     "inputs": {"prompt": "x"}})
         self.send(p, id=3, method="shutdown", params={})
         answer, _ = self.collect(p)
