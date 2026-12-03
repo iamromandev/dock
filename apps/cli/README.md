@@ -181,11 +181,10 @@ a warning. After the `[catalog]` paths, dock also reads the `plugins/` folder of
 built-in plugins; skipped silently when there is none, as in a packaged install), so `search`, hints and
 `dock plugin install <id>` find them with no config. When an id is in both, the `[catalog]` copy wins.
 
-`dock do "<request>"` gives the brain both the installed plugins and these available ones (each marked
-`"installed": true/false`). If the planned flow uses a plugin that is not installed, dock prints a
-`Not installed (installed if you answer y):` block (id, version and grants) before `Run this flow?`; answering `y`
-installs them and runs the flow. `n`, end of input or no terminal installs nothing. `dock do --yes` never installs: with a
-missing plugin it prints `dock plugin install <id>` for each and exits 1. `dock flow run` never installs.
+`dock do "<request>"` gives the brain only your installed plugins, and dock never installs a plugin while it plans,
+routes or runs: install the plugins you need first with `dock plugin install`. If the planned flow names a plugin that
+is not installed, dock prints `dock plugin install <id>` for it and exits 1 before showing the flow. `dock flow run`
+and `dock flow check` do the same. Only `dock plugin install` and `dock plugin update` read the catalog to add plugins.
 
 A command may list `keywords` in its `[[commands]]` entry (a list of non-empty strings) so people can find it:
 
@@ -196,12 +195,11 @@ summary = "Greet someone: greet [name]"
 keywords = ["greet", "welcome"]
 ```
 
-`dock search <word>...` (also in the shell) lists the commands of installed and catalog plugins for which every word
+`dock search <word>...` (also in the shell) lists the commands of installed plugins for which every word
 is a case-insensitive part of the command's name, summary or one of its keywords. It reads commands only, not plugin
 ids or descriptions. One line per command, sorted by name then plugin id, with the plugin id and version and either
-`installed` (plus `catalog has <version>` when the catalog holds another version) or `not installed:` and the command
-that installs it. A command that only a catalog copy of an installed plugin has is listed as
-`not in installed <version>:` and the command that installs the catalog copy. Exit 0 with a match, 1 with none, 2 without a word.
+`installed` (plus `catalog has <version>` when the catalog holds another version). Catalog-only commands are not
+listed. Exit 0 with a match, 1 with none, 2 without a word.
 
 When a command is not installed but a catalog plugin has it, the "unknown command" error names that plugin and how to
 install it (`dev.dock.dm 0.2.0 in the catalog has it (installed: 0.1.0)` when that plugin is installed at another

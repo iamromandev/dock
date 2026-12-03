@@ -27,7 +27,6 @@ from fakesession import FakeSession, hold_until_cancelled, wait_until as wait_un
 from faketerm import FakeTerm
 from hostkit import server
 from hostkit.inputs import UsageError
-from hostkit.manifest import ManifestError
 from hostkit.store import Store
 
 PROMPT = "dock> "
@@ -368,7 +367,7 @@ class SlashCommands(unittest.TestCase):
                       self._unknown_word_points_to_slash_help, self._slash_exit_and_quit_end_the_shell, self._unknown_slash_command_is_reported_and_the_shell_continues, self._unknown_slash_command_name_is_sanitised,
                       self._ctrl_c_in_the_box_adds_no_blank_line_after_the_echoed_one,
                       self._tab_completes_slash_commands_and_plugin_names, self._keyword_routing_runs_installed_command,
-                      self._keyword_routing_installs_after_the_question, self._keyword_routing_updates_only_after_the_question,
+                      self._keyword_routing_never_installs_and_hints,
                       self._keyword_routing_ignores_exact_names_builtins_and_no_dock,
                       self._unmatched_request_goes_to_the_planner_or_lists_candidates, self._slash_do_hands_the_request_to_the_planner,
                       self._every_way_out_stops_the_servers_this_shell_started_and_only_those,
@@ -465,86 +464,21 @@ class SlashCommands(unittest.TestCase):
         (manifest, command, args), _ = self.shell.session.invoke.call_args
         self.assertEqual((manifest.id, command, args), ("dev.dock.radio", "radio", ["play", "music"]))
         self.shell.dock.hide.assert_called()
+        self.shell.session.invoke.reset_mock()
+        (self.store.home / "config.toml").write_text('paths = ["x"]\n')  # malformed catalog config
+        _, out, err = self.run_line("play music")
+        self.assertEqual(out, "→ radio play music\n")
+        self.shell.session.invoke.assert_called_once()
 
-    def _keyword_routing_installs_after_the_question(self):
-        question = "Install dev.dock.radio 0.1.0 and run it? [y/N] "
-        for perms in (True, False):
-            for answer, installed in (("y", True), ("n", False), ("", False), (KeyboardInterrupt(), False)):
-                with self.subTest(f"permissions={perms} answer={answer!r}"):
-                    self.setUp()
-                    self._radio(perms=perms)
-                    self.answer = answer
-                    result, out, err = self.run_line("play music")
-                    self.assertTrue(result)
-                    self.assertIn("→ radio play music (dev.dock.radio 0.1.0, not installed)", out)
-                    self.assertEqual("asks for: network" in err, perms)  # shown before the question
-                    self.assertEqual(self.asked, [question])  # asked once, whatever the plugin asks for
-                    self.assertEqual("dev.dock.radio" in self.store.index(), installed)
-                    self.assertEqual(self.shell.session.invoke.called, installed)
-        with self.subTest("no terminal to ask on: nothing installed, nothing run"):
-            self.setUp()
-            self._radio(perms=False)
-            self.shell.interactive = False
-            self.run_line("play music")
-            self.assertEqual((self.asked, self.store.index()), ([], {}))
-            self.shell.session.invoke.assert_not_called()
-        with self.subTest("an install that fails ends at the prompt, nothing installed"):
-            self.setUp()
-            self._radio()
-            with mock.patch.object(Store, "install", side_effect=ManifestError("boom")):
-                result, out, err = self.run_line("play music")
-            self.assertTrue(result)
-            self.assertIn("dock: boom", err)
-            self.assertEqual(self.store.index(), {})
-            self.shell.session.invoke.assert_not_called()
-        with self.subTest("the matched folder is installed, not a <cwd>/<id> decoy"):
-            import catalogkit as tc
-
-            self.setUp()
-            self._radio(perms=False)
-            decoy = self.store.home.parent / (self.store.home.name + "-cwd")
-            tc.make_plugin(decoy, "dev.dock.radio", "dev.dock.radio", version="9.9.9",
-                           commands=(("radio", "Decoy", ["music"]),))
-            with mock.patch("src.config.paths.start_of", return_value=decoy):
-                self.run_line("play music")
-            self.assertEqual(self.store.index()["dev.dock.radio"]["version"], "0.1.0")
-            self.assertTrue(self.shell.session.invoke.called)
-        with self.subTest("a catalog plugin that changed after it was shown is refused"):
-            self.setUp()
-            folder = self._radio(perms=False)
-            from src.commands import route as route_mod
-
-            real = route_mod.route
-
-            def route_then_change(*args):
-                r = real(*args)
-                path = folder / "plugin.toml"
-                path.write_text(path.read_text().replace('version = "0.1.0"', 'version = "0.3.0"'))
-                return r
-
-            with mock.patch("src.commands.route.route", route_then_change):
-                _, _, err = self.run_line("play music")
-            self.assertIn("dock:", err)
-            self.assertEqual((self.store.index(), self.asked), ({}, []))
-            self.shell.session.invoke.assert_not_called()
-
-    def _keyword_routing_updates_only_after_the_question(self):
-        import catalogkit as tc
-
-        for answer, version in (("n", "0.1.0"), ("y", "0.2.0")):
-            with self.subTest(answer):
-                self.setUp()
-                self._radio(version="0.2.0", perms=False)
-                other = tc.make_plugin(self.store.home.parent / "own", "radio", "dev.dock.radio",
-                                       commands=(("tune", "Tune", ["tuner"]),))
-                self.store.install(other)  # the id is installed, only the catalog copy has `radio`
-                self.answer = answer
-                _, out, _ = self.run_line("play music")
-                self.assertIn("→ radio play music (update dev.dock.radio 0.1.0 → 0.2.0)", out)
-                self.assertEqual(self.asked, ["Update dev.dock.radio 0.1.0 → 0.2.0 and run it? [y/N] "])
-                self.assertEqual(self.store.index()["dev.dock.radio"]["version"], version)
-                self.assertEqual(self.shell.session.invoke.called, answer == "y")
-                self.assertEqual(self.shell.session.stop_plugin.called, answer == "y")
+    def _keyword_routing_never_installs_and_hints(self):
+        self._radio(perms=False)
+        with mock.patch.object(Store, "install") as install:
+            result, out, err = self.run_line("play music")
+        self.assertTrue(result)
+        self.assertIn("play music needs dev.dock.radio; install it with: dock plugin install dev.dock.radio", err)
+        self.assertEqual((out, self.asked, self.store.index()), ("", [], {}))
+        install.assert_not_called()
+        self.shell.session.invoke.assert_not_called()
 
     def _keyword_routing_ignores_exact_names_builtins_and_no_dock(self):
         self._radio(install=True)
@@ -571,8 +505,8 @@ class SlashCommands(unittest.TestCase):
         with self.subTest("several matches: the error, then the candidates"):
             import catalogkit as tc
 
-            tc.make_plugin(self.store.home.parent / (self.store.home.name + "-cat"), "web", "dev.dock.web",
-                           commands=(("web", "Play web pages", ["play"]),))
+            self.store.install(tc.make_plugin(self.store.home.parent / (self.store.home.name + "-cat"), "web",
+                                              "dev.dock.web", commands=(("web", "Play web pages", ["play"]),)))
             _, _, err = self.run_line("play")
             self.assertTrue(err.startswith("dock: unknown command 'play'"))
             self.assertEqual([l.split()[0] for l in err.splitlines()[1:]], ["radio", "web"])

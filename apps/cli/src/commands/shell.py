@@ -282,7 +282,7 @@ class Shell:
             self.dock.hide()
 
     def _routed(self, main, line: str, words: list[str]) -> None:
-        """An unknown request: one keyword match runs (installing first, after the usual question), else the planner."""
+        """An unknown request: one installed keyword match runs, else the planner (a catalog plugin only gets a hint)."""
         try:
             r = route.route(self.store, words)
         except ManifestError as e:  # a broken catalog config or installed manifest
@@ -292,19 +292,6 @@ class Shell:
             self._hide()
             print(route.describe(r))
             self._run(r.manifest, r.command, r.args, r.command)
-        elif isinstance(r, route.Install):
-            self._hide()
-            print(route.describe(r))
-            try:
-                code = main.cmd_plugin_install(self.store, [str(r.match.folder)], stop=self.session.stop_plugin,
-                                               interactive=self.interactive, ask=self.ask, expect=r.match.manifest,
-                                               confirm=route.question(r))
-            except KeyboardInterrupt:  # Ctrl-C at the question or during the install: back to the prompt
-                print()
-                return
-            if code == 0:
-                manifest, command = self.store.resolve(f"{r.match.plugin}:{r.command}")
-                self._run(manifest, command, r.args, r.command)
         elif route.planner_ready(self.store):
             self._do(main, line)
         else:

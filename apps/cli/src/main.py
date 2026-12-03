@@ -29,7 +29,7 @@ usage: dock <command> [args...]
 built-in:
   help                      show this help
   version                   show dock version
-  search <word>...          find commands by name, summary or keyword, installed or in the catalog
+  search <word>...          find installed commands by name, summary or keyword
   shell                     open the interactive dock> prompt (default on a terminal)
   plugin list               list installed plugins
   plugin info <id|path>     show a plugin's manifest details
@@ -45,7 +45,8 @@ built-in:
                             run a flow: several plugins' commands, in order
   flow check <file>         check a flow and show what it would do
   do [--yes] [--keep] [--] "<request>"
-                            plan a flow from a request with a local model, then run it (needs the brain plugin)
+                            plan a flow from a request with a local model and your installed plugins, then run it
+                            (needs the brain plugin)
 
 options (before the command, e.g. `dock --out ~/o shell`):
   -v, --verbose             show plugin debug logs
@@ -60,7 +61,7 @@ SHELL_HELP = """\
 built-in:
   help                      show this help
   version                   show dock version
-  search <word>...          find commands by name, summary or keyword, installed or in the catalog
+  search <word>...          find installed commands by name, summary or keyword
   status                    list running plugins with idle time
   exit, quit                leave the shell (or press Ctrl-D)
   plugin list               list installed plugins
@@ -81,7 +82,7 @@ slash commands (the same as the built-ins, after a "/"):
   /tasks                    list background tasks
   /cancel <id>              stop one background task
   /fg <id>                  answer the question a background task is waiting on
-  /do <request>             have the planner make and run a flow for a request
+  /do <request>             have the planner make and run a flow from installed plugins
 
 anything else runs a plugin command: <command> [args...]
 """
@@ -104,7 +105,12 @@ def cmd_search(store: Store, args: list[str]) -> int:
     if not args or any(not a.strip() for a in args):
         print("usage: dock search <word>...", file=sys.stderr)
         return 2
-    matches = catalog.search(store, args)
+    try:
+        available = catalog.load(store)
+    except (OSError, ManifestError) as e:  # a broken catalog config must not break installed plugins
+        print(f"dock: catalog skipped: {uimsg.sanitize(str(e))}", file=sys.stderr)
+        available = []
+    matches = [m for m in catalog.search(store, args, available=available) if m.installed]
     if not matches:
         print(f"dock: no commands match '{' '.join(args)}'", file=sys.stderr)
         return 1
@@ -114,12 +120,8 @@ def cmd_search(store: Store, args: list[str]) -> int:
 
 
 def search_line(m: catalog.Match) -> str:
-    if m.installed:
-        status = "installed" + (f" (catalog has {m.catalog_version})" if m.catalog_version else "")
-    elif m.installed_version:
-        status = f"not in installed {m.installed_version}: {m.install}"
-    else:
-        status = f"not installed: {m.install}"
+    """One row of `dock search` or a routing candidate; both list installed matches only."""
+    status = "installed" + (f" (catalog has {m.catalog_version})" if m.catalog_version else "")
     return f"{m.name:<16} {m.summary}  {m.plugin} {m.version}  {status}"
 
 
