@@ -27,6 +27,8 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ story/       writes a text story into a Markdown file with a local Ollama model (moon project `story`)
 │  ├─ narrate/     reads a text or Markdown file aloud into a WAV with a local Kokoro server (moon project `narrate`)
 │  │  └─ server/   the host-side Kokoro (mlx-audio) server the plugin calls; Apple Silicon only
+│  ├─ music/       makes instrumental music from a text prompt into a WAV with a local MusicGen server (moon project `music`)
+│  │  └─ server/   the host-side MusicGen-small (transformers, MPS) server the plugin calls; Apple Silicon only
 │  ├─ ocr/         reads the text of an image or PDF into a Markdown or text file with a local Unlimited-OCR server (moon project `ocr`)
 │  │  └─ server/   the host-side Unlimited-OCR server the plugin calls
 │  ├─ radio/       searches internet radio stations and plays them on this Mac through a local player server (moon project `radio`)
@@ -72,6 +74,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make dm-clean`      | Remove dm's Python caches                                          |
 | `make brain-install`, `brain-check`, `brain-check-ci`, `brain-test`, `brain-clean` | The same for the brain (its tests need no Docker or model) |
 | `make story-install`, `story-check`, `story-check-ci`, `story-test`, `story-clean` | The same for the story plugin (its tests need no Docker or model) |
+| `make music-install`, `music-check`, `music-check-ci`, `music-test`, `music-clean` | The same for the music plugin (its tests need no Docker, model or torch run) |
 | `make narrate-install`, `narrate-check`, `narrate-check-ci`, `narrate-test`, `narrate-clean` | The same for the narrate plugin (its tests need no Docker or model) |
 | `make ocr-install`, `ocr-check`, `ocr-check-ci`, `ocr-test`, `ocr-clean`, `ocr-server` | The same for the ocr plugin (its tests need no Docker or model; `ocr-server` starts the host OCR server) |
 | `make radio-install`, `radio-check`, `radio-check-ci`, `radio-test`, `radio-clean`, `radio-server` | The same for the radio plugin (its tests need no ffplay, Docker or internet; `radio-server` starts the host player server) |

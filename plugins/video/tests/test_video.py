@@ -97,18 +97,48 @@ def test_short_clip_is_padded_to_half_a_second(env):
 
 def test_every_image_request_has_the_size_and_the_first_seed(env):
     # catches: no seed reuse (R4/AC3), or the 1080 side sent as-is (the server wants multiples of 16)
-    env.run(size="320x180")
+    env.run(size="320x180", quality="full")
     bodies = [r["body"] for r in env.image.requests]
     assert [b["seed"] for b in bodies] == [None, 1234, 1234]
-    assert {(b["width"], b["height"]) for b in bodies} == {(320, 192)}
+    assert {(b["width"], b["height"]) for b in bodies} == {(320, 256)}
     assert [b["prompt"] for b in bodies] == ["picture 1", "picture 2", "picture 3"]
 
 
-def test_default_size_is_1920x1080_asked_as_1920x1088(env):
-    # catches: a wrong default size, or 1080 sent to a server that only takes multiples of 16
-    env.run(env.scene_file(narrations=("A.",)), size=None)
+def test_full_quality_default_size_is_asked_as_1920x1088(env):
+    # catches: full not keeping today's sizes, or 1080 sent to a server that only takes multiples of 16
+    env.run(env.scene_file(narrations=("A.",)), size=None, quality="full")
     assert [(r["body"]["width"], r["body"]["height"]) for r in env.image.requests] == [(1920, 1088)]
     assert "scale=1920:1080" in " ".join(env.argv[0])
+
+
+def test_fast_is_the_default_and_asks_for_half_size(env):
+    # catches: fast not the default, or the output video shrinking with the render size
+    env.run(env.scene_file(narrations=("A.",)), size=None)
+    assert [(r["body"]["width"], r["body"]["height"]) for r in env.image.requests] == [(960, 544)]
+    assert "scale=1920:1080" in " ".join(env.argv[0])
+
+
+def test_fast_portrait_asks_for_544x960(env):
+    # catches: width and height swapped or rounded wrongly in portrait
+    env.run(env.scene_file(narrations=("A.",)), size="1080x1920", quality="fast")
+    assert [(r["body"]["width"], r["body"]["height"]) for r in env.image.requests] == [(544, 960)]
+
+
+@pytest.mark.parametrize(
+    ("size", "quality", "expected"),
+    [
+        ((1080, 1920), "fast", (544, 960)),
+        ((1080, 1920), "full", (1088, 1920)),
+        ((1920, 1080), "fast", (960, 544)),
+        ((1920, 1080), "full", (1920, 1088)),
+        ((320, 180), "fast", (256, 256)),
+        ((100, 100), "full", (256, 256)),
+        ((5000, 4000), "full", (2048, 2048)),
+    ],
+)
+def test_render_size(size, quality, expected):
+    # catches: wrong halving, rounding or clamping to the image server's 256..2048 range
+    assert video.render_size(size, quality) == expected
 
 
 def test_voice_reaches_the_narrate_server_and_progress_names_the_scenes(env):
@@ -130,6 +160,7 @@ def test_voice_reaches_the_narrate_server_and_progress_names_the_scenes(env):
     [
         ({"voice": "bob"}, "voice must be one of"),
         ({"size": "640x480"}, "size must be one of"),
+        ({"quality": "ultra"}, "quality must be one of fast, full"),
         ({"file": "missing.json"}, "cannot read missing.json"),
         ({"file": ""}, "needs the input file"),
         ({"output": "a/b"}, "output must be a plain name"),
@@ -229,8 +260,8 @@ def test_scene_text_goes_to_the_subtitle_file_and_never_to_ffmpeg_arguments(env)
 def test_bad_picture_or_clip_is_refused_with_the_scene_number(env, servers, monkeypatch):
     # catches: a wrong-size picture or empty clip passing (NFR3, AC8)
     env.image.force_size = (10, 10)
-    with pytest.raises(Failure, match="scene 1: the image server sent a picture of 10x10, not 320x192"):
-        env.run()
+    with pytest.raises(Failure, match="scene 1: the image server sent a picture of 10x10, not 320x256"):
+        env.run(quality="full")
     env.image.force_size = None
     env.narrate.raw_pcm = b""
     with pytest.raises(Failure, match=r"scene 1: the narrate server at .* not 16-bit PCM"):
@@ -310,10 +341,10 @@ def test_truncated_png_is_refused_with_the_scene_number(env):
     import base64
     from conftest import png
 
-    line = json.dumps({"png": base64.b64encode(png(320, 192)[:-20]).decode(), "seed": 1}).encode() + b"\n"
+    line = json.dumps({"png": base64.b64encode(png(320, 256)[:-20]).decode(), "seed": 1}).encode() + b"\n"
     env.image.raw = line
     with pytest.raises(Failure, match=r"scene 1: .*broken PNG"):
-        env.run()
+        env.run(quality="full")
     assert env.leftovers() == []
 
 

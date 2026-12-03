@@ -26,16 +26,31 @@ class ValidateTest(unittest.TestCase):
     def test_good_answer_passes(self):
         build.validate(answer(), 5, None)
 
-    def test_gap_overlap_order_and_ends_are_refused(self):  # bug: text skipped or repeated in the narration
+    def test_scene_ends_out_of_order_are_refused(self):  # bug: text skipped or repeated in the narration
         for ranges in (
-            [(1, 2), (4, 4), (5, 5)],  # gap
-            [(1, 3), (3, 4), (5, 5)],  # overlap
             [(3, 4), (1, 2), (5, 5)],  # out of order
-            [(2, 3), (4, 4), (5, 5)],  # does not start at 1
-            [(1, 2), (3, 4), (5, 6)],  # runs past the end
-            [(1, 2), (3, 3), (4, 3), (4, 5)],  # first > last
+            [(1, 2), (3, 3), (4, 3), (4, 5)],  # an end that does not move on
+            [(1, 5), (5, 5), (5, 5)],  # an early scene runs to the end
+            [(1, 0), (1, 3), (4, 5)],  # an end before sentence 1
         ):
             self.bad(answer(ranges))
+
+    def test_small_range_slips_are_repaired_from_the_scene_ends(self):  # bug: a 7b model's off-by-one fails the run
+        for ranges in (
+            [(1, 2), (4, 4), (5, 5)],  # gap: sentence 3 joins scene 2
+            [(1, 3), (3, 4), (5, 5)],  # overlap: scene 2 starts after scene 1
+            [(2, 3), (4, 4), (5, 5)],  # does not start at 1
+            [(1, 2), (3, 4), (5, 6)],  # runs past the end
+            [(1, 2), (3, 3), (5, 4)],  # stops before the end
+        ):
+            with self.subTest(ranges=ranges):
+                a = answer(ranges)
+                build.validate(a, 5, None)
+                got = [(s["first"], s["last"]) for s in a["scenes"]]
+                ends = [b for _, b in ranges[:-1]] + [5]
+                self.assertEqual(got, list(zip([1] + [e + 1 for e in ends[:-1]], ends)))
+                doc = build.build(a, SENTENCES, "s.md")
+                self.assertEqual("".join(s["narration"] + " " for s in doc["scenes"]).split(), "".join(SENTENCES).split())
 
     def test_scene_count_rules(self):  # bug: --scenes ignored, or the automatic count outside 3-20
         self.bad(answer(), count=2)

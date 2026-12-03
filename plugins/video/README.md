@@ -5,12 +5,13 @@ Turns a scene file made by the `scene` plugin into a narrated slideshow MP4: a p
 ## Use
 
 ```
-dock video fox.scenes.json [--voice V] [--size 1920x1080|1080x1920] [-o name.mp4] [--max-seconds N]
+dock video fox.scenes.json [--voice V] [--size 1920x1080|1080x1920] [--quality fast|full] [-o name.mp4] [--max-seconds N]
 ```
 
 - `file` (required): a version-1 scene file in the in folder (not a symlink, a regular file, at most `DOCK_VIDEO_MAX_BYTES` bytes, default 1 MB). It needs 1-20 scenes, each with a non-empty `narration` (at most 20,000 characters) and `image_prompt` (at most 2,000). Anything else is refused with the scene number and field, before any server is called.
 - `--voice`: `af_heart` (default), `af_bella`, `am_michael` or `am_fenrir`.
 - `--size`: `1920x1080` (default) or `1080x1920`.
+- `--quality`: `fast` (default) renders the pictures at half size and ffmpeg scales them up: about 4x faster, slightly softer. `full` renders them at the full video size for full sharpness. The video is always exactly `--size`.
 - `--output` / `-o`: a plain file name; `.mp4` is added when missing. Default `<stem>.mp4` (the stem of `fox.scenes.json` is `fox`). An existing file is never replaced (the run is refused). Saving needs hard-link support (`os.link`).
 - `--max-seconds`: a positive integer; caps the total narration length of this run. It can only lower `DOCK_VIDEO_MAX_SECONDS` (default 1800), never raise it.
 

@@ -38,8 +38,9 @@ def whole(value, what) -> int:
 
 
 def validate(a, n: int, count: int | None) -> None:
-    """Raises Invalid unless the answer has the schema and its scene ranges (1-based) cover sentences 1..n in order
-    with no gap or overlap, in `count` scenes (or 3-20, or n when n < 3, when count is None)."""
+    """Raises Invalid unless the answer has the schema and `count` scenes (or 3-20, or n when n < 3, when count is
+    None) whose ends move forward through sentences 1..n. Rewrites each scene's first/last (1-based) so the scenes
+    cover every sentence once, in order."""
     if not isinstance(a, dict):
         raise Invalid("the answer must be an object")
     text_of(a.get("style"), "style")
@@ -62,14 +63,20 @@ def validate(a, n: int, count: int | None) -> None:
         wanted = len(scenes) == n if n < MIN_SCENES else MIN_SCENES <= len(scenes) <= MAX_SCENES
     if not wanted:
         raise Invalid(f"wrong number of scenes: {len(scenes)}")
-    expected = 1
-    for s in scenes:
+    # Only the scene ends count: a small model often slips a number (skips a sentence, overlaps by one, stops one
+    # short), so each scene starts right after the previous end and the last scene ends at sentence n. Ends that
+    # do not move forward are refused.
+    previous = 0
+    for i, s in enumerate(scenes):
         if not isinstance(s, dict):
             raise Invalid("a scene must be an object")
-        first, last = whole(s.get("first"), "first"), whole(s.get("last"), "last")
-        if first != expected or last < first:
-            raise Invalid(f"scene range {first}-{last} does not follow on from sentence {expected - 1}")
-        expected = last + 1
+        whole(s.get("first"), "first")
+        last = n if i == len(scenes) - 1 else whole(s.get("last"), "last")
+        whole(s.get("last"), "last")
+        if last <= previous:
+            raise Invalid(f"scene {i + 1} ends at sentence {last}, not after sentence {previous}")
+        s["first"], s["last"] = previous + 1, last
+        previous = last
         text_of(s.get("description"), "scene description")
         in_scene = s.get("characters")
         if not isinstance(in_scene, list):
@@ -77,8 +84,6 @@ def validate(a, n: int, count: int | None) -> None:
         for name in in_scene:
             if text_of(name, "scene character") not in names:
                 raise Invalid(f"scene character {clean(name)} is not listed")
-    if expected != n + 1:
-        raise Invalid("the scenes do not cover every sentence")
 
 
 def seconds(narration: str) -> int:

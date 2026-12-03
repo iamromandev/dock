@@ -44,7 +44,7 @@ def ffmpeg_args(img_list: str, aud_list: str, srt_path: str, size: tuple[int, in
     The picture is scaled to fill the frame and cropped, so a size rounded up for the image server loses no more
     than a few pixels at the edges."""
     width, height = size
-    video = (f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+    video = (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},"
              f"fps={FPS},format=yuv420p")
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
