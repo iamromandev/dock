@@ -70,5 +70,30 @@ class ServerTable(unittest.TestCase):
             self.assertIn(field, str(cm.exception), name)
 
 
+class UsesServers(unittest.TestCase):
+    def load(self, line: str) -> Manifest:
+        root = Path(tempfile.mkdtemp(prefix="dock-muses-"))
+        (root / "plugin.toml").write_text(line + "\n" + BASE)
+        (root / "Dockerfile").write_text("FROM scratch\n")
+        return Manifest.load(root)
+
+    def test_valid_and_default(self):
+        self.assertEqual(self.load('uses_servers = ["dev.dock.a", "b.c"]').uses_servers, ("dev.dock.a", "b.c"))
+        self.assertEqual(self.load("").uses_servers, ())
+
+    def test_refused_forms_name_the_field(self):
+        cases = (
+            ("not a list", 'uses_servers = "dev.dock.a"'),
+            ("non-str", "uses_servers = [1]"),
+            ("bad id", 'uses_servers = ["../x"]'),
+            ("self id", 'uses_servers = ["dev.dock.sample"]'),
+            ("duplicate", 'uses_servers = ["a.b", "a.b"]'),
+        )
+        for name, line in cases:
+            with self.subTest(name), self.assertRaises(ManifestError) as cm:
+                self.load(line)
+            self.assertIn("uses_servers", str(cm.exception), name)
+
+
 if __name__ == "__main__":
     unittest.main()

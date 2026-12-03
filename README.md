@@ -121,6 +121,20 @@ inputs = { file = "{steps.1.files[0]}" }
 - At most 16 steps; the first failing step stops the flow. The work folder (under `$DOCK_HOME/flows`) is removed after
   a successful run unless you pass `--keep`; after a failure it is kept and its path is printed.
 
+## Flow templates
+
+A template is a normal flow file with a `[template]` table (`description`, optional `keywords`). dock ships built-ins
+in `templates/`; add your own as `*.toml` in `~/.dock/templates` (yours wins on the same name). The reel template
+makes a short portrait video from a topic:
+
+```
+dock flow run reel topic="baby story"
+dock do "create a reel about baby story"
+```
+
+`dock flow list` shows the templates and whether their plugins are installed. A template still goes through the same
+check, steps display and approval as any flow.
+
 ## dock do
 
 `dock do "<request>"` asks a local model to plan a flow from your request, shows it, and runs it after you approve
@@ -133,6 +147,7 @@ inputs = { file = "{steps.1.files[0]}" }
   model. Both are read from your environment. `DOCK_BRAIN_URL` and `DOCK_BRAIN_MODEL` no longer exist.
 - On Linux, or with podman, `host.docker.internal` may not resolve inside the container: set `DOCK_LLM_URL` to an
   address that does (for example the host's LAN address).
+- The brain may answer with an installed-and-available template (such as `reel`) and its params instead of planning steps.
 - The brain sees only the catalog of your installed plugins (ids, descriptions, commands, inputs), never your files.
 
 ## Docs

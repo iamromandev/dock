@@ -5,19 +5,20 @@ Turns a scene file made by the `scene` plugin into a narrated slideshow MP4: a p
 ## Use
 
 ```
-dock video fox.scenes.json [--voice V] [--size 1920x1080|1080x1920] [-o name.mp4]
+dock video fox.scenes.json [--voice V] [--size 1920x1080|1080x1920] [-o name.mp4] [--max-seconds N]
 ```
 
 - `file` (required): a version-1 scene file in the in folder (not a symlink, a regular file, at most `DOCK_VIDEO_MAX_BYTES` bytes, default 1 MB). It needs 1-20 scenes, each with a non-empty `narration` (at most 20,000 characters) and `image_prompt` (at most 2,000). Anything else is refused with the scene number and field, before any server is called.
 - `--voice`: `af_heart` (default), `af_bella`, `am_michael` or `am_fenrir`.
 - `--size`: `1920x1080` (default) or `1080x1920`.
 - `--output` / `-o`: a plain file name; `.mp4` is added when missing. Default `<stem>.mp4` (the stem of `fox.scenes.json` is `fox`). An existing file is never replaced (the run is refused). Saving needs hard-link support (`os.link`).
+- `--max-seconds`: a positive integer; caps the total narration length of this run. It can only lower `DOCK_VIDEO_MAX_SECONDS` (default 1800), never raise it.
 
 Result: `{"file": path, "scenes": n, "seconds": s}`, and the message "saved fox.mp4 (6 scenes, 1:42)".
 
 ## Servers that must be running
 
-The plugin does not start them. Start them with `dock image ...` and `dock narrate ...` (or the servers' own commands) first; otherwise the run fails with "image server not reachable at ...; start it with `dock image ...`" (the same for narrate) and writes nothing.
+dock starts them automatically before the run: the plugin declares `uses_servers = ["dev.dock.image", "dev.dock.narrate"]`, so both plugins must be installed with their server approved (reinstall one to approve it, `dock plugin install <id>`); otherwise dock says what is missing and the run exits 1. If a server you pointed at with `DOCK_IMAGE_URL` or `DOCK_NARRATE_URL` is not reachable, the run fails with "image server not reachable at ...; start it with `dock image ...`" (the same for narrate) and writes nothing.
 
 | Server | URL variable | Default |
 |---|---|---|

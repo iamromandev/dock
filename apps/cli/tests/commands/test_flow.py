@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from hostkit import catalog
-from hostkit import flow
+from hostkit import flow, templates
 from src.commands import flow as cli_flow
 from src.config import paths
 from src.main import main
@@ -24,7 +24,17 @@ from src.main import main
 from hostkit.inputs import InputSpec
 from hostkit.manifest import Command, Manifest, ManifestError
 from hostkit.process import PluginError
-from flowkit import GOOD, Recorder, make_store, manifest
+from flowkit import GOOD, FakeStore, Recorder, make_store, manifest
+
+REAL_BUILTIN = templates.builtin_dir
+REPO = ROOT.parents[1]
+TPL = '[template]\ndescription = "get a zip"\nkeywords = ["zip"]\n' + GOOD
+GONE = ('[template]\ndescription = "needs a plugin"\n\n[[steps]]\nplugin = "dev.dock.nope"\ncommand = "x"\n')
+
+
+def put_template(home, name, text):
+    (home / "templates").mkdir(parents=True, exist_ok=True)
+    (home / "templates" / f"{name}.toml").write_text(text, encoding="utf-8")
 
 
 class FlowCli(unittest.TestCase):
@@ -34,6 +44,9 @@ class FlowCli(unittest.TestCase):
         self.file.write_text(GOOD, encoding="utf-8")
         self.home = self.dir / "home"
         self.runner = Recorder({"exit_code": 0, "outputs": {"files": ["/w/a.zip"]}}, {"exit_code": 0})
+        patcher = mock.patch.object(templates, "builtin_dir", return_value=None)  # only the test's own templates
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def go(self, args, answers=(), interactive=True, runner="default"):
         answers = list(answers)
@@ -165,6 +178,14 @@ class FlowCli(unittest.TestCase):
                 cwd=self.dir,
             )
         self.assertFalse(dest.exists())
+        with self.subTest("a saved template plan has its param values and runs without params"):
+            put_template(self.home, "tpl", TPL)
+            answers = ["s\n", "n\n"]
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                cli_flow.cmd_flow(make_store(self.home), ["run", "tpl", "url=http://saved"], runner=self.runner,
+                                  interactive=True, ask=lambda q: answers.pop(0), cwd=self.dir)
+            saved = flow.load_toml(self.dir / "tpl.flow.toml")
+            self.assertEqual((saved.params, saved.template, saved.steps[0].inputs["url"]), ({}, None, "http://saved"))
 
     def test_interrupted_step_says_so_and_exits_130(self):
         for runner in (Recorder({"exit_code": 130}), Recorder(KeyboardInterrupt())):
@@ -209,6 +230,56 @@ class FlowCli(unittest.TestCase):
                     f"dock: flow {sub}: dev.dock.dm is not installed; run: dock plugin install dev.dock.dm\n")
                 self.assertEqual(self.runner.calls, [])
 
+    def test_flow_runs_and_checks_a_template_by_name(self):
+        # catches: a template name not looked up, a local file not winning, a path-like name reaching the folder
+        # lookup, and an uninstalled plugin of a template not stopping the run
+        put_template(self.home, "get", TPL)
+        put_template(self.home, "gone", GONE)
+        with mock.patch.object(paths, "start_of", return_value=self.dir):
+            code, _, err, _ = self.go(["run", "--yes", "get", "url=http://x"])
+            self.assertEqual((code, [c[:2] for c in self.runner.calls]),
+                             (0, [("dev.dock.dm", "dm"), ("dev.dock.unzip", "unzip")]))
+            self.assertEqual(self.runner.calls[0][2]["url"], "http://x")
+            code, out, _, _ = self.go(["check", "get"])
+            self.assertEqual(code, 0)
+            self.assertIn("dev.dock.unzip", out)
+            (self.dir / "get").write_text(
+                '[[steps]]\nplugin = "dev.dock.dm"\ncommand = "dm"\ninputs = { url = "u" }\n', encoding="utf-8")
+            code, out, _, _ = self.go(["check", "get"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("dev.dock.unzip", out)  # the local file, not the template
+            for name in ("../x", "nothing"):
+                with self.subTest(name):
+                    code, _, err, _ = self.go(["check", name])
+                    self.assertEqual((code, err), (1, f"dock: flow: no file or template named '{name}'\n"))
+            self.runner = Recorder()
+            code, _, err, _ = self.go(["run", "--yes", "gone"])
+            self.assertEqual(code, 1)
+            self.assertEqual(err, "dock: flow run: dev.dock.nope is not installed; run: dock plugin install dev.dock.nope\n")
+            self.assertEqual(self.runner.calls, [])
+
+    def test_flow_list_shows_each_template_with_params_and_availability(self):
+        # catches: a missing plugin shown as available, params not listed, nothing said without templates
+        code, out, _, _ = self.go(["list"])
+        self.assertEqual((code, out), (0, "no templates\n"))
+        put_template(self.home, "get", TPL)
+        put_template(self.home, "gone", GONE)
+        code, out, _, _ = self.go(["list"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "get  get a zip\n  params: url (string, required)\n  available\n"
+                              "gone  needs a plugin\n  params: none\n  missing: dev.dock.nope\n")
+
+    def test_the_shipped_reel_template_checks_against_the_real_plugin_manifests(self):
+        # catches: a typo in templates/reel.toml (plugin id, command, input name, reference or int input)
+        store = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("story", "scene", "video")), home=self.home)
+        out = io.StringIO()
+        with mock.patch.object(templates, "builtin_dir", REAL_BUILTIN), contextlib.redirect_stdout(out):
+            self.assertEqual(cli_flow.cmd_flow(store, ["check", "reel"], cwd=self.dir), 0)
+        f = flow.load_toml(REPO / "templates" / "reel.toml")
+        self.assertEqual(flow.check(f, store, {"topic": "x"}), [])
+        for want in ("1080x1920", "max_seconds=90", "scenes=5"):
+            self.assertIn(want, out.getvalue())
+
     def test_main_dispatches_flow_and_help_lists_it(self):
         with mock.patch.dict(os.environ, {"DOCK_HOME": str(self.dir / "home")}):
             with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -241,12 +312,15 @@ class Do(unittest.TestCase):
         )  # these tests plan with installed plugins only
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(templates, "builtin_dir", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def go(self, args, planned, answers=(), steps=(), installed=True):
         """`planned`: the brain's result dict, or an exception; the steps' answers follow."""
         if not installed:
             del self.store.by_id["dev.dock.brain"]
-        self.runner = Recorder(planned, *steps)
+        self.runner = Snap(planned, *steps)
         answers = list(answers)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -301,6 +375,37 @@ class Do(unittest.TestCase):
                 self.assertRegex(err, "brain could not make a flow|no.such is not installed; run: dock plugin install")
                 self.assertEqual(self.steps_run(), [])
         self.assertEqual(self.folders(), [])  # only catalog.json was in it
+
+    def test_the_brain_may_answer_with_an_available_template(self):
+        # catches: params not passed on, an unavailable or unknown template used, template+steps accepted, and
+        # unavailable templates (or none) in catalog.json
+        put_template(self.home, "get", TPL)
+        put_template(self.home, "gone", GONE)
+        done = ({"exit_code": 0, "outputs": {"files": ["/w/a.zip"]}}, {"exit_code": 0})
+        answer = {"exit_code": 0, "flow": {"template": "get", "params": {"url": "http://x"}}}
+        code, _, err = self.go(["--yes", "get a zip"], answer, steps=done)
+        self.assertEqual((code, self.steps_run()), (0, [("dev.dock.dm", "dm"), ("dev.dock.unzip", "unzip")]))
+        self.assertEqual(self.runner.calls[1][2]["url"], "http://x")
+        self.assertIn("url=http://x", err)  # the approval shows the brain's param value
+        put_template(self.home, "brainy", TPL.replace('plugin = "dev.dock.unzip"', 'plugin = "dev.dock.brain"'))
+        seen = self.runner.catalog
+        assert seen is not None
+        self.assertEqual([t["name"] for t in seen["templates"]], ["get"])  # no brain-step template
+        self.assertEqual(seen["templates"], [{
+            "name": "get", "description": "get a zip", "keywords": ["zip"],
+            "params": {"url": {"type": "string", "required": True}}}])
+        bad = {"unknown": {"template": "nope", "params": {}}, "unavailable": {"template": "gone", "params": {}},
+               "missing param": {"template": "get", "params": {}},
+               "wrong type": {"template": "get", "params": {"url": 3}},
+               "unknown param": {"template": "get", "params": {"url": "u", "zzz": "1"}},
+               "template and steps": {"template": "get", "params": {"url": "u"}, "steps": PLANNED["steps"]},
+               "brain step": {"template": "brainy", "params": {"url": "u"}}}
+        for name, flow_answer in bad.items():
+            with self.subTest(name):
+                code, _, err = self.go(["--yes", "get a zip"], {"exit_code": 0, "flow": flow_answer}, steps=done)
+                self.assertEqual(code, 1)
+                self.assertIn("dock: do: brain could not make a flow: ", err)
+                self.assertEqual(self.steps_run(), [])
 
     def test_usage(self):
         self.assertEqual(self.go([], {})[0], 2)

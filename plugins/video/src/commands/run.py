@@ -144,7 +144,7 @@ def make_media(story: Story, work_dir, size, voice, max_seconds, call, image_url
             pcm = padded(narrate.speak(narrate_url, scene.narration, voice, call,
                                        remaining=max_seconds - sum(durations)))
         except narrate.TooLong:
-            raise Failure(f"scene {number}: the narration so far is over DOCK_VIDEO_MAX_SECONDS={max_seconds}") from None
+            raise Failure(f"scene {number}: the narration so far is over the limit of {max_seconds}s") from None
         except Failure as e:
             raise scene_failure(number, e) from None
         durations.append(narrate.seconds(pcm))
@@ -222,6 +222,11 @@ def checked_run(inputs, ctx):
             raise Failure(f"{var} must be {wanted}, not {model[:30]}")
     limit = env.positive_int("DOCK_VIDEO_MAX_BYTES", DEFAULT_MAX_BYTES)
     max_seconds = env.positive_int("DOCK_VIDEO_MAX_SECONDS", DEFAULT_MAX_SECONDS)
+    cap = inputs.get("max_seconds")
+    if cap is not None:
+        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+            raise Failure("--max-seconds must be a positive integer", -32602)
+        max_seconds = min(max_seconds, cap)
     base = os.path.basename(name.rstrip("/")) or "scenes"
     story = load(read_file(resolve_source(name, ctx.in_dir, ctx.work), base, limit))
     target = target_path(inputs.get("output"), base, ctx.cwd)

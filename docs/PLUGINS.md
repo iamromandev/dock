@@ -76,6 +76,8 @@ is in `~/.dock/servers.json`. The shell stops the servers it started when it end
 leaves its server running. `dock server list` and `dock server stop <id>` (in the shell `/servers`) manage them. See
 the CLI README, "Plugin servers".
 
+A plugin that calls other plugins' servers lists their ids in a top-level `uses_servers = ["dev.dock.image"]` (plugin ids, no duplicates, not its own). Before the plugin runs, dock starts those plugins' granted servers, in order, as for its own `[server]`. It asks for no new grant: a plugin that is not installed, has no server, or whose server was never approved stops the run with exit 1 and a `dock plugin install <id>` hint.
+
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `plugin.toml`, `src/main.py`, the `src/<group>/` folders, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
@@ -96,6 +98,30 @@ A plain `docker build plugins/<name>` no longer works, because the folder has no
 - Unit tests on the core, plus a few end-to-end tests that drive `src/main.py` over stdio.
 - Fakes for servers (a localhost HTTP server) and binaries (scripts on `PATH`); no Docker, GPU or model in unit tests.
 - No sleep-based races: wait on an event, a message or a join with a timeout.
+
+## Flow templates
+
+A template is a flow TOML plus a `[template]` table; dock ships built-ins in `templates/` and reads yours from
+`~/.dock/templates`. Example, `templates/reel.toml`:
+
+```toml
+[template]
+description = "Short portrait reel: a short story, 5 illustrated scenes, a narrated 1080x1920 video (90 s max)"
+keywords = ["reel", "short", "shorts", "tiktok", "story video", "vertical video"]
+
+[params.topic]
+type = "string"
+required = true
+
+[[steps]]
+plugin = "dev.dock.story"
+command = "story"
+inputs = { prompt = "{params.topic}", length = "short" }
+# ... then scene (5 scenes) and video (1080x1920, max_seconds = 90)
+```
+
+Run it with `dock flow run reel topic="baby story"`, list templates with `dock flow list`. Only templates whose plugins
+are all installed are offered to `dock do`. A template's description and keywords are sent to the brain's model, so only use templates you trust.
 
 ## Not yet on the kit
 

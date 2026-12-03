@@ -41,9 +41,11 @@ built-in:
                             update installed plugins from the catalog
   server list               list the plugin servers dock started (id, port, pid, uptime, health)
   server stop <id>          stop a server dock started
-  flow run [--yes] [--keep] <file> [name=value...]
-                            run a flow: several plugins' commands, in order
-  flow check <file>         check a flow and show what it would do
+  flow run [--yes] [--keep] <file|template> [name=value...]
+                            run a flow (a file, or a template by name): several plugins' commands, in order
+  flow check <file|template>
+                            check a flow and show what it would do
+  flow list                 list the flow templates and whether their plugins are installed
   do [--yes] [--keep] [--] "<request>"
                             plan a flow from a request with a local model and your installed plugins, then run it
                             (needs the brain plugin)

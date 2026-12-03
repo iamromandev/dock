@@ -34,7 +34,7 @@ pending = 0  # invokes read from stdin and not yet finished; guarded by state_lo
 
 VALUE = {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "boolean"},
                    {"type": "array", "items": {"type": "string"}}]}
-FLOW_SCHEMA = {
+STEPS_SCHEMA = {
     "type": "object",
     "properties": {
         "params": {
@@ -63,6 +63,13 @@ FLOW_SCHEMA = {
     },
     "required": ["steps"],
 }
+TEMPLATE_SCHEMA = {
+    "type": "object",
+    "properties": {"template": {"type": "string"}, "params": {"type": "object", "additionalProperties": VALUE}},
+    "required": ["template"],
+    "additionalProperties": False,
+}
+FLOW_SCHEMA = {"oneOf": [STEPS_SCHEMA, TEMPLATE_SCHEMA]}
 
 SYSTEM = f"""You turn a request into a flow: an ordered list of steps, each running one command of one plugin.
 Answer with one JSON object only, shaped like:
@@ -80,6 +87,8 @@ Rules:
   Files the user asked for go to the current folder: leave out folder and file name inputs (such as `dir` or
   `output`) unless the request names one.
 - The `label` is optional.
+- If a template in the catalog's "templates" fits the request, answer {{"template": "<name>", "params": {{...}}}}
+  instead of steps, giving every required param of that template; otherwise plan steps.
 - A plugin with "installed": false may be used; dock installs it after the user approves the flow.
 
 Catalog:
@@ -142,12 +151,22 @@ def ask_model(prompt, catalog):
         raise PlanError("the model's answer is not JSON") from None
 
 
+def check_template(answer):
+    """A template answer is {"template": <non-empty str>, "params": <object>?} and nothing else; else PlanError."""
+    name, params = answer.get("template"), answer.get("params", {})
+    if (not isinstance(name, str) or not name or not isinstance(params, dict)
+            or set(answer) - {"template", "params"}):
+        raise PlanError("the model's template answer is malformed")
+
+
 def plan(inputs):
     prompt, catalog_path = inputs.get("prompt"), inputs.get("catalog")
     if not isinstance(prompt, str) or not isinstance(catalog_path, str):
         raise Failure("plan needs the inputs prompt and catalog", -32602)
     try:
         flow = ask_model(prompt, read_catalog(catalog_path))
+        if isinstance(flow, dict) and "template" in flow:
+            check_template(flow)
     except PlanError as e:
         say_error(str(e))
         return {"exit_code": 1}

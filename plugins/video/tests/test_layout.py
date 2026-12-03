@@ -33,7 +33,8 @@ class LayoutTest(unittest.TestCase):
         )
         cmd = m["commands"][0]
         self.assertEqual(cmd["name"], "video")
-        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "size", "output"])
+        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "size", "output", "max_seconds"])
+        self.assertEqual(m["uses_servers"], ["dev.dock.image", "dev.dock.narrate"])
 
     def test_dockerfile_has_python_3_15_2_ffmpeg_and_plugkit(self):
         text = (PLUGIN / "Dockerfile").read_text()

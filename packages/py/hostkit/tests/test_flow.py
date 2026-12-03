@@ -90,6 +90,25 @@ class LoadTests(unittest.TestCase):
         self.bad({"params": {"a": {"type": "int", "x": 1}}, "steps": [s]}, "unknown key 'x'")
 
 
+class TemplateTableTests(unittest.TestCase):
+    def test_template_table(self):
+        s = {"plugin": "p", "command": "c"}
+        ok = flow.from_json({"template": {"description": "d", "keywords": ["a", "b"]}, "steps": [s]})
+        self.assertEqual(ok.template, {"description": "d", "keywords": ("a", "b")})
+        self.assertEqual(flow.from_json({"template": {"description": "d"}, "steps": [s]}).template,
+                         {"description": "d", "keywords": ()})
+        self.assertIsNone(flow.from_json({"steps": [s]}).template)
+        for tpl, text in [({"description": "d", "x": 1}, "unknown key 'x'"), ({}, "description"),
+                          ({"description": ""}, "description"), ("d", "table"),
+                          ({"description": "d", "keywords": "a"}, "keywords"),
+                          ({"description": "d", "keywords": [1]}, "keywords")]:
+            with self.subTest(tpl=tpl), self.assertRaises(FlowError) as cm:
+                flow.from_json({"template": tpl, "steps": [s]})
+            self.assertIn(text, cm.exception.reason)
+        again = flow.load_toml(write(flow.to_toml(ok)))
+        self.assertEqual(again, ok)
+
+
 class CheckTests(unittest.TestCase):
     def errors(self, steps, params=None):
         return flow.check(Flow(params or {}, tuple(steps)), make_store())
@@ -153,6 +172,29 @@ class ListInputTests(unittest.TestCase):
         line = flow.render(f, make_store())[0]
         self.assertEqual(line, "1. dev.dock.unzip pack name=n files=a.pdf 'b c.pdf' '{params.a}'")
         self.assertNotIn("[", line)
+
+    def test_render_fills_param_refs_only_and_sanitizes(self):
+        f = flow.from_json(flow.tomllib.loads(GOOD))
+        plain = flow.render(f, make_store())
+        self.assertEqual(flow.render(f, make_store(), params={}), plain)
+        text = "\n".join(flow.render(f, make_store(), params={"url": "http://x\x1b[31m"}))
+        self.assertIn("url=http://x", text)
+        self.assertNotIn("\x1b", text)
+        self.assertIn("dir={work}", text)
+        self.assertIn("file={steps.1.files[0]}", text)
+
+    def test_bind_substitutes_params_and_the_saved_text_needs_none(self):
+        f = flow.from_json(flow.tomllib.loads(
+            '[template]\ndescription = "d"\n' + GOOD.replace('dir = "{work}"', 'dir = "x {params.url} {work}"')))
+        b = flow.bind(f, {"url": "http://x"})
+        self.assertIsNone(b.template)
+        self.assertEqual(b.params, {})
+        self.assertEqual(b.steps[0].inputs, {"url": "http://x", "dir": "x http://x {work}"})
+        self.assertEqual(b.steps[1].inputs["file"], "{steps.1.files[0]}")
+        back = flow.from_json(flow.tomllib.loads(flow.to_toml(b)))
+        self.assertEqual(back, b)
+        self.assertEqual(flow.check(back, make_store(), {}), [])
+        self.assertEqual(flow.from_json(flow.tomllib.loads(flow.to_toml(f))), f)  # template round-trips
 
     def test_a_flow_file_can_hold_a_list_and_round_trips(self):
         f = flow.load_toml(write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", "{params.x}"] }\n'))

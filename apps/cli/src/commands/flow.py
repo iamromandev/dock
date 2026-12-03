@@ -1,4 +1,4 @@
-"""dock flow run|check <file>: load, check, show, ask, then run a flow's steps in one Session."""
+"""dock flow run|check <file or template>, dock flow list: load, check, show, ask, then run a flow's steps in one Session."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from hostkit import flow, isolation, uimsg
+from hostkit import flow, isolation, templates, uimsg
 from hostkit.inputs import InputSpec, UsageError, check_values
 from hostkit.lifecycle import Session
 from hostkit.manifest import ManifestError
@@ -24,8 +24,9 @@ from src.ui.ui import make_ui
 BRAIN_ID = "dev.dock.brain"
 
 USAGE = """\
-usage: dock flow run [--yes] [--keep] <file> [name=value...]
-       dock flow check <file>
+usage: dock flow run [--yes] [--keep] <file|template> [name=value...]
+       dock flow check <file|template>
+       dock flow list
        dock do [--yes] [--keep] "<request>"
 """
 
@@ -57,8 +58,35 @@ def parse_params(f: flow.Flow, items: list[str]) -> dict:
             given[name] = value == "true"
         else:
             given[name] = value
+    return typed_params(f, given)
+
+
+def typed_params(f: flow.Flow, given: dict) -> dict:
+    """`given` (name -> value) checked against the flow's params: unknown, missing required or wrong type raise UsageError."""
     specs = [InputSpec(n, p["type"], p["required"]) for n, p in f.params.items()]
     return check_values(specs, given)
+
+
+def _warn(msg: str) -> None:
+    _err(f"dock: {uimsg.sanitize(msg)}")
+
+
+def _list(store: Store) -> int:
+    found = templates.load_all(store, _warn)
+    if not found:
+        print("no templates")
+        return 0
+    s = uimsg.sanitize
+    for name in sorted(found):
+        t = found[name]
+        assert t.flow.template is not None
+        print(f"{s(name)}  {s(t.flow.template['description'])}")
+        params = ", ".join(f"{s(n)} ({p['type']}, {'required' if p['required'] else 'optional'})"
+                           for n, p in t.flow.params.items())
+        print(f"  params: {params or 'none'}")
+        gone = templates.missing(t, store)
+        print("  available" if not gone else f"  missing: {', '.join(s(pid) for pid in gone)}")
+    return 0
 
 
 def _load(path: Path) -> flow.Flow:
@@ -83,8 +111,8 @@ def _show(lines: list[str], out=None) -> None:
 
 
 def _confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool | None,
-             ask: Callable[[str], str | None] | None) -> bool:
-    """Ask whether to run (y / N / s to save the flow first). Declined, refused or EOF is False; Ctrl-C propagates."""
+             ask: Callable[[str], str | None] | None, params: dict | None = None) -> bool:
+    """Ask whether to run (y / N / s to save the flow first, with `params` put into it). Declined, refused or EOF is False; Ctrl-C propagates."""
     if yes:
         return True
     if interactive is None:
@@ -106,7 +134,7 @@ def _confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool
             _err(f"dock: flow: {uimsg.sanitize(str(target))} exists; not overwritten")
             continue
         try:
-            text = flow.to_toml(f)
+            text = flow.to_toml(flow.bind(f, params) if params else f)
             with open(target, "x", encoding="utf-8") as fh:  # "x": never overwrite, never follow a symlink
                 fh.write(text)
         except (OSError, UnicodeError) as e:
@@ -118,10 +146,15 @@ def _confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool
 def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = None, interactive: bool | None = None,
              ask: Callable[[str], str | None] | None = None, cwd: Path | None = None, verbose: bool = False) -> int:
     """`runner` replaces the real Session (tests); `interactive` and `ask` replace the terminal."""
-    if not args or args[0] not in ("run", "check"):
+    if not args or args[0] not in ("run", "check", "list"):
         print(USAGE, file=sys.stderr, end="")
         return 2
     sub = args[0]
+    if sub == "list":
+        if len(args) != 1:
+            print(USAGE, file=sys.stderr, end="")
+            return 2
+        return _list(store)
     yes = sub == "run" and any(a in ("--yes", "-y") for a in args[1:])
     keep = sub == "run" and "--keep" in args[1:]
     rest = [a for a in args[1:] if not (sub == "run" and a in ("--yes", "-y", "--keep"))]
@@ -134,7 +167,17 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
         return 2
     path = paths.start_of(store) / rest[0]  # against the folder dock started in, not the out folder
     try:
-        f = _load(path)
+        t = None
+        f = None
+        if not path.is_file() and templates.NAME.fullmatch(rest[0]):  # a local file always wins
+            t = templates.find(store, rest[0], _warn)
+            if t is not None:
+                path, f = t.path, t.flow
+        if t is None and not path.is_file():
+            _err(f"dock: flow: no file or template named '{uimsg.sanitize(rest[0])}'")
+            return 1
+        if f is None:
+            f = _load(path)
     except (flow.FlowError, OSError) as e:
         _err(f"dock: flow: {uimsg.sanitize(str(e))}")
         return 1
@@ -155,7 +198,7 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
         for e in errors:
             _err(f"dock: flow: {uimsg.sanitize(str(e))}")
         return 1
-    lines = flow.render(f, store)
+    lines = flow.render(f, store, params=params)
     if sub == "check":
         _show(lines, sys.stdout)
         return 0
@@ -163,7 +206,7 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
     paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
     cwd = cwd or paths.start_of(store)  # a saved plan goes next to where dock was started
     try:
-        if not _confirm(f, path, cwd, yes, interactive, ask):
+        if not _confirm(f, path, cwd, yes, interactive, ask, params):
             return 1
     except KeyboardInterrupt:
         _err("")
@@ -238,8 +281,18 @@ def _catalog_command(c) -> dict:
     return {"name": c.name, "summary": c.summary, "inputs": inputs}
 
 
-def write_catalog(store: Store, work: Path) -> Path:
-    """<work>/catalog.json: what the brain may use. Installed plugins only, no brain."""
+def _catalog_template(t: templates.Template) -> dict:
+    assert t.flow.template is not None
+    return {"name": t.name, "description": t.flow.template["description"], "keywords": list(t.flow.template["keywords"]),
+            "params": {n: {"type": p["type"], "required": p["required"]} for n, p in t.flow.params.items()}}
+
+
+def _uses_brain(f: flow.Flow) -> bool:
+    return any(step.plugin == BRAIN_ID for step in f.steps)
+
+
+def write_catalog(store: Store, work: Path, found: dict[str, templates.Template] | None = None) -> Path:
+    """<work>/catalog.json: what the brain may use. Installed plugins only, no brain; templates whose plugins are all installed."""
     plugins = []
     for pid in sorted(store.index()):
         if pid == BRAIN_ID:
@@ -248,7 +301,8 @@ def write_catalog(store: Store, work: Path) -> Path:
         plugins.append({"id": m.id, "description": m.description, "permissions": list(m.permissions),
                         "commands": [_catalog_command(c) for c in m.commands]})
     path = work / "catalog.json"
-    path.write_text(json.dumps({"plugins": plugins}, indent=1), encoding="utf-8")
+    usable = [_catalog_template(t) for _, t in sorted((found or {}).items()) if not templates.missing(t, store) and not _uses_brain(t.flow)]
+    path.write_text(json.dumps({"plugins": plugins, "templates": usable}, indent=1), encoding="utf-8")
     return path
 
 
@@ -256,8 +310,10 @@ def missing_message(cmd: str, pid: str) -> str:
     return f"dock: {cmd}: {uimsg.sanitize(pid)} is not installed; run: dock plugin install {uimsg.sanitize(pid)}"
 
 
-def _plan(store: Store, runner: flow.StepRunner, prompt: str, catalog: Path) -> flow.Flow:
-    """Ask the brain for a flow and check it; raises FlowError with the reason when it cannot be used.
+def _plan(store: Store, runner: flow.StepRunner, prompt: str, catalog: Path,
+          found: dict[str, templates.Template] | None = None) -> tuple[flow.Flow, dict]:
+    """Ask the brain for a flow (or a template and its params) and check it; returns the flow and its params.
+    Raises FlowError with the reason when it cannot be used.
 
     A flow that uses a plugin that is not installed is returned unchecked: cmd_do says what to install."""
     try:
@@ -269,17 +325,42 @@ def _plan(store: Store, runner: flow.StepRunner, prompt: str, catalog: Path) -> 
         raise flow.FlowError(None, f"the brain failed (exit code {code})")
     if "flow" not in result:
         raise flow.FlowError(None, "the brain gave no flow")
-    f = flow.from_json(result["flow"])
+    answer = result["flow"]
+    if isinstance(answer, dict) and "template" in answer:
+        return _from_template(store, answer, found or {})
+    f = flow.from_json(answer)
     if any(p["required"] for p in f.params.values()):
         raise flow.FlowError(None, "the flow declares required params, and a planned flow has none to give")
-    if any(step.plugin == BRAIN_ID for step in f.steps):
+    if _uses_brain(f):
         raise flow.FlowError(None, "a step may not use the brain")
     if _missing(f, store):
-        return f
+        return f, {}
     errors = flow.check(f, store, {})
     if errors:
         raise flow.FlowError(None, "; ".join(str(e) for e in errors))
-    return f
+    return f, {}
+
+
+def _from_template(store: Store, answer: dict, found: dict[str, templates.Template]) -> tuple[flow.Flow, dict]:
+    if "steps" in answer:
+        raise flow.FlowError(None, "the answer has both a template and steps")
+    name = answer["template"]
+    t = found.get(name) if isinstance(name, str) else None
+    if t is None or templates.missing(t, store):
+        raise flow.FlowError(None, f"unknown or unavailable template '{name}'")
+    if _uses_brain(t.flow):
+        raise flow.FlowError(None, "a step may not use the brain")
+    given = answer.get("params", {})
+    if not isinstance(given, dict):
+        raise flow.FlowError(None, "template params must be an object")
+    try:
+        params = typed_params(t.flow, given)
+    except UsageError as e:
+        raise flow.FlowError(None, str(e)) from e
+    errors = flow.check(t.flow, store, params)
+    if errors:
+        raise flow.FlowError(None, "; ".join(str(e) for e in errors))
+    return t.flow, params
 
 
 def _missing(f: flow.Flow, store: Store) -> list[str]:
@@ -321,8 +402,9 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
     if interactive is None:
         interactive = sys.stdin.isatty() and sys.stderr.isatty()
     try:
+        found = templates.load_all(store, _warn)
         work = _new_work_folder(store)
-        catalog_file = write_catalog(store, work)
+        catalog_file = write_catalog(store, work, found)
     except (OSError, ManifestError) as e:
         _err(f"dock: do: cannot prepare the work folder: {uimsg.sanitize(str(e))}")
         return 1
@@ -332,7 +414,7 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
     try:
         runner, session = _open(store, runner, verbose, work)
         try:
-            f = _plan(store, runner, rest[0], catalog_file)
+            f, params = _plan(store, runner, rest[0], catalog_file, found)
         except flow.FlowError as e:
             _stop_brain(session)
             shutil.rmtree(work, ignore_errors=True)  # no step ran: it only held catalog.json
@@ -345,17 +427,17 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
                 _err(missing_message("do", pid))
             shutil.rmtree(work, ignore_errors=True)
             return 1
-        errors = flow.check(f, store, {})
+        errors = flow.check(f, store, params)
         if errors:
             shutil.rmtree(work, ignore_errors=True)
             _err(f"dock: do: the plugins changed since the plan: {uimsg.sanitize('; '.join(str(e) for e in errors))}")
             return 1
-        _show(flow.render(f, store))
+        _show(flow.render(f, store, params=params))
         paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
-        if not _confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask):
+        if not _confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask, params):
             shutil.rmtree(work, ignore_errors=True)
             return 1
-        return _execute(f, {}, store, runner, work, keep, session)
+        return _execute(f, params, store, runner, work, keep, session)
     except KeyboardInterrupt:
         _err(f"work folder kept: {shown}")
         return 130

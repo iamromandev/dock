@@ -145,6 +145,19 @@ def _server_spec(path: Path, root: Path, spec) -> ServerSpec:
     return ServerSpec(cmd, tuple(args), port, health, timeout)
 
 
+def _uses_servers(path: Path, own_id: str, ids) -> tuple[str, ...]:
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        raise ManifestError(f"{path}: uses_servers must be a list of plugin ids")
+    for i in ids:
+        if not _PLUGIN_ID.fullmatch(i):
+            raise ManifestError(f"{path}: uses_servers entry {i!r} is not a valid plugin id")
+        if i == own_id:
+            raise ManifestError(f"{path}: uses_servers must not list the plugin itself")
+    if len(set(ids)) != len(ids):
+        raise ManifestError(f"{path}: uses_servers lists a plugin id twice")
+    return tuple(ids)
+
+
 @dataclass
 class Manifest:
     id: str
@@ -158,6 +171,7 @@ class Manifest:
     env: list[str] = field(default_factory=list)  # host variables passed into the container, by name
     kit: str | None = None  # "plugkit": dock adds the kit to the plugin when it installs it
     server: ServerSpec | None = None  # [server]: a host program dock starts (once approved) before a command runs
+    uses_servers: tuple[str, ...] = ()  # ids of plugins whose granted servers dock starts before this one runs
 
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
@@ -254,6 +268,7 @@ class Manifest:
                 raise ManifestError(f"{path}: unknown permission {p!r} (known: {', '.join(KNOWN_PERMISSIONS)})")
 
         server = _server_spec(path, root, data["server"]) if "server" in data else None
+        uses_servers = _uses_servers(path, data["id"], data.get("uses_servers", []))
 
         return cls(
             id=data["id"],
@@ -267,6 +282,7 @@ class Manifest:
             env=env,
             kit=kit,
             server=server,
+            uses_servers=uses_servers,
         )
 
     def command(self, name: str) -> Command | None:
