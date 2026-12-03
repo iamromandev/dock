@@ -23,6 +23,7 @@ UV := uv
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	scene-install scene-check scene-check-ci scene-test scene-clean \
+	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
@@ -34,7 +35,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -305,6 +306,22 @@ scene-test: # Run the scene plugin's tests (the tests answer llm.chat with a fak
 
 scene-clean: # Remove the scene plugin's Python caches
 	$(MOON) run scene:clean
+
+## video - delegates to plugins/video/moon.yml
+video-install: # Install the video plugin's dev tools
+	$(MOON) run video:install
+
+video-check: # Lint + typecheck the video plugin (fixes what ruff can)
+	$(MOON) run video:check
+
+video-check-ci: # Lint + typecheck the video plugin without fixing anything. For CI.
+	$(MOON) run video:check-ci
+
+video-test: # Run the video plugin's tests (fake image and narrate servers; the ffmpeg test is skipped without ffmpeg; no Docker or GPU needed)
+	$(MOON) run video:test
+
+video-clean: # Remove the video plugin's Python caches
+	$(MOON) run video:clean
 
 ## translate - delegates to plugins/translate/moon.yml
 translate-install: # Install the translate plugin's dev tools
