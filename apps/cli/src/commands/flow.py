@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import secrets
 import shutil
@@ -11,12 +10,12 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from hostkit import approve, catalog, flow, isolation, uimsg
+from hostkit import flow, isolation, uimsg
 from hostkit.inputs import InputSpec, UsageError, check_values
 from hostkit.lifecycle import Session
-from hostkit.manifest import Manifest, ManifestError
+from hostkit.manifest import ManifestError
 from hostkit.process import PluginError
-from hostkit.store import Store, staged
+from hostkit.store import Store
 
 from src.config import paths
 from src.terminal.stdio import ask_stdin
@@ -33,6 +32,7 @@ usage: dock flow run [--yes] [--keep] <file> [name=value...]
 DO_USAGE = """\
 usage: dock do [--yes] [--keep] [--] "<request>"
   a request that starts with '-' goes after --, e.g. dock do -- "-5 degrees"
+  only installed plugins are used; install others first with: dock plugin install <id>
 """
 
 
@@ -145,6 +145,11 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
         except UsageError as e:
             _err(f"dock: flow run: {uimsg.sanitize(str(e))}")
             return 2
+    missing = _missing(f, store)
+    if missing:
+        for pid in missing:
+            _err(missing_message(f"flow {sub}", pid))
+        return 1
     errors = flow.check(f, store, params if sub == "run" else None)
     if errors:
         for e in errors:
@@ -233,44 +238,28 @@ def _catalog_command(c) -> dict:
     return {"name": c.name, "summary": c.summary, "inputs": inputs}
 
 
-class _Lookup:
-    """A store for flow.check and flow.render: installed plugins first, then the available (not installed) ones."""
-
-    def __init__(self, store: Store, available: dict[str, Manifest]):
-        self.store = store
-        self.available = available
-        self.dirs = store.dirs  # flow.render names the out folder in the Permissions block
-
-    def get(self, plugin_id: str) -> Manifest:
-        try:
-            return self.store.get(plugin_id)
-        except ManifestError:
-            if plugin_id in self.available:
-                return self.available[plugin_id]
-            raise
-
-
-def _catalog_entry(m: Manifest, installed: bool) -> dict:
-    return {"id": m.id, "description": m.description, "permissions": list(m.permissions), "installed": installed,
-            "commands": [_catalog_command(c) for c in m.commands]}
-
-
-def write_catalog(store: Store, work: Path, available: dict[str, Manifest] | None = None) -> Path:
-    """<work>/catalog.json: what the brain may use. Installed plugins, then available ones (not installed), no brain."""
-    index = store.index()
-    plugins = [_catalog_entry(store.get(pid), True) for pid in sorted(index) if pid != BRAIN_ID]
-    for pid in sorted(available or {}):
-        if pid != BRAIN_ID and pid not in index:
-            plugins.append(_catalog_entry((available or {})[pid], False))
+def write_catalog(store: Store, work: Path) -> Path:
+    """<work>/catalog.json: what the brain may use. Installed plugins only, no brain."""
+    plugins = []
+    for pid in sorted(store.index()):
+        if pid == BRAIN_ID:
+            continue
+        m = store.get(pid)
+        plugins.append({"id": m.id, "description": m.description, "permissions": list(m.permissions),
+                        "commands": [_catalog_command(c) for c in m.commands]})
     path = work / "catalog.json"
     path.write_text(json.dumps({"plugins": plugins}, indent=1), encoding="utf-8")
     return path
 
 
-def _plan(store, runner: flow.StepRunner, prompt: str, catalog: Path) -> flow.Flow:
+def missing_message(cmd: str, pid: str) -> str:
+    return f"dock: {cmd}: {uimsg.sanitize(pid)} is not installed; run: dock plugin install {uimsg.sanitize(pid)}"
+
+
+def _plan(store: Store, runner: flow.StepRunner, prompt: str, catalog: Path) -> flow.Flow:
     """Ask the brain for a flow and check it; raises FlowError with the reason when it cannot be used.
 
-    `store` is a Store or a _Lookup (so steps may use available plugins)."""
+    A flow that uses a plugin that is not installed is returned unchecked: cmd_do says what to install."""
     try:
         result = runner(BRAIN_ID, "plan", {"prompt": prompt, "catalog": str(catalog)})
     except (PluginError, ManifestError) as e:
@@ -285,6 +274,8 @@ def _plan(store, runner: flow.StepRunner, prompt: str, catalog: Path) -> flow.Fl
         raise flow.FlowError(None, "the flow declares required params, and a planned flow has none to give")
     if any(step.plugin == BRAIN_ID for step in f.steps):
         raise flow.FlowError(None, "a step may not use the brain")
+    if _missing(f, store):
+        return f
     errors = flow.check(f, store, {})
     if errors:
         raise flow.FlowError(None, "; ".join(str(e) for e in errors))
@@ -295,45 +286,6 @@ def _missing(f: flow.Flow, store: Store) -> list[str]:
     """Plugin ids the flow uses that are not installed, in step order, once each."""
     index = store.index()
     return [pid for pid in dict.fromkeys(s.plugin for s in f.steps) if pid not in index]
-
-
-def _show_missing(missing: list[str], manifests: dict[str, Manifest], will_install: bool, dirs=None) -> None:
-    """The not-installed block; it promises an install only when a y will really do one."""
-    _err("Not installed (installed if you answer y):" if will_install else "Not installed:")
-    for pid in missing:
-        m = manifests[pid]
-        _err(f"  {uimsg.sanitize(pid)} {uimsg.sanitize(m.version)}: "
-             f"{', '.join(uimsg.sanitize(g) for g in approve.grants(m, dirs)) or 'none'}")
-
-
-def _stage_missing(stack: contextlib.ExitStack, missing: list[str],
-                   offered: dict[str, catalog.Available]) -> dict[str, tuple[Path, Manifest]]:
-    """A private copy of each missing plugin's catalog folder, kept until `stack` closes, with its manifest.
-
-    What is shown, approved and installed is read from these copies, so a later change to the catalog folder
-    cannot add anything. Raises ManifestError when a copy is not the plugin the scan found."""
-    result: dict[str, tuple[Path, Manifest]] = {}
-    for pid in missing:
-        source = offered[pid].folder
-        folder = stack.enter_context(staged(source))
-        m = Manifest.load(folder)
-        if m.id != pid:
-            raise ManifestError(f"{source} now holds {m.id}, not {pid}; nothing was installed")
-        result[pid] = (folder, m)
-    return result
-
-
-def _install_missing(missing: list[str], folders: dict[str, tuple[Path, Manifest]], store: Store) -> bool:
-    """Install each staged copy (already approved with the flow); False after the first failure."""
-    for pid in missing:
-        try:
-            # the list shown with the flow held host:server, and the user answered y: that is the grant
-            m = store.install(folders[pid][0], server_granted=approve.server_added(folders[pid][1], None))
-        except (ManifestError, OSError) as e:
-            _err(f"dock: do: cannot install {uimsg.sanitize(pid)}: {uimsg.sanitize(str(e))}")
-            return False
-        _err(f"installed {uimsg.sanitize(m.id)} {uimsg.sanitize(m.version)}")
-    return True
 
 
 def _stop_brain(session: Session | None) -> None:
@@ -369,29 +321,8 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
     if interactive is None:
         interactive = sys.stdin.isatty() and sys.stderr.isatty()
     try:
-        installed = store.index()
-        offered: dict[str, catalog.Available] = {}
-        try:
-            found = catalog.load(store)
-        except (OSError, ManifestError) as e:  # the catalog is optional: a broken one costs only the extras
-            _err(f"dock: do: catalog skipped: {uimsg.sanitize(str(e))}")
-            found = []
-        repeated: set[str] = set()
-        for a in found:
-            pid = a.manifest.id
-            if pid in installed:
-                continue
-            if pid in offered:
-                if pid not in repeated:
-                    repeated.add(pid)
-                    _err(f"dock: do: {uimsg.sanitize(pid)} is in several catalog folders; "
-                         f"using {uimsg.sanitize(str(offered[pid].folder))}")
-                continue
-            offered[pid] = a
-        manifests = {pid: a.manifest for pid, a in offered.items()}
-        lookup = _Lookup(store, manifests)
         work = _new_work_folder(store)
-        catalog_file = write_catalog(store, work, manifests)
+        catalog_file = write_catalog(store, work)
     except (OSError, ManifestError) as e:
         _err(f"dock: do: cannot prepare the work folder: {uimsg.sanitize(str(e))}")
         return 1
@@ -401,7 +332,7 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
     try:
         runner, session = _open(store, runner, verbose, work)
         try:
-            f = _plan(lookup, runner, rest[0], catalog_file)
+            f = _plan(store, runner, rest[0], catalog_file)
         except flow.FlowError as e:
             _stop_brain(session)
             shutil.rmtree(work, ignore_errors=True)  # no step ran: it only held catalog.json
@@ -409,35 +340,21 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
             return 1
         _stop_brain(session)  # it has the llm permission and the work mount: not while the steps run
         missing = _missing(f, store)
-        with contextlib.ExitStack() as stack:  # the staged copies live until the install is done
-            try:
-                copies = _stage_missing(stack, missing, offered)
-            except (OSError, ManifestError) as e:
-                shutil.rmtree(work, ignore_errors=True)
-                _err(f"dock: do: cannot stage the plugins: {uimsg.sanitize(str(e))}")
-                return 1
-            staged_lookup = _Lookup(store, {pid: m for pid, (_, m) in copies.items()})
-            errors = flow.check(f, staged_lookup, {})  # the copies are what will run: check them
-            if errors:
-                shutil.rmtree(work, ignore_errors=True)
-                _err(f"dock: do: the plugins changed since the plan: {uimsg.sanitize('; '.join(str(e) for e in errors))}")
-                return 1
-            _show(flow.render(f, staged_lookup, set(missing)))
-            paths.warn_if_in_unused(store, [staged_lookup.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
-            will_install = interactive and not yes
-            if missing:
-                _show_missing(missing, {pid: m for pid, (_, m) in copies.items()}, will_install, store.dirs)
-                if not will_install:  # nothing is installed without an interactive y
-                    for pid in missing:
-                        _err(f"dock: do: {uimsg.sanitize(pid)} is not installed; run: dock plugin install {uimsg.sanitize(pid)}")
-                    shutil.rmtree(work, ignore_errors=True)
-                    return 1
-            if not _confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask):
-                shutil.rmtree(work, ignore_errors=True)
-                return 1
-            if not _install_missing(missing, copies, store):
-                shutil.rmtree(work, ignore_errors=True)
-                return 1
+        if missing:  # dock only runs installed plugins: nothing is installed here
+            for pid in missing:
+                _err(missing_message("do", pid))
+            shutil.rmtree(work, ignore_errors=True)
+            return 1
+        errors = flow.check(f, store, {})
+        if errors:
+            shutil.rmtree(work, ignore_errors=True)
+            _err(f"dock: do: the plugins changed since the plan: {uimsg.sanitize('; '.join(str(e) for e in errors))}")
+            return 1
+        _show(flow.render(f, store))
+        paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
+        if not _confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask):
+            shutil.rmtree(work, ignore_errors=True)
+            return 1
         return _execute(f, {}, store, runner, work, keep, session)
     except KeyboardInterrupt:
         _err(f"work folder kept: {shown}")

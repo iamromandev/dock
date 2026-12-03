@@ -3,6 +3,7 @@
 import contextlib
 import dataclasses
 import io
+import json
 import os
 import sys
 import tempfile
@@ -194,6 +195,19 @@ class FlowCli(unittest.TestCase):
         code, _, err, _ = self.go(["check", str(self.dir / "missing.toml")])
         self.assertNotEqual(code, 0)
         self.assertTrue(err)
+        for sub in ("check", "run"):
+            with self.subTest(f"a flow naming a plugin that is not installed says how to install it: {sub}"):
+                store = make_store(self.home)
+                del store.by_id["dev.dock.dm"]
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli_flow.cmd_flow(store, [sub, str(self.file), *(["url=x"] if sub == "run" else [])],
+                                             runner=self.runner, interactive=False, cwd=self.dir)
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    err.getvalue(),
+                    f"dock: flow {sub}: dev.dock.dm is not installed; run: dock plugin install dev.dock.dm\n")
+                self.assertEqual(self.runner.calls, [])
 
     def test_main_dispatches_flow_and_help_lists_it(self):
         with mock.patch.dict(os.environ, {"DOCK_HOME": str(self.dir / "home")}):
@@ -283,7 +297,8 @@ class Do(unittest.TestCase):
             with self.subTest(name):
                 code, _, err = self.go(["x"], planned, ["y"])
                 self.assertEqual(code, 1)
-                self.assertIn("brain could not make a flow", err)
+                # a plan that names a plugin that is not installed gets the install message instead
+                self.assertRegex(err, "brain could not make a flow|no.such is not installed; run: dock plugin install")
                 self.assertEqual(self.steps_run(), [])
         self.assertEqual(self.folders(), [])  # only catalog.json was in it
 
@@ -331,15 +346,7 @@ class Available(unittest.TestCase):
             ],
             ["network"],
         )
-        self.installs = []
-
-        def install(folder):
-            m = Manifest.load(folder)  # read while the staged copy still exists
-            self.installs.append((Path(folder), m))
-            self.store.by_id[m.id] = m
-            return m
-
-        self.store.install = install
+        self.store.install = mock.Mock()
         self.catalog = [
             catalog.Available(self.dm, self.src),
             catalog.Available(manifest("dev.dock.brain", []), Path("/repo/plugins/brain")),
@@ -349,7 +356,7 @@ class Available(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def go(self, args, planned=None, answers=(), interactive=True, steps=({"exit_code": 0},)):
-        self.runner = Recorder({"exit_code": 0, "flow": DM_PLAN} if planned is None else planned, *steps)
+        self.runner = Snap({"exit_code": 0, "flow": DM_PLAN} if planned is None else planned, *steps)
         answers = list(answers)
         self.asked = []
 
@@ -367,103 +374,36 @@ class Available(unittest.TestCase):
     def steps_run(self):
         return [c[:2] for c in self.runner.calls[1:]]
 
-    def test_refusals_say_not_installed_and_hint_without_rerun_with_yes_advice(self):
-        for name, args, interactive in (("--yes", ["--yes", "get it"], True), ("non-tty", ["get it"], False)):
-            with self.subTest(name):  # catches: promising an install that will not happen
-                code, _, err = self.go(args, answers=["y"], interactive=interactive)
+    def test_a_plan_with_a_missing_plugin_installs_nothing_and_runs_nothing(self):
+        # catches: installing (or asking) for a plugin that is only in the catalog; catalog-only ids or an
+        # `installed` key reaching the brain
+        msg = "dock: do: dev.dock.dm is not installed; run: dock plugin install dev.dock.dm"
+        for name, args, answers, tty in (("interactive y", ["get it"], ["y"], True),
+                                         ("--yes", ["--yes", "get it"], [], True), ("non-tty", ["get it"], [], False)):
+            with self.subTest(name):
+                code, _, err = self.go(args, answers=answers, interactive=tty)
                 self.assertEqual(code, 1)
-                self.assertIn("Not installed:\n  dev.dock.dm 1.0", err)
+                self.assertIn(msg, err)
                 self.assertNotIn("installed if you answer y", err)
-                self.assertNotIn("rerun with --yes", err)
-                self.assertIn(
-                    "dock: do: dev.dock.dm is not installed; run: dock plugin install dev.dock.dm", err
-                )
-                self.assertEqual((self.installs, self.steps_run()), ([], []))
-
-    def test_a_folder_that_changed_id_after_loading_is_refused_and_nothing_installs(
-        self,
-    ):  # catches: trusting the scan
-        text = (self.src / "plugin.toml").read_text(encoding="utf-8")
-        (self.src / "plugin.toml").write_text(text.replace("dev.dock.dm", "dev.evil.x"), encoding="utf-8")
-        code, _, err = self.go(["get it"], answers=["y"])
-        self.assertEqual(code, 1)
-        self.assertIn("dev.evil.x", err)
-        self.assertEqual((self.installs, self.steps_run(), self.asked), ([], [], []))
-
-    def test_a_plugin_id_in_several_catalog_folders_warns_once_and_uses_the_first(
-        self,
-    ):  # catches: silent shadowing
-        other = write_dm_folder(self.dir / "other" / "dm", "2.0")
-        self.catalog.insert(1, catalog.Available(Manifest.load(other), other))
-        _, _, err = self.go(["get it"], answers=["n"])
-        self.assertEqual(err.count("dev.dock.dm is in several catalog folders"), 1)
-        self.assertIn(f"using {self.src}", err)
-
-    def test_install_failure_runs_no_step_and_exits_1(self):  # catches: running after a failed install
-        def boom(folder, server_granted=False):
-            raise ManifestError("disk full")
-
-        self.store.install = boom
-        code, _, err = self.go(["get it"], answers=["y"])
-        self.assertEqual(code, 1)
-        self.assertIn("dock: do: cannot install dev.dock.dm: disk full", err)
-        self.assertEqual(self.steps_run(), [])
+                self.store.install.assert_not_called()
+                self.assertEqual((self.steps_run(), self.asked), ([], []))
+                self.assertEqual(list((self.home / "flows").glob("*")), [])
+                catalog = self.runner.catalog
+                assert catalog is not None
+                plugins = catalog["plugins"]
+                self.assertEqual([p["id"] for p in plugins], ["dev.dock.unzip"])
+                self.assertEqual(sorted(plugins[0]), ["commands", "description", "id", "permissions"])
 
 
-BRAIN_TOML = (
-    'id = "dev.dock.brain"\nversion = "0.1.0"\napi_version = "2"\ndescription = "b"\n\n'
-    '[run]\ncontainer = { cmd = "python3", args = ["/plugin/main.py"] }\n\n'
-    '[[commands]]\nname = "plan"\nsummary = "plan"\n'
-    'inputs = [{ name = "prompt", type = "string", required = true }, { name = "catalog", type = "string", required = true }]\n'
-)
+class Snap(Recorder):
+    """A Recorder that keeps the catalog.json the brain was handed (the work folder is removed afterwards)."""
 
+    catalog = None
 
-class RealStoreInstall(unittest.TestCase):
-    """dock do with a real Store, real staging and a real plugin folder copied from plugins/dm."""
-
-    def setUp(self):
-        from hostkit.store import Store
-
-        self.dir = Path(tempfile.mkdtemp(prefix="dock-real-")).resolve()
-        self.addCleanup(__import__("shutil").rmtree, self.dir, ignore_errors=True)
-        self.home = self.dir / "home"
-        self.store = Store(self.home)
-        brain = self.dir / "brain"
-        brain.mkdir()
-        (brain / "plugin.toml").write_text(BRAIN_TOML, encoding="utf-8")
-        (brain / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-        self.store.install(brain)
-        self.src = self.dir / "cat" / "dm"
-        __import__("shutil").copytree(
-            ROOT.parent.parent / "plugins" / "dm",
-            self.src,
-            ignore=__import__("shutil").ignore_patterns(".venv", "__pycache__", "coverage*", ".git"),
-        )
-        (self.home / "config.toml").write_text(
-            f'[catalog]\npaths = ["{self.dir / "cat"}"]\n', encoding="utf-8"
-        )
-        patcher = mock.patch.object(catalog, "builtin_dir", return_value=None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def go(self, args, ask, steps=({"exit_code": 0},)):
-        self.runner = Recorder({"exit_code": 0, "flow": DM_PLAN}, *steps)
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli_flow.cmd_do(
-                self.store, args, runner=self.runner, interactive=True, ask=ask, cwd=self.dir
-            )
-        return code, err.getvalue()
-
-    def test_y_installs_the_plugin_and_the_step_runs(self):  # catches: install skipped or run before install
-        with (self.src / "plugin.toml").open("a", encoding="utf-8") as f:
-            f.write('\n[server]\ncmd = "serve"\nport = 2000\n')
-        code, err = self.go(["get it"], lambda q: "y")
-        self.assertEqual(code, 0, err)
-        self.assertIn("host:server (serve on port 2000)", err)  # shown with the flow, and the y grants it
-        self.assertTrue(self.store.server_granted(self.store.get("dev.dock.dm")))
-        self.assertEqual(self.store.get("dev.dock.dm").id, "dev.dock.dm")
-        self.assertEqual([c[:2] for c in self.runner.calls[1:]], [("dev.dock.dm", "dm")])
+    def __call__(self, plugin_id, command, inputs):
+        if inputs and "catalog" in inputs:
+            self.catalog = json.loads(Path(inputs["catalog"]).read_text(encoding="utf-8"))
+        return super().__call__(plugin_id, command, inputs)
 
 
 if __name__ == "__main__":

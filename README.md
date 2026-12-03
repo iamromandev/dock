@@ -124,7 +124,7 @@ inputs = { file = "{steps.1.files[0]}" }
 ## dock do
 
 `dock do "<request>"` asks a local model to plan a flow from your request, shows it, and runs it after you approve
-(`y`, `N`, or `s` to save it as `plan.flow.toml`), the same way as `dock flow run`. Flags: `--yes`, `--keep`. A request that starts with `-` goes after `--`: `dock do -- "-5 degrees"`.
+(`y`, `N`, or `s` to save it as `plan.flow.toml`), the same way as `dock flow run`. Flags: `--yes`, `--keep`. A request that starts with `-` goes after `--`: `dock do -- "-5 degrees"`. `dock do` uses only installed plugins and never installs one: run `dock plugin install` first.
 
 - Install the brain once: `dock plugin install plugins/brain`.
 - Install the llm plugin too, which does the model calls: `dock plugin install plugins/llm`. The brain itself has no network.
