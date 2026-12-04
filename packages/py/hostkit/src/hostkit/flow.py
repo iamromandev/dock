@@ -309,7 +309,11 @@ def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(
     lines += ["", "Permissions:"]
     for pid in dict.fromkeys(s.plugin for s in f.steps):
         try:
-            grants = approve.grants(store.get(pid), store.dirs)
+            m = store.get(pid)
+            grants = approve.grants(m, store.dirs)
+            if m.server is not None and not store.server_granted(m):  # dock will not start it: say so here
+                grants = [f"{g} not approved, dock will not start it" if g.startswith("host:server (") else g
+                          for g in grants]
         except ManifestError:
             lines.append(f"  {_s(pid)}: not installed")
             continue

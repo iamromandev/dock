@@ -1,3 +1,4 @@
+from unittest import mock
 """Flow model: loading, static check, render and the runner with a fake StepRunner. No Docker needed."""
 
 import sys
@@ -50,6 +51,9 @@ class FakeStore:
         if plugin_id not in self.by_id:
             raise ManifestError(f"{plugin_id} is not installed")
         return self.by_id[plugin_id]
+
+    def server_granted(self, m):
+        return True
 
 
 def make_store(home=None):
@@ -172,6 +176,17 @@ class ListInputTests(unittest.TestCase):
         line = flow.render(f, make_store())[0]
         self.assertEqual(line, "1. dev.dock.unzip pack name=n files=a.pdf 'b c.pdf' '{params.a}'")
         self.assertNotIn("[", line)
+
+    def test_render_marks_a_server_that_is_not_approved(self):
+        # bug: the approval screen listed host:server for a plugin whose server dock would never start
+        f = flow.from_json({"steps": [{"plugin": "dev.dock.music", "command": "music", "inputs": {}}]})
+        store = mock.Mock(dirs=None)
+        store.get.return_value = mock.Mock(permissions=["network"], env=[], server=mock.Mock(key=lambda: "uv run x :7865"))
+        for granted, mark in ((False, True), (True, False)):
+            store.server_granted.return_value = granted
+            line = flow.render(f, store)[-1]
+            self.assertIn("host:server (uv run x on port 7865)", line)
+            self.assertEqual("not approved" in line, mark)
 
     def test_render_fills_param_refs_only_and_sanitizes(self):
         f = flow.from_json(flow.tomllib.loads(GOOD))

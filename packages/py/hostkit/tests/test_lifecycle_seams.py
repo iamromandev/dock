@@ -247,6 +247,20 @@ class InvokeInputs(unittest.TestCase):
                 self.start.assert_not_called()
                 self.assertIn(("p", "warn", message), session.events)
 
+    def test_an_unapproved_own_server_is_named_before_the_plugin_runs(self):
+        # bug: dock silently skipped starting a plugin's own unapproved server and the plugin's error pointed elsewhere
+        for granted, warned in ((False, True), (True, False)):
+            with self.subTest(granted=granted):
+                session, manifest = self.session_to_start(uses_servers=(), id="dev.dock.music", server=object())
+                session.store = mock.Mock()
+                session.store.server_granted.return_value = granted
+                with mock.patch.object(server, "ensure"):
+                    result = session.invoke_inputs(manifest, "go", {})
+                self.assertEqual(result, {"exit_code": 0})  # it may use a server elsewhere (an env URL)
+                message = ("dev.dock.music's server is not approved, so dock did not start it; "
+                           "to approve it: dock plugin install dev.dock.music")
+                self.assertEqual(("p", "warn", message) in session.events, warned)
+
     def test_a_reused_live_process_still_gets_its_servers_ensured(self):
         # bug: a dep or own server that died after the first run is not restarted while the plugin process lives
         d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
