@@ -1,0 +1,13 @@
+# The subtitle tests in the plugin's own image toolchain (Debian ffmpeg, which has libass), so the burn tests run.
+# Build with the repo root as context: docker build -f plugins/subtitle/Dockerfile.test -t dock-subtitle-test .
+FROM python:3.15.2-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir pytest==9.1.1
+COPY packages/py/plugkit/ /repo/packages/py/plugkit/
+COPY packages/py/hostkit/ /repo/packages/py/hostkit/
+COPY plugins/subtitle/ /repo/plugins/subtitle/
+WORKDIR /repo/plugins/subtitle
+ENV PYTHONPATH=/repo/packages/py/plugkit/src SUBTITLE_REQUIRE_LIBASS=1
+CMD ["python", "-m", "pytest", "tests", "-p", "no:cacheprovider"]

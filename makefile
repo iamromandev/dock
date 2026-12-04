@@ -28,6 +28,7 @@ UV := uv
 	translate-install translate-check translate-check-ci translate-test translate-clean \
 	podcast-install podcast-check podcast-check-ci podcast-test podcast-clean \
 	news-install news-check news-check-ci news-test news-clean \
+	subtitle-install subtitle-check subtitle-check-ci subtitle-test subtitle-test-docker subtitle-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -38,7 +39,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -389,6 +390,26 @@ news-test: # Run the news plugin's tests (the plugin's stdio tests need no Docke
 
 news-clean: # Remove the news plugin's Python caches
 	$(MOON) run news:clean
+
+## subtitle - delegates to plugins/subtitle/moon.yml
+subtitle-install: # Install the subtitle plugin's dev tools
+	$(MOON) run subtitle:install
+
+subtitle-check: # Lint + typecheck the subtitle plugin (fixes what ruff can)
+	$(MOON) run subtitle:check
+
+subtitle-check-ci: # Lint + typecheck the subtitle plugin without fixing anything. For CI.
+	$(MOON) run subtitle:check-ci
+
+subtitle-test: # Run the subtitle plugin's tests (need ffmpeg on PATH, no Docker; the burn tests are skipped without a libass build)
+	$(MOON) run subtitle:test
+
+subtitle-test-docker: # Run the subtitle tests inside an image with libass (needs Docker or podman); the burn tests must run, not skip
+	docker build -f plugins/subtitle/Dockerfile.test -t dock-subtitle-test .
+	docker run --rm -e SUBTITLE_REQUIRE_LIBASS=1 dock-subtitle-test
+
+subtitle-clean: # Remove the subtitle plugin's Python caches
+	$(MOON) run subtitle:clean
 
 ## llm - delegates to plugins/llm/moon.yml
 llm-install: # Install the llm plugin's dev tools
