@@ -45,6 +45,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
 │  ├─ podcast/     turns a text, Markdown or subtitle file into a two-host spoken conversation with a local Ollama model and the local narrate server, optionally over background music (moon project `podcast`)
 │  ├─ news/        searches recent news on its own local SearXNG server and has a local Ollama model write a Markdown digest; phase 1 holds the server and the option checks (moon project `news`)
+│  ├─ subtitle/    adds an SRT or WebVTT file to a video with ffmpeg, as a soft track or burned into the picture (moon project `subtitle`)
 │  └─ llm/         the only plugin that talks to Ollama: one chat call that story, brain, summarize and translate reach through the host's `llm.chat` (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
@@ -91,6 +92,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |
 | `make podcast-install`, `podcast-check`, `podcast-check-ci`, `podcast-test`, `podcast-clean` | The same for the podcast plugin (its tests use fake servers and a fake ffmpeg; the real-ffmpeg test is skipped without ffmpeg) |
 | `make news-install`, `news-check`, `news-check-ci`, `news-test`, `news-clean` | The same for the news plugin (its tests need no Docker, network or model; the SearXNG server has its own project in `plugins/news/server`) |
+| `make subtitle-install`, `subtitle-check`, `subtitle-check-ci`, `subtitle-test`, `subtitle-clean` | The same for the subtitle plugin (its tests need ffmpeg on PATH, no Docker; the `--burn` tests are skipped without an ffmpeg built with libass) |
 | `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
 | `make plugkit-install`, `plugkit-check`, `plugkit-check-ci`, `plugkit-test`, `plugkit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |

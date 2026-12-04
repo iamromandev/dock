@@ -1,0 +1,23 @@
+kit = "plugkit"
+id = "dev.dock.subtitle"
+version = "0.1.0"
+api_version = "2"
+description = "Add a subtitle file (.srt or .vtt) to a video, as a selectable track or burned into the picture, with ffmpeg"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+
+[[commands]]
+name = "subtitle"
+summary = "Add one subtitle file (.srt or .vtt) from the in folder to a video (mp4 mov mkv webm), as a soft track (default) or burned into the picture with --burn (always mp4): subtitle <video> <subs> [--burn] [--lang xx, e.g. en or eng, soft mode only] [-o name]"
+keywords = ["subtitle", "subtitles", "srt", "vtt", "captions", "burn", "hardsub", "video"]
+inputs = [
+  { name = "video", type = "string", required = true },
+  { name = "subs", type = "string", required = true },
+  { name = "burn", type = "bool", flag = "--burn" },
+  { name = "lang", type = "string", flag = "--lang" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
