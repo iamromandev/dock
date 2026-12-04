@@ -33,9 +33,10 @@ def server(monkeypatch):
     httpd.server_close()
 
 
-def post(httpd, body):
+def post(httpd, body, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
-    conn.request("POST", "/generate", body=body if isinstance(body, bytes) else json.dumps(body))
+    conn.request("POST", "/generate", body=body if isinstance(body, bytes) else json.dumps(body),
+                 headers={"Content-Type": "application/json", **(headers or {})})
     resp = conn.getresponse()
     return resp.status, resp.read().decode()
 
@@ -136,7 +137,8 @@ def test_client_disconnect_stops_generation(server, monkeypatch):
     monkeypatch.setattr(serve, "generate", long_generate)
     body = json.dumps(req()).encode()
     sock = socket.create_connection(("127.0.0.1", server[0].server_address[1]), timeout=5)
-    sock.sendall(b"POST /generate HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+    sock.sendall(b"POST /generate HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                 b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
     sock.recv(1)  # the response has started
     sock.close()
     assert done.wait(5), "generation kept running after the client left"
@@ -163,7 +165,8 @@ def test_boundary_values_are_accepted(server, over):
 
 def raw_post(httpd, header_value, body=b""):
     sock = socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=5)
-    sock.sendall(b"POST /generate HTTP/1.1\r\nContent-Length: " + header_value + b"\r\n\r\n" + body)
+    sock.sendall(b"POST /generate HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: "
+                 + header_value + b"\r\n\r\n" + body)
     data = b""
     while b"\r\n\r\n" not in data or not data.endswith(b"}"):
         chunk = sock.recv(4096)
@@ -179,9 +182,35 @@ def test_bad_content_length_is_answered_without_reading_body(server, value, stat
     assert raw_post(server[0], value)[0] == status
 
 
+@pytest.mark.parametrize("ctype", ["text/plain", "application/x-www-form-urlencoded", ""])
+def test_post_without_a_json_content_type_is_415(server, ctype):
+    # catches: a web page's simple (no-preflight) POST to localhost starting a GPU render
+    status, body = post(server[0], req(), {"Content-Type": ctype})
+    assert status == 415 and server[1] == []
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:7860", "127.0.0.1.evil.example"])
+def test_a_foreign_host_header_is_403_for_post_and_get(server, host):
+    # catches: DNS rebinding — a page on another name reaching the local server
+    assert post(server[0], req(), {"Host": host})[0] == 403 and server[1] == []
+    conn = http.client.HTTPConnection("127.0.0.1", server[0].server_address[1], timeout=5)
+    conn.request("GET", "/health", headers={"Host": host})
+    assert conn.getresponse().status == 403
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:7860", "localhost:7860", "host.docker.internal:7860", "LOCALHOST"])
+def test_local_host_names_are_accepted(server, host):
+    assert post(server[0], req(), {"Host": host})[0] == 200
+
+
+def test_a_stalled_body_is_dropped_after_the_read_timeout():
+    # catches: a client that sends headers but never the body holding a handler thread forever
+    assert serve.Handler.timeout == serve.READ_TIMEOUT == 30
+
+
 def test_missing_content_length_is_400(server):
     sock = socket.create_connection(("127.0.0.1", server[0].server_address[1]), timeout=5)
-    sock.sendall(b"POST /generate HTTP/1.1\r\n\r\n")
+    sock.sendall(b"POST /generate HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\r\n")
     assert sock.recv(4096).split()[1] == b"400"
     sock.close()
 

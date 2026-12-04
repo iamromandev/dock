@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.image"
-version = "0.2.2"
+version = "0.2.3"
 api_version = "2"
 description = "Generate an image from a text prompt with a local Z-Image-Turbo server, into the current folder"
 

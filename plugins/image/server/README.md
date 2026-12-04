@@ -10,7 +10,9 @@ Metal, so this cannot run in a container; the image plugin (in a container) call
 uv run --project plugins/image/server python plugins/image/server/src/serve.py
 ```
 
-Binds `127.0.0.1` only; port from `DOCK_IMAGE_PORT` (default 7860). Apple Silicon only (the project
+Binds `127.0.0.1` only; port from `DOCK_IMAGE_PORT` (default 7860). It answers only requests whose `Host` is
+`127.0.0.1`, `localhost` or `host.docker.internal` (403 otherwise), takes `POST /generate` only with
+`Content-Type: application/json` (415 otherwise), and drops a client that stalls for 30 s. Apple Silicon only (the project
 resolves for `darwin`/`arm64` only). The model (`filipstrand/Z-Image-Turbo-mflux-4bit`, not gated, no HF login needed) downloads from Hugging Face on the first request, about 5.5 GB.
 
 Tests (no mflux or weights needed): `uv run --project plugins/image/server pytest`
