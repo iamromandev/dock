@@ -27,6 +27,7 @@ UV := uv
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
 	podcast-install podcast-check podcast-check-ci podcast-test podcast-clean \
+	news-install news-check news-check-ci news-test news-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -37,7 +38,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -372,6 +373,22 @@ podcast-test: # Run the podcast plugin's tests (the test driver answers llm.chat
 
 podcast-clean: # Remove the podcast plugin's Python caches
 	$(MOON) run podcast:clean
+
+## news - delegates to plugins/news/moon.yml
+news-install: # Install the news plugin's dev tools
+	$(MOON) run news:install
+
+news-check: # Lint + typecheck the news plugin (fixes what ruff can)
+	$(MOON) run news:check
+
+news-check-ci: # Lint + typecheck the news plugin without fixing anything. For CI.
+	$(MOON) run news:check-ci
+
+news-test: # Run the news plugin's tests (the plugin's stdio tests need no Docker, network or llm plugin; the server's own tests are run in plugins/news/server)
+	$(MOON) run news:test
+
+news-clean: # Remove the news plugin's Python caches
+	$(MOON) run news:clean
 
 ## llm - delegates to plugins/llm/moon.yml
 llm-install: # Install the llm plugin's dev tools

@@ -1,0 +1,29 @@
+kit = "plugkit"
+id = "dev.dock.news"
+version = "0.1.0"
+api_version = "2"
+description = "Search recent news on a local SearXNG server and have the local model write a Markdown digest"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "network", "fs:write:cwd"]
+env = ["DOCK_NEWS_SEARX_URL"]
+
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7866
+start_timeout = 120
+
+[[commands]]
+name = "news"
+summary = "Search recent news on a topic and write a Markdown digest in the current folder (news, headlines, briefing): news \"<topic>\" [--since 24h|<n>h|<n>d, 1h to 7d] [--max 1-30] [-o name.md]"
+keywords = ["news", "headlines", "digest", "briefing", "latest", "search"]
+inputs = [
+  { name = "topic", type = "string", required = true },
+  { name = "since", type = "string", flag = "--since", default = "24h" },
+  { name = "max", type = "int", flag = "--max", default = 20 },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
