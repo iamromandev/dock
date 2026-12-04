@@ -26,6 +26,7 @@ UV := uv
 	scene-install scene-check scene-check-ci scene-test scene-clean \
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
+	podcast-install podcast-check podcast-check-ci podcast-test podcast-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -36,7 +37,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -355,6 +356,22 @@ translate-test: # Run the translate plugin's tests (the test driver answers llm.
 
 translate-clean: # Remove the translate plugin's Python caches
 	$(MOON) run translate:clean
+
+## podcast - delegates to plugins/podcast/moon.yml
+podcast-install: # Install the podcast plugin's dev tools
+	$(MOON) run podcast:install
+
+podcast-check: # Lint + typecheck the podcast plugin (fixes what ruff can)
+	$(MOON) run podcast:check
+
+podcast-check-ci: # Lint + typecheck the podcast plugin without fixing anything. For CI.
+	$(MOON) run podcast:check-ci
+
+podcast-test: # Run the podcast plugin's tests (the test driver answers llm.chat and a fake narrate server answers /speak; no Docker, GPU or llm plugin needed)
+	$(MOON) run podcast:test
+
+podcast-clean: # Remove the podcast plugin's Python caches
+	$(MOON) run podcast:clean
 
 ## llm - delegates to plugins/llm/moon.yml
 llm-install: # Install the llm plugin's dev tools
