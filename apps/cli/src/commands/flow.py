@@ -8,6 +8,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from hostkit import flow, isolation, templates, uimsg
@@ -110,9 +111,11 @@ def _show(lines: list[str], out=None) -> None:
         print(line, file=out or sys.stderr)
 
 
-def _confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool | None,
-             ask: Callable[[str], str | None] | None, params: dict | None = None) -> bool:
-    """Ask whether to run (y / N / s to save the flow first, with `params` put into it). Declined, refused or EOF is False; Ctrl-C propagates."""
+def confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool | None,
+            ask: Callable[[str], str | None] | None, params: dict | None = None,
+            question: str = "Run this flow? [y/N/s] ", declined: str = "flow not run", save: bool = True) -> bool:
+    """Ask `question` (y / N / s to save the flow first, with `params` put into it; no s without `save`).
+    Declined, refused or EOF is False; Ctrl-C propagates."""
     if yes:
         return True
     if interactive is None:
@@ -122,12 +125,12 @@ def _confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool
         return False
     ask = ask or ask_stdin
     while True:
-        answer = ask("Run this flow? [y/N/s] ")
+        answer = ask(question)
         word = answer.strip().lower() if answer is not None else ""
         if word in ("y", "yes"):
             return True
-        if word != "s":
-            _err("flow not run")
+        if word != "s" or not save:
+            _err(declined)
             return False
         target = _save_path(source, cwd)
         if target.exists():
@@ -155,63 +158,91 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
             print(USAGE, file=sys.stderr, end="")
             return 2
         return _list(store)
-    yes = sub == "run" and any(a in ("--yes", "-y") for a in args[1:])
-    keep = sub == "run" and "--keep" in args[1:]
-    rest = [a for a in args[1:] if not (sub == "run" and a in ("--yes", "-y", "--keep"))]
+    plan = prepare(store, sub, args[1:])
+    if isinstance(plan, int):
+        return plan
+    if sub == "check":
+        _show(flow.render(plan.f, store, params=plan.params), sys.stdout)
+        return 0
+    show_plan(store, plan)
+    cwd = cwd or paths.start_of(store)  # a saved plan goes next to where dock was started
+    try:
+        if not confirm(plan.f, plan.path, cwd, plan.yes, interactive, ask, plan.params):
+            return 1
+    except KeyboardInterrupt:
+        _err("")
+        return 130
+    return _run(plan.f, plan.params, store, runner, verbose, plan.keep)
+
+
+@dataclass
+class Plan:
+    """A loaded, bound and checked flow, ready to show and approve."""
+
+    f: flow.Flow
+    params: dict
+    path: Path  # the file it came from (a template's own file for a template)
+    template: bool  # the name given was a template's, not a file's
+    yes: bool
+    keep: bool
+    rest: list[str]  # <file|template> [name=value...]
+
+
+def prepare(store: Store, sub: str, args: list[str], start: Path | None = None,
+            err: Callable[[str], None] = _err) -> Plan | int:
+    """What `dock flow <sub> <args>` does before anything is shown: parse, load the file or template (a path is
+    taken against `start`, by default the folder dock started in), bind params and check. Problems go to `err`;
+    the exit code is returned instead of a Plan."""
+    yes = sub == "run" and any(a in ("--yes", "-y") for a in args)
+    keep = sub == "run" and "--keep" in args
+    rest = [a for a in args if not (sub == "run" and a in ("--yes", "-y", "--keep"))]
     for a in rest:
         if a.startswith("-"):
-            _err(f"dock: flow {sub}: unknown option '{a}'")
+            err(f"dock: flow {sub}: unknown option '{a}'")
             return 2
     if not rest or (sub == "check" and len(rest) != 1):
-        print(USAGE, file=sys.stderr, end="")
+        err(USAGE.rstrip())
         return 2
-    path = paths.start_of(store) / rest[0]  # against the folder dock started in, not the out folder
+    path = (start or paths.start_of(store)) / rest[0]  # against the folder dock started in, not the out folder
+    t = None
     try:
-        t = None
         f = None
         if not path.is_file() and templates.NAME.fullmatch(rest[0]):  # a local file always wins
             t = templates.find(store, rest[0], _warn)
             if t is not None:
                 path, f = t.path, t.flow
         if t is None and not path.is_file():
-            _err(f"dock: flow: no file or template named '{uimsg.sanitize(rest[0])}'")
+            err(f"dock: flow: no file or template named '{uimsg.sanitize(rest[0])}'")
             return 1
         if f is None:
             f = _load(path)
     except (flow.FlowError, OSError) as e:
-        _err(f"dock: flow: {uimsg.sanitize(str(e))}")
+        err(f"dock: flow: {uimsg.sanitize(str(e))}")
         return 1
     params: dict = {}
     if sub == "run":
         try:
             params = parse_params(f, rest[1:])
         except UsageError as e:
-            _err(f"dock: flow run: {uimsg.sanitize(str(e))}")
+            err(f"dock: flow run: {uimsg.sanitize(str(e))}")
             return 2
     missing = _missing(f, store)
     if missing:
         for pid in missing:
-            _err(missing_message(f"flow {sub}", pid))
+            err(missing_message(f"flow {sub}", pid))
         return 1
     errors = flow.check(f, store, params if sub == "run" else None)
     if errors:
         for e in errors:
-            _err(f"dock: flow: {uimsg.sanitize(str(e))}")
+            err(f"dock: flow: {uimsg.sanitize(str(e))}")
         return 1
-    lines = flow.render(f, store, params=params)
-    if sub == "check":
-        _show(lines, sys.stdout)
-        return 0
-    _show(lines)
-    paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
-    cwd = cwd or paths.start_of(store)  # a saved plan goes next to where dock was started
-    try:
-        if not _confirm(f, path, cwd, yes, interactive, ask, params):
-            return 1
-    except KeyboardInterrupt:
-        _err("")
-        return 130
-    return _run(f, params, store, runner, verbose, keep)
+    return Plan(f, params, path, t is not None, yes, keep, rest)
+
+
+def show_plan(store: Store, plan: Plan) -> None:
+    """The steps and permissions on stderr, and the --in warning: what the approval question is about."""
+    _show(flow.render(plan.f, store, params=plan.params))
+    paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in plan.f.steps)])
 
 
 def _new_work_folder(store: Store) -> Path:
@@ -434,7 +465,7 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
             return 1
         _show(flow.render(f, store, params=params))
         paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
-        if not _confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask, params):
+        if not confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask, params):
             shutil.rmtree(work, ignore_errors=True)
             return 1
         return _execute(f, params, store, runner, work, keep, session)

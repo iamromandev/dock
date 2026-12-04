@@ -10,8 +10,8 @@ HOST_SRC = SRC.parents[2] / "packages" / "py" / "hostkit" / "src" / "hostkit"
 HOST = {p.stem for p in HOST_SRC.glob("*.py")} - {"__init__"}
 # The CLI's own modules that happen to share a name with a host module: they hold real code (and are
 # imported as `src.commands.flow` / `src.ui`); anything else with a host name is a copy or a shim.
-OWN = {"src/commands/flow.py", "src/ui/ui.py"}
-OWN_DOTTED = {"src.commands.flow", "src.ui", "src.ui.ui"}
+OWN = {"src/commands/flow.py", "src/commands/queue.py", "src/ui/ui.py"}
+OWN_DOTTED = {"src.commands.flow", "src.commands.queue", "src.ui", "src.ui.ui"}
 
 
 def _py(root: Path) -> list[Path]:
@@ -80,19 +80,14 @@ def _own_copies(src: Path, host_src: Path) -> list[str]:
     return problems
 
 
-def test_no_src_module_reexports_the_host():
-    # bug: a leftover shim (`from hostkit.store import *` or a module of only host imports) hides the move
+def test_the_real_src_tree_has_no_shims_moved_modules_copies_or_reexports():
+    # bug: a leftover shim (`from hostkit.store import *` or a module of only host imports) hides the move;
+    # a moved module is copied back into src; the host's flow.py / ui.py is pasted over an own file
     assert _shims(SRC) == []
-
-
-def test_no_moved_module_is_back_in_src():
-    # bug: a moved module is copied back into src (with real code), and parts of the CLI use the stale copy
     assert _moved_back(SRC) == []
-
-
-def test_own_modules_are_not_copies_of_the_host():
-    # bug: the host's flow.py / ui.py pasted over the CLI's own file passes the path-only exemption
     assert _own_copies(SRC, HOST_SRC) == []
+    assert _stale_imports() == []
+    assert _all_reexports() == []
 
 
 def _plant(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -103,29 +98,24 @@ def _plant(tmp_path: Path, files: dict[str, str]) -> Path:
     return src
 
 
-def test_planted_copy_of_a_host_module_over_an_own_module_is_flagged(tmp_path):
-    # bug: byte copy of the host's flow.py at src/commands/flow.py is accepted
+def test_planted_violations_are_flagged(tmp_path):
+    # bug: byte copy of the host's flow.py at src/commands/flow.py is accepted;
+    # src/store/__init__.py (a moved-back package) is not flagged, as p.stem is __init__;
+    # `try: from store import *` / inside `if` escapes a top-level-only scan
     host = tmp_path / "host"
     host.mkdir()
     (host / "flow.py").write_text('"""doc"""\n\ndef run():\n    return 1\n', encoding="utf-8")
     (host / "ui.py").write_text("class UI: ...\n", encoding="utf-8")
-    src = _plant(tmp_path, {"commands/flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "ui/ui.py": "class UI: ...\n"})
-    assert len(_own_copies(src, host)) == 2
-
-
-def test_planted_package_named_like_a_host_module_is_flagged(tmp_path):
-    # bug: src/store/__init__.py (a moved-back package) is not flagged, as p.stem is __init__
-    src = _plant(tmp_path, {"store/__init__.py": "X = 1\n", "ui/__init__.py": ""})
+    (host / "queue.py").write_text("class Q: ...\n", encoding="utf-8")
+    src = _plant(tmp_path / "a", {"commands/flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "commands/queue.py": "class Q: ...\n", "ui/ui.py": "class UI: ...\n"})
+    assert len(_own_copies(src, host)) == 3
+    src = _plant(tmp_path / "b", {"store/__init__.py": "X = 1\n", "ui/__init__.py": ""})
     assert _moved_back(src) == ["src/store"]
-
-
-def test_planted_nested_star_import_of_a_host_module_is_flagged(tmp_path):
-    # bug: `try: from store import *` / inside `if` escapes a top-level-only scan
-    src = _plant(tmp_path, {"a.py": "try:\n    from hostkit.store import *\nexcept ImportError:\n    pass\n"})
+    src = _plant(tmp_path / "c", {"a.py": "try:\n    from hostkit.store import *\nexcept ImportError:\n    pass\n"})
     assert any("star import" in x for x in _shims(src))
 
 
-def test_nothing_imports_a_moved_module_from_src():
+def _stale_imports() -> list[str]:
     # bug: an import of src.<moved> survives and only fails at run time, or a copy hides behind it
     problems = []
     for path in [*_py(SRC), *_py(TESTS)]:
@@ -139,10 +129,10 @@ def test_nothing_imports_a_moved_module_from_src():
                 for x in names
                 if x.startswith("src.") and x.split(".")[-1] in HOST and x not in OWN_DOTTED
             ]
-    assert problems == []
+    return problems
 
 
-def test_no_src_module_reexports_through_all():
+def _all_reexports() -> list[str]:
     # bug: `from hostkit.store import Store` plus `__all__ = ["Store"]` turns a CLI module into a shim
     problems = []
     for path in _py(SRC):
@@ -152,4 +142,4 @@ def test_no_src_module_reexports_through_all():
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in n.targets):
                 exported = {e.value for e in getattr(n.value, "elts", []) if isinstance(e, ast.Constant)}
                 problems += [f"{_name(path)}: __all__ re-exports {x}" for x in sorted(exported & imported)]
-    assert problems == []
+    return problems

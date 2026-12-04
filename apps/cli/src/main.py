@@ -49,6 +49,17 @@ built-in:
   do [--yes] [--keep] [--] "<request>"
                             plan a flow from a request with a local model and your installed plugins, then run it
                             (needs the brain plugin)
+  queue add <command> [args...]
+                            queue a command to run later (checked now like a direct run)
+  queue add [--yes] flow run [--keep] <file|template> [name=value...]
+                            queue a flow: checked, shown and approved now, re-checked before it runs
+  queue list                list queued jobs with status and exit code
+  queue run [--watch]       run the queued jobs one at a time, in this terminal (Ctrl-C stops);
+                            exits 0 when the queue is done, even if jobs failed (see queue list);
+                            --watch waits for new jobs instead of exiting
+  queue cancel <id>         cancel a queued job (stop a running one with Ctrl-C in the runner)
+  queue retry <id>          queue a failed or cancelled job again, as a new job
+  queue clear               delete done, failed and cancelled jobs and their logs
 
 options (before the command, e.g. `dock --out ~/o shell`):
   -v, --verbose             show plugin debug logs
@@ -85,6 +96,12 @@ slash commands (the same as the built-ins, after a "/"):
   /cancel <id>              stop one background task
   /fg <id>                  answer the question a background task is waiting on
   /do <request>             have the planner make and run a flow from installed plugins
+  /queue add <command> [args...]
+                            queue a command (or [--yes] flow run <file|template> [name=value...]) for later
+  /queue list               list queued jobs
+  /queue run [--watch]      run the queued jobs here, one at a time (Ctrl-C stops)
+  /queue cancel|retry <id>  cancel a queued job, or queue a failed or cancelled one again
+  /queue clear              delete finished jobs and their logs
 
 anything else runs a plugin command: <command> [args...]
 """
@@ -399,6 +416,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import flow
 
             return flow.cmd_do(store, argv[1:], verbose=verbose)
+        if argv[0] == "queue":
+            from src.commands import queue
+
+            return queue.cmd_queue(store, argv[1:], verbose=verbose)
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process

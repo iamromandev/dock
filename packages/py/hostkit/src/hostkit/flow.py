@@ -318,6 +318,18 @@ def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(
     return lines
 
 
+def grants_summary(f: Flow, store) -> list[str]:
+    """What approving the flow covers, sorted and stable: `<plugin> <version> <grant>` per grant of each step's
+    plugin (permissions, env names, [server]) and `uses:<id>` per server it uses; `<plugin> <version>` when it has
+    none. Folders are left out (a queued job keeps its own). Raises ManifestError for a plugin that is not installed."""
+    out: set[str] = set()
+    for pid in dict.fromkeys(s.plugin for s in f.steps):
+        m = store.get(pid)
+        items = [*approve.keys(m), *(f"uses:{u}" for u in m.uses_servers)]
+        out |= {f"{m.id} {m.version} {g}" for g in items} or {f"{m.id} {m.version}"}
+    return sorted(out)
+
+
 # running -------------------------------------------------------------------------
 def fill(value, ctx: dict):
     """`value` with references replaced. ctx: {"params": {...}, "work": str, "steps": {N: outputs}}.

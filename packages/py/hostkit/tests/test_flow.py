@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from hostkit import flow
 from hostkit.flow import Flow, FlowError, Step
 from hostkit.inputs import InputSpec
-from hostkit.manifest import Command, ContainerRun, Manifest, ManifestError
+from hostkit.manifest import Command, ContainerRun, Manifest, ManifestError, ServerSpec
 
 GOOD = """
 [params.url]
@@ -182,6 +182,25 @@ class ListInputTests(unittest.TestCase):
         self.assertNotIn("\x1b", text)
         self.assertIn("dir={work}", text)
         self.assertIn("file={steps.1.files[0]}", text)
+
+    def test_grants_summary_is_sorted_per_plugin_and_changes_with_permissions_or_version(self):
+        # catches: a summary that misses a permission, env name or version bump, or depends on step order
+        from dataclasses import replace
+
+        store = make_store()
+        f = flow.from_json(flow.tomllib.loads(GOOD))
+        got = flow.grants_summary(f, store)
+        self.assertEqual(got, sorted(got))
+        self.assertEqual(got, ["dev.dock.dm 1.0 env:TOKEN", "dev.dock.dm 1.0 perm:network", "dev.dock.unzip 1.0"])
+        swapped = Flow({}, tuple(reversed(f.steps)))
+        self.assertEqual(flow.grants_summary(swapped, store), got)
+        for change in ({"permissions": ["network", "fs:write:cwd"]}, {"version": "1.1"}, {"env": []},
+                       {"uses_servers": ("dev.dock.other",)}, {"server": ServerSpec("srv", (), 8000)}):
+            other = make_store()
+            other.by_id["dev.dock.dm"] = replace(other.by_id["dev.dock.dm"], **change)
+            self.assertNotEqual(flow.grants_summary(f, other), got, change)
+        with self.assertRaises(ManifestError):
+            flow.grants_summary(f, FakeStore())
 
     def test_bind_substitutes_params_and_the_saved_text_needs_none(self):
         f = flow.from_json(flow.tomllib.loads(

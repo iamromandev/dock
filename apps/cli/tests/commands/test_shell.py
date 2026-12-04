@@ -360,6 +360,11 @@ class SlashCommands(unittest.TestCase):
         self.assertIn("/clear", self.run_line("/help")[1])
         self.assertEqual(self.run_line("/search"), self.run_line("search"))
         self.assertEqual(self.run_line("/plugin list"), self.run_line("plugin list"))
+        # bug: /queue is not wired to cmd_queue (unknown slash command) or a usage error is swallowed
+        self.assertEqual(self.run_line("/queue list"), (True, "queue empty\n", ""))
+        result, _, err = self.run_line("/queue bogus")
+        self.assertTrue(result)
+        self.assertIn("usage: dock queue", err)
 
     def test_slash_commands_unknown_commands_exit_quit_and_clear(self):
         for check in (self._slash_commands_behave_like_the_bare_builtins, self._clear_redraws_through_the_dock,
@@ -688,6 +693,7 @@ class SlashCommands(unittest.TestCase):
             self.assertNotIn("/radio", self.shell.candidates("/", "/"))
         self.assertEqual(self.shell.candidates("/plugin ", ""), ["list", "info", "install", "build", "remove", "update"])
         self.assertEqual(self.shell.candidates("/d", "/d"), ["/do"])
+        self.assertEqual(self.shell.candidates("/qu", "/qu"), ["/quit", "/queue"])
 
 
 class BackgroundTasks(unittest.TestCase):
