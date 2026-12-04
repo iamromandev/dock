@@ -24,6 +24,8 @@ MIN_STEPS, MAX_STEPS = 1, 50
 MAX_PROMPT = 2000
 MAX_BODY = 65536  # bytes
 MAX_ERROR = 500  # characters of an error line
+READ_TIMEOUT = 30  # seconds a client may stall on the socket
+HOSTS = ("127.0.0.1", "localhost", "host.docker.internal")  # accepted Host header names
 _models = {}  # model name -> loaded mflux ZImage, filled lazily
 _gpu = threading.Lock()  # one generation at a time: the GPU and the model cache are shared
 
@@ -113,6 +115,8 @@ def parse(body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = READ_TIMEOUT
+
     def log_message(self, format, *args):
         pass
 
@@ -128,15 +132,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(obj).encode() + b"\n")
         self.wfile.flush()
 
+    def _host_ok(self):
+        """Only local names: a page in the user's browser reached through another name (DNS rebinding) is refused."""
+        host = (self.headers.get("Host") or "").lower()
+        name = host.rsplit(":", 1)[0] if ":" in host else host
+        if name in HOSTS:
+            return True
+        self._json(403, {"error": "forbidden host"})
+        return False
+
     def do_GET(self):
+        if not self._host_ok():
+            return
         if self.path == "/health":
             self._json(200, {"ok": True, "models": list(MODELS)})
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._host_ok():
+            return
         if self.path != "/generate":
             return self._json(404, {"error": "not found"})
+        # a JSON content type forces a CORS preflight, so a web page cannot start a render with a simple POST
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return self._json(415, {"error": "Content-Type must be application/json"})
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
@@ -146,7 +167,12 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             return self._json(413, {"error": f"body must be at most {MAX_BODY} bytes"})
         try:
-            req = parse(self.rfile.read(length))
+            body = self.rfile.read(length)
+        except OSError:  # includes the read timeout
+            self.close_connection = True
+            return
+        try:
+            req = parse(body)
         except ValueError as e:
             return self._json(400, {"error": str(e)})
         self.send_response(200)
