@@ -48,6 +48,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ subtitle/    adds an SRT or WebVTT file to a video with ffmpeg, as a soft track or burned into the picture (moon project `subtitle`)
 │  ├─ dub/         re-voices a video in another language: Whisper transcript, local-model translation, narrate server voice mixed over the original audio (moon project `dub`)
 │  ├─ thumbnail/   makes a YouTube, square or vertical thumbnail PNG: a picture from the local image server with a title drawn on it in the bundled DejaVu Sans Bold (moon project `thumbnail`)
+│  ├─ clip/        cuts the best moments of a video into short vertical clips: Whisper transcript, moments picked by the local model, ffmpeg crop and captions, a notes file (moon project `clip`; phase 1 picks and writes the notes only)
 │  └─ llm/         the only plugin that talks to Ollama: one chat call that story, brain, summarize and translate reach through the host's `llm.chat` (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
@@ -97,6 +98,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make subtitle-install`, `subtitle-check`, `subtitle-check-ci`, `subtitle-test`, `subtitle-clean` | The same for the subtitle plugin (its tests need ffmpeg on PATH, no Docker; the `--burn` tests are skipped without an ffmpeg built with libass) |
 | `make dub-install`, `dub-check`, `dub-check-ci`, `dub-test`, `dub-clean` | The same for the dub plugin (its tests use fake Whisper and narrate servers) |
 | `make thumbnail-install`, `thumbnail-check`, `thumbnail-check-ci`, `thumbnail-test`, `thumbnail-clean` | The same for the thumbnail plugin (its tests use a fake image server and need no Docker, GPU or model) |
+| `make clip-install`, `clip-check`, `clip-check-ci`, `clip-test`, `clip-clean` | The same for the clip plugin (its tests use a fake Whisper server and a stand-in host, and need ffmpeg on PATH, no Docker); `make clip-test-docker` runs them in an image with libass, where the caption tests must run |
 | `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
 | `make plugkit-install`, `plugkit-check`, `plugkit-check-ci`, `plugkit-test`, `plugkit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
