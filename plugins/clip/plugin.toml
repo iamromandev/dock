@@ -1,0 +1,23 @@
+kit = "plugkit"
+id = "dev.dock.clip"
+version = "0.1.0"
+uses_servers = ["dev.dock.transcribe"]
+api_version = "2"
+description = "Cut the best moments of a video of up to 2 hours into vertical 1080x1920 clips with burned-in captions: transcribe it with the Whisper server, let the local model pick self-contained moments of 20 to 60 seconds, cut and crop each with ffmpeg, and write a notes file"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_TRANSCRIBE_URL"]
+
+[[commands]]
+name = "clip"
+summary = "Turn a video (up to 2 hours) into up to 3 short vertical clips of 20 to 60 seconds, picked by the local model and captioned, plus a notes file: clip <video> [--count N, 1 to 10] [--no-captions]"
+keywords = ["clip", "clips", "shorts", "reels", "highlights", "vertical", "captions", "video"]
+inputs = [
+  { name = "video", type = "string", required = true },
+  { name = "count", type = "int", flag = "--count" },
+  { name = "no_captions", type = "bool", flag = "--no-captions" },
+]

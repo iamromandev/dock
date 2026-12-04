@@ -31,6 +31,7 @@ UV := uv
 	subtitle-install subtitle-check subtitle-check-ci subtitle-test subtitle-test-docker subtitle-clean \
 	dub-install dub-check dub-check-ci dub-test dub-clean \
 	thumbnail-install thumbnail-check thumbnail-check-ci thumbnail-test thumbnail-clean \
+	clip-install clip-check clip-check-ci clip-test clip-test-docker clip-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -41,7 +42,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -412,6 +413,26 @@ subtitle-test-docker: # Run the subtitle tests inside an image with libass (need
 
 subtitle-clean: # Remove the subtitle plugin's Python caches
 	$(MOON) run subtitle:clean
+
+## clip - delegates to plugins/clip/moon.yml
+clip-install: # Install the clip plugin's dev tools
+	$(MOON) run clip:install
+
+clip-check: # Lint + typecheck the clip plugin (fixes what ruff can)
+	$(MOON) run clip:check
+
+clip-check-ci: # Lint + typecheck the clip plugin without fixing anything. For CI.
+	$(MOON) run clip:check-ci
+
+clip-test: # Run the clip plugin's tests (need ffmpeg on PATH, no Docker; the caption tests are skipped without a libass build)
+	$(MOON) run clip:test
+
+clip-test-docker: # Run the clip tests inside an image with libass (needs Docker or podman); the caption tests must run, not skip
+	docker build -f plugins/clip/Dockerfile.test -t dock-clip-test .
+	docker run --rm -e CLIP_REQUIRE_LIBASS=1 dock-clip-test
+
+clip-clean: # Remove the clip plugin's Python caches
+	$(MOON) run clip:clean
 
 ## dub - delegates to plugins/dub/moon.yml
 dub-install: # Install the dub plugin's dev tools
