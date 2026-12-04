@@ -289,6 +289,10 @@ class Session:
                         ui.warn(f"{shown}'s server is not approved; reinstall it: dock plugin install {shown}")
                         return {"exit_code": 1}
                     server.ensure(self.store, dep, ui.warn, lambda: self.cancelled, on_start=on_start)
+                if manifest.server is not None and not self.store.server_granted(manifest):
+                    shown = sanitize(manifest.id)  # it may still reach a server elsewhere (an env URL), so go on
+                    ui.warn(f"{shown}'s server is not approved, so dock did not start it; "
+                            f"to approve it: dock plugin install {shown}")
                 server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled, on_start=on_start)
             except server.ServerError as e:
                 ui.warn(str(e))

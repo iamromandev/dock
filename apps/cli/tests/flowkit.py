@@ -44,6 +44,9 @@ class FakeStore:
             raise ManifestError(f"{plugin_id} is not installed")
         return self.by_id[plugin_id]
 
+    def server_granted(self, m):
+        return True
+
 
 def make_store(home=None):
     dm = Command("dm", "", [InputSpec("url", "string", True), InputSpec("dir", "string")])
