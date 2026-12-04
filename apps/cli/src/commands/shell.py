@@ -28,7 +28,7 @@ from src.ui.ui import live_mode, make_ui
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
 SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search",   # the same handlers, after a "/"
-         "bg", "tasks", "cancel", "fg", "do", "servers"]                            # and the ones only a "/" has
+         "bg", "tasks", "cancel", "fg", "do", "servers", "queue"]                          # and the ones only a "/" has
 NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
@@ -255,6 +255,8 @@ class Shell:
                 self._plugin(main, args)
             elif slash and name == "servers":
                 self._servers(main, args)
+            elif slash and name == "queue":
+                self._queue(args)
             elif slash and name == "do":
                 self._do(main, line.lstrip()[3:].strip())
             elif self.dock is not None and self._unknown(name):
@@ -298,6 +300,16 @@ class Shell:
             print(sanitize(f"dock: {r.hint or f'unknown command {words[0]!r}. Run /help.'}"), file=sys.stderr)
             for text in route.candidate_lines(r.candidates):
                 print(text, file=sys.stderr)
+
+    def _queue(self, args: list[str]) -> None:
+        """`/queue …`: the same as `dock queue …`; `/queue run` runs in the foreground (Ctrl-C stops it)."""
+        from src.commands import queue
+
+        self._hide()
+        try:  # its messages say what went wrong: no "exit N" line
+            queue.cmd_queue(self.store, args, verbose=self.verbose, interactive=self.interactive, ask=self.ask)
+        except KeyboardInterrupt:  # Ctrl-C: back to the prompt
+            print()
 
     def _do(self, main, request: str) -> None:
         if not request:

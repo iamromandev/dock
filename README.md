@@ -153,6 +153,36 @@ check, steps display and approval as any flow.
 - The brain may answer with an installed-and-available template (such as `reel`) and its params instead of planning steps.
 - The brain sees only the catalog of your installed plugins (ids, descriptions, commands, inputs), never your files.
 
+## Queue
+
+`dock queue` saves commands to run later, one after the other:
+
+```
+dock queue add dm url=https://example.com/a.zip
+dock queue add --yes flow run reel topic="baby story"
+dock queue run
+```
+
+- What can be queued: any installed plugin command, and `flow run [--keep] <file|template> [name=value...]`. Other
+  built-ins (`flow check`, `flow list`, `do`, `queue`, `plugin`, ...) are refused. A command is checked when you add
+  it, like a direct run; the folder you are in and `--in` / `--out` are saved with it.
+- A flow is loaded, checked and shown when you add it and asks `Queue this flow? [y/N]` (`--yes` right after `add`
+  skips it, and is refused for anything but a flow; without a terminal it needs `--yes`). The approved flow, with
+  its params filled in, is saved at that moment as `$DOCK_HOME/queue/<id>.flow.toml`, and that copy is what runs:
+  later edits to the file or the template (or a file of the same name next to it) do not affect a queued job. So
+  are the `--in` / `--out` folders the approval showed, also when they come from `[paths]`. Just before it runs the
+  copy is checked again: if it no longer loads or its plugins, versions or permissions changed, the job fails
+  (`add it again`) and is not started.
+- `dock queue run` runs in the foreground, in this terminal, one job at a time in id order. A failed job does not
+  stop it; it exits 0 when the queue is empty (see `dock queue list` for each job's status and exit code).
+  `--watch` waits for new jobs instead of exiting. Only one runner works a queue at a time.
+- Ctrl-C (or SIGTERM / SIGHUP) stops the running job, marks it `cancelled`, leaves the rest queued and exits 130.
+- Each job's output is shown and also written to `$DOCK_HOME/queue/<id>.log` (default `~/.dock/queue`).
+- `dock queue cancel <id>` cancels a queued job; `dock queue retry <id>` queues a failed or cancelled one again as
+  a new job (a flow with its own copy of the approved flow); `dock queue clear` deletes done, failed and cancelled
+  jobs, their logs and their saved flows.
+- In `dock shell`, `/queue ...` does the same.
+
 ## Docs
 
 - [apps/cli/README.md](apps/cli/README.md): usage, shell, plugins, configuration, `dm`

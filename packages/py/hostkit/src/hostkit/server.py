@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hostkit.manifest import Manifest
+from hostkit.pidstart import fingerprint as _fingerprint
 
 if TYPE_CHECKING:  # the store calls stop() on remove and update: it must not be imported here at run time
     from hostkit.store import Store
@@ -52,20 +53,6 @@ def healthy(port: int, path: str, timeout: float = 2.0) -> bool:
 
 
 # process identity -----------------------------------------------------------------------------------------------
-def _fingerprint(pid: int) -> str | None:
-    """The start time of the process (`ps -o lstart=`): a reused pid has another one. None when it cannot be read."""
-    ps = shutil.which("ps", path="/bin:/usr/bin")
-    if ps is None:
-        return None
-    try:
-        done = subprocess.run([ps, "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
-                              env={"PATH": "/bin:/usr/bin", "LC_ALL": "C"}, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    text = done.stdout.strip()
-    return text if done.returncode == 0 and text else None
-
-
 def _alive(entry) -> bool:
     """Whether the record is still the process dock started: the pid answers, leads its group, and started when it did."""
     if not isinstance(entry, dict):

@@ -1,0 +1,489 @@
+"""dock queue add|list|run: a persistent queue of dock commands, run one at a time by a foreground runner."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import queue as stdqueue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TextIO
+
+from hostkit import flow, pidstart, uimsg
+from hostkit.inputs import UsageError, parse_for
+from hostkit.manifest import ManifestError
+from hostkit.queue import Job, LockHeld, Queue
+
+from src.commands import flow as flow_cmd
+from src.config import paths
+
+USAGE = """\
+usage: dock queue add <command> [args...]
+       dock queue add [--yes] flow run [--keep] <file|template> [name=value...]
+       dock queue list
+       dock queue run [--watch]
+       dock queue cancel <id>
+       dock queue retry <id>
+       dock queue clear
+"""
+
+# Every name main() handles before the plugin lookup (a test checks main.py against it): these cannot be queued.
+BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "search", "shell", "serve",
+            "plugin", "server", "do", "queue", "flow")
+KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
+INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
+POLL = 2.0  # seconds between looks at an empty queue under --watch
+
+Runner = Callable[[list[str], str, Callable[[str], None], Callable[[int], None]], int]
+
+
+DRAIN = 0.5  # seconds the output is still read after the child exited (a grandchild may hold the pipe open)
+_STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+
+
+class Stopped(KeyboardInterrupt):
+    """SIGTERM or SIGHUP of the runner: handled like Ctrl-C, but the child did not get a signal from the terminal."""
+
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _stopped(signum: int, frame: object) -> None:
+    raise Stopped(signum)
+
+
+@contextlib.contextmanager
+def _held() -> Iterator[None]:
+    """SIGINT, SIGTERM and SIGHUP wait until the block is done (main thread only; the reader threads block them
+    for good, so they always reach this thread): what it writes is never cut short."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, _STOPS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+
+
+def _on_terminal() -> bool:
+    """Whether a Ctrl-C of the runner reached the child too: on a terminal it goes to the whole foreground group.
+    (A `kill -INT` of the runner alone on a terminal is not told apart: that child gets SIGTERM after INT_GRACE.)"""
+    try:
+        return os.isatty(0)
+    except OSError:
+        return False
+
+
+def _err(text: str) -> None:
+    print(text, file=sys.stderr)
+
+
+def dock_exe() -> str | None:
+    me = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    return me if me and os.path.exists(me) else shutil.which("dock")
+
+
+def _read(stream: TextIO, lines: stdqueue.Queue[str | None]) -> None:
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, _STOPS)  # never this thread: _held must be able to hold them
+        for line in stream:
+            lines.put(line)
+    except (OSError, ValueError):  # closed under us after the child was stopped
+        pass
+    finally:
+        lines.put(None)
+
+
+def _pump(lines: stdqueue.Queue[str | None], emit: Callable[[str], None], until: float | None = None,
+          proc: subprocess.Popen | None = None) -> bool:
+    """Give lines to emit until the end of the output (True) or the `until` monotonic time (False). With `proc`,
+    once it has exited the output is read DRAIN seconds more at most: a grandchild may hold the pipe for long."""
+    while until is None or time.monotonic() < until:
+        try:
+            line = lines.get(timeout=0.1)  # a timed wait: a signal is handled within 0.1 s on every platform
+        except stdqueue.Empty:
+            if proc is not None and proc.poll() is not None:
+                drained = time.monotonic() + DRAIN
+                until, proc = (drained if until is None else min(until, drained)), None
+            continue
+        if line is None:
+            return True
+        emit(line)
+    return False
+
+
+def _stop_child(proc: subprocess.Popen) -> None:
+    """SIGTERM, KILL_AFTER seconds, SIGKILL; the kill and the reaping happen even if an interrupt arrives."""
+    if proc.poll() is not None:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            proc.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(KILL_AFTER)
+    finally:
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
+        try:
+            if proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+            proc.wait()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+
+
+def subprocess_runner(argv: list[str], cwd: str, emit: Callable[[str], None], on_start: Callable[[int], None]) -> int:
+    """Run argv with stdout and stderr merged and stdin closed, each line given to emit, the pid to on_start.
+
+    On Ctrl-C the child gets INT_GRACE seconds to clean up and exit, its output still read; it is sent a SIGINT
+    first unless the terminal gave it one already (a Ctrl-C on a terminal: a second one would cut a dock child's
+    cleanup short), so also on Stopped (SIGTERM/SIGHUP of the runner) and on a Ctrl-C without a terminal. Then
+    SIGTERM, KILL_AFTER seconds, SIGKILL. Whatever happens (a second Ctrl-C, an error in emit) the child is stopped
+    and reaped before this returns or raises."""
+    proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
+    reader: threading.Thread | None = None
+    try:
+        assert proc.stdout is not None
+        lines: stdqueue.Queue[str | None] = stdqueue.Queue()
+        reader = threading.Thread(target=_read, args=(proc.stdout, lines), daemon=True)
+        reader.start()
+        on_start(proc.pid)
+        try:
+            _pump(lines, emit, proc=proc)
+            return proc.wait()
+        except KeyboardInterrupt as e:
+            if isinstance(e, Stopped) or not _on_terminal():
+                with contextlib.suppress(OSError):
+                    proc.send_signal(signal.SIGINT)
+            end = time.monotonic() + INT_GRACE
+            if _pump(lines, emit, end, proc=proc):
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(max(0.0, end - time.monotonic()))
+            raise
+    finally:
+        _stop_child(proc)
+        if reader is not None:
+            reader.join(1)
+        if (reader is None or not reader.is_alive()) and proc.stdout is not None:
+            proc.stdout.close()  # not while a grandchild still holds the pipe: the daemon thread reads it
+
+
+class _Echo:
+    """The terminal side of a run: output with terminal controls replaced; silent once stdout is closed."""
+
+    def __init__(self) -> None:
+        self.ok = True
+
+    def write(self, text: str) -> None:
+        if not self.ok:
+            return
+        try:
+            sys.stdout.write(uimsg.sanitize(text, newlines=True, tabs=True))
+            sys.stdout.flush()
+        except BrokenPipeError:  # `dock queue run | head`: the job goes on into its log
+            self.ok = False
+            with contextlib.suppress(OSError, ValueError):  # so the exit does not complain about the pipe
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, sys.stdout.fileno())
+                os.close(devnull)
+
+
+def _flag_dirs(store, resolved: bool = False) -> tuple[str | None, str | None]:
+    """--in and --out as given on this command line (a [paths] default is not frozen into a command job); with
+    `resolved` (a flow job) the folders in use now, wherever they come from: the ones its approval showed."""
+    dirs = store.dirs
+    if dirs is not None and resolved:
+        return (str(dirs.in_dir) if dirs.in_dir else None), str(dirs.out_dir)
+    in_dir = str(dirs.in_dir) if dirs is not None and dirs.in_source == "--in" and dirs.in_dir else None
+    out_dir = str(dirs.out_dir) if dirs is not None and dirs.out_source == "--out" else None
+    return in_dir, out_dir
+
+
+def _shown(job: Job) -> str:
+    return uimsg.sanitize(job.label if job.label is not None else " ".join(job.args))
+
+
+def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask) -> int:
+    """`flow run …`: everything a direct `dock flow run` does before it runs (load, bind, check, show the plan,
+    ask), then the job is saved with what was approved: the flow with its params put in (a plain flow, no
+    [template] table) as the job's snapshot, which is what runs; later edits of the file or template do not
+    count."""
+    plan = flow_cmd.prepare(store, "run", args)
+    if isinstance(plan, int):
+        return plan
+    flow_cmd.show_plan(store, plan)
+    try:
+        if not flow_cmd.confirm(plan.f, plan.path, paths.start_of(store), yes or plan.yes, interactive, ask,
+                                plan.params, question="Queue this flow? [y/N] ", declined="not queued", save=False):
+            return 1
+    except KeyboardInterrupt:
+        _err("")
+        return 130
+    keep = ["--keep"] if plan.keep else []
+    # shown in list and run: the file made absolute (it says which one was approved), a template's name as given
+    target = plan.rest[0] if plan.template else os.path.abspath(plan.path)
+    label = " ".join(["flow", "run", *keep, target, *plan.rest[1:]])
+    job = Queue(store.home).add(["flow", "run", *keep], str(paths.start_of(store)), *_flag_dirs(store, resolved=True),
+                                kind="flow", grants=flow.grants_summary(plan.f, store),
+                                snapshot=flow.to_toml(flow.bind(plan.f, plan.params)), label=label)
+    print(f"queued {job.id}: {uimsg.sanitize(label)}")
+    return 0
+
+
+def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> int:
+    yes = bool(args) and args[0] in ("--yes", "-y")
+    if yes:
+        args = args[1:]
+    if not args:
+        _err(USAGE.rstrip())
+        return 2
+    if args[:2] == ["flow", "run"]:
+        return _add_flow(store, args[2:], yes, interactive, ask)
+    if yes:
+        _err("dock: queue: --yes is only for flows")
+        return 2
+    if args[0] in BUILTINS or args[0].startswith("-"):
+        _err(f"dock: queue: '{uimsg.sanitize(args[0])}' cannot be queued")
+        return 2
+    command = args[0]
+    try:
+        manifest, command = store.resolve(args[0])
+        parse_for(manifest, command, args[1:])
+    except ManifestError as e:
+        _err(f"dock: {e}")
+        return 1
+    except UsageError as e:
+        _err(f"dock: {command}: {e}")
+        return 2
+    job = Queue(store.home).add(args, str(paths.start_of(store)), *_flag_dirs(store))
+    print(f"queued {job.id}: {uimsg.sanitize(' '.join(args))}")
+    return 0
+
+
+def _job_id(text: str) -> int | None:
+    return int(text) if text.isascii() and text.isdigit() and int(text) > 0 else None
+
+
+def _cancel(store, job_id: int) -> int:
+    job = Queue(store.home).cancel(job_id)
+    if job is None:
+        _err(f"dock: queue: no job {job_id}")
+        return 1
+    if job.status != "queued":
+        hint = "; stop it with Ctrl-C in the runner" if job.status == "running" else ""
+        _err(f"dock: queue: job {job_id} is {uimsg.sanitize(job.status)}, only a queued job can be cancelled{hint}")
+        return 1
+    print(f"cancelled {job_id}")
+    return 0
+
+
+def _retry(store, job_id: int) -> int:
+    q = Queue(store.home)
+    new = q.retry(job_id)
+    if new is None:
+        old = next((j for j in q.jobs() if j.id == job_id), None)
+        if old is None:
+            _err(f"dock: queue: no job {job_id}")
+        else:
+            _err(f"dock: queue: job {job_id} is {uimsg.sanitize(old.status)}, only a failed or cancelled job can be retried")
+        return 1
+    print(f"queued {new.id}: {_shown(new)}")
+    return 0
+
+
+def _clear(store) -> int:
+    n = Queue(store.home).clear()
+    print(f"cleared {n} job{'s' if n != 1 else ''}")
+    return 0
+
+
+def _list(store) -> int:
+    jobs = Queue(store.home).jobs()
+    if not jobs:
+        print("queue empty")
+        return 0
+    for j in jobs:
+        code = "-" if j.exit is None else str(j.exit)
+        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}")
+    return 0
+
+
+def _open_log(q: Queue, job_id: int) -> TextIO:
+    """The job's log, 0600 from the start; a requeued job's earlier output is kept above a separator."""
+    fd = os.open(q.log_path(job_id), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    log = os.fdopen(fd, "a", encoding="utf-8", errors="replace")
+    if os.fstat(fd).st_size:
+        log.write("== retry after crash\n")
+    return log
+
+
+def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose: bool) -> tuple[int, str]:
+    """Run one claimed job: its exit code and its last line of output (_next records how it ended)."""
+    args = job.args
+    if job.kind == "flow":  # re-checked against the approval just before: the runner approves it for the user
+        args = [*args[:2], "--yes", *args[2:]]
+    argv = [exe, *(["-v"] if verbose else []), *(["--in", job.in_dir] if job.in_dir else []),
+            *(["--out", job.out_dir] if job.out_dir else []), *args]
+    last = ""
+    echo.write(f"== job {job.id}: {_shown(job)}\n")
+    with _open_log(q, job.id) as log:
+
+        def emit(line: str) -> None:
+            nonlocal last
+            echo.write(line)
+            log.write(line)  # raw: the log is the full record, private to the user
+            log.flush()
+            if line.strip():
+                last = line.strip()
+
+        def started(pid: int) -> None:  # with its start time: a later runner stops only this very process
+            q.update(job.id, pid=pid, lstart=pidstart.fingerprint(pid))
+
+        code = runner(argv, job.cwd, emit, started)
+    return code, last
+
+
+def _finish(q: Queue, job_id: int, **fields) -> None:
+    """Record how a running job ended, with Ctrl-C, SIGTERM and SIGHUP held until it is written; a job no longer
+    running (already recorded) is left as it is."""
+    with _held():
+        q.update(job_id, only_if="running", ended=time.time(), **fields)
+
+
+def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool) -> bool:
+    """Claim the next queued job, re-check it (a flow), run it and record how it ended; False when none is queued.
+
+    No way out leaves the job `running`: a Ctrl-C (SIGTERM, SIGHUP) cancels it and is raised again, any other
+    error fails it and the queue goes on."""
+    job = None
+    try:
+        with _held():  # picked and marked running in one locked step: a cancel cannot slip in
+            job = q.claim_next()
+        if job is None:
+            return False
+        reason = _recheck(store, job) if job.kind == "flow" else None
+        if reason is not None:
+            _finish(q, job.id, status="failed", exit=1, error=reason[:200])
+            _err(f"dock: queue: job {job.id}: {reason}")
+            return True
+        code, last = _run_job(q, job, runner, exe, echo, verbose)
+        if code == 0:
+            _finish(q, job.id, status="done", exit=0)
+        else:
+            _finish(q, job.id, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
+    except KeyboardInterrupt:
+        if job is not None:
+            _finish(q, job.id, status="cancelled")
+        raise
+    except Exception as e:  # a gone folder, a missing exe (OSError, exit 127) or a bug: the job fails, the queue goes on
+        if job is None:
+            raise
+        oserror = isinstance(e, OSError)
+        error = uimsg.sanitize(e.strerror if oserror and e.strerror else f"{type(e).__name__}: {e}")[:200]
+        _finish(q, job.id, status="failed", exit=127 if oserror else None, error=error)
+        _err(f"dock: queue: job {job.id}: {error}")
+    return True
+
+
+def _catch_stops() -> dict:
+    """SIGTERM and SIGHUP take the Ctrl-C path while the runner runs; the old handlers, to put back."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    return {s: signal.signal(s, _stopped) for s in (signal.SIGTERM, signal.SIGHUP)}
+
+
+CHANGED = "the flow's plugins or permissions changed since it was queued; add it again"
+NOT_SNAPSHOT = "the job does not run its approved copy of the flow; add it again"
+
+
+def _recheck(store, job: Job) -> str | None:
+    """Why a flow job must not start (it does not run its snapshot, the snapshot no longer loads or checks, or
+    what it needs differs from what was approved at add time), or None when it may."""
+    if job.args[-1:] != [str(Queue(store.home).snapshot_path(job.id))]:
+        return NOT_SNAPSHOT
+    errors: list[str] = []
+    plan = flow_cmd.prepare(store, "run", job.args[2:], start=Path(job.cwd), err=errors.append)
+    if isinstance(plan, int):
+        return uimsg.sanitize("; ".join(e.removeprefix("dock: ") for e in errors) or "the flow cannot be loaded")
+    try:
+        if flow.grants_summary(plan.f, store) != job.grants:
+            return CHANGED
+    except ManifestError as e:
+        return uimsg.sanitize(str(e))
+    return None
+
+
+def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bool = False,
+         sleep: Callable[[float], None] = time.sleep) -> int:
+    """Run the queued jobs in id order until none is left, then exit 0, even when some failed (their status says
+    so); with `watch`, wait for more instead (polling every POLL seconds). Ctrl-C, SIGTERM and SIGHUP stop the
+    child, cancel its job and exit 130 (the rest stay queued; while idle nothing is marked); 1 when another
+    runner has the queue. With stdout closed the current job finishes into its log and the runner stops.
+
+    A SIGTERM or SIGHUP is then passed to the handler it replaced when that is a Python one (`dock shell`'s way
+    out); with the default handler (`dock queue run`) the exit code stays 130."""
+    q = Queue(store.home)
+    exe = exe or dock_exe()
+    if exe is None:
+        _err("dock: queue: cannot find the dock executable")
+        return 1
+    echo = _Echo()
+    old = _catch_stops()
+    stopped: int | None = None
+    try:
+        with q.lock():
+            q.requeue_orphans()
+            idle = False
+            while echo.ok:
+                if _next(q, store, runner or subprocess_runner, exe, echo, verbose):
+                    idle = False
+                    continue
+                if not watch:
+                    break
+                if not idle:
+                    echo.write("queue empty, waiting (Ctrl-C to stop)\n")
+                    idle = True
+                sleep(POLL)
+    except LockHeld as e:
+        _err(f"dock: queue: already running (pid {e.pid})")
+        return 1
+    except KeyboardInterrupt as e:
+        if isinstance(e, Stopped):
+            stopped = e.signum
+        return 130
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h if h is not None else signal.SIG_DFL)
+        handler = old.get(stopped) if stopped is not None else None
+        if stopped is not None and callable(handler):
+            handler(stopped, None)
+    return 0
+
+
+def cmd_queue(store, args: list[str], runner: Runner | None = None, exe: str | None = None,
+              verbose: bool = False, interactive: bool | None = None, ask=None,
+              sleep: Callable[[float], None] = time.sleep) -> int:
+    """`runner`, `exe` and `sleep` replace the subprocess, the dock executable and the idle wait (tests);
+    `interactive` and `ask` replace the terminal for a flow's approval."""
+    sub = args[0] if args else ""
+    if sub == "add":
+        return _add(store, args[1:], interactive, ask)
+    if sub == "list" and len(args) == 1:
+        return _list(store)
+    if sub == "clear" and len(args) == 1:
+        return _clear(store)
+    if sub == "run" and args[1:] in ([], ["--watch"]):
+        return _run(store, runner, exe, verbose, watch=len(args) == 2, sleep=sleep)
+    if sub in ("cancel", "retry") and len(args) == 2 and (job_id := _job_id(args[1])) is not None:
+        return _cancel(store, job_id) if sub == "cancel" else _retry(store, job_id)
+    _err(USAGE.rstrip())
+    return 2

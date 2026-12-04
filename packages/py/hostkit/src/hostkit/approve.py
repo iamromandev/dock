@@ -64,6 +64,11 @@ def grants(m: Manifest, dirs=None) -> list[str]:
     return [_show(g, dirs, writes) for g in _tagged(m)]
 
 
+def keys(m: Manifest) -> list[str]:
+    """Every grant as `<kind>:<value>` (perm, env, server), folder-independent: what an approval of the plugin covers."""
+    return [f"{kind}:{value}" for kind, value in _tagged(m)]
+
+
 def _have(old: Manifest | None, store=None) -> set[Grant]:
     """The grants `old` already holds. With `store`, a [server] counts only when the user approved it (an install
     from before the grant, or one that went without it, holds none)."""
