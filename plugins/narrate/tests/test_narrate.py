@@ -181,13 +181,13 @@ class Base(unittest.TestCase):
 class Manifest(unittest.TestCase):
     def test_the_manifest_matches_the_spec(self):  # R1
         m = tomllib.loads((PLUGIN / "plugin.toml").read_text(encoding="utf-8"))
-        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.narrate", "0.1.0", "2"))
+        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.narrate", "0.2.0", "2"))
         self.assertEqual(m["run"]["container"], {"cmd": "python3", "args": ["/plugin/main.py"]})
         self.assertEqual(m["capabilities"]["permissions"], ["network", "fs:read:in", "fs:write:cwd"])
         self.assertEqual(m["capabilities"]["env"], ["DOCK_NARRATE_URL", "DOCK_NARRATE_MODEL"])
         (cmd,) = m["commands"]
         self.assertEqual(cmd["name"], "narrate")
-        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "speed", "output"])
+        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "speed", "output", "lang"])
         self.assertEqual(cmd["inputs"][3]["short"], "-o")
 
 
@@ -243,6 +243,21 @@ class Helpers(unittest.TestCase):
         self.assertEqual([len(c) for c in out], [400, 400, 200])
 
 
+    def test_chinese_and_hindi_sentences_end_at_their_own_marks_without_a_space(self):
+        zh = "今天天气很好。我们去公园吧！你想去吗？"
+        self.assertEqual(speech.chunks(zh, 10), ["今天天气很好。", "我们去公园吧！", "你想去吗？"])
+        hi = "यह पहला वाक्य है। यह दूसरा है।"
+        self.assertEqual(speech.chunks(hi, 20), ["यह पहला वाक्य है।", "यह दूसरा है।"])
+        self.assertEqual(speech.chunks("好。好。", 400), ["好。 好。"])
+
+    def test_a_long_run_without_spaces_is_split_at_punctuation_before_a_hard_cut(self):
+        run = "天气很好，我们去公园，你想去吗、还是回家；随便" * 3
+        out = speech.chunks(run, 12)
+        self.assertEqual("".join(out), run)
+        self.assertTrue(all(len(c) <= 12 for c in out))
+        self.assertTrue(all(c[-1] in "，、；" or c is out[-1] for c in out[:-1]))
+
+
 class Narrate(Base):
     def test_three_chunks_are_sent_in_order_and_joined_into_one_wav(self):  # R6 R11 R2
         data = [pcm(2400, 1), pcm(4800, 2), pcm(2400, 3)]
@@ -269,6 +284,38 @@ class Narrate(Base):
                                        "model": "kokoro"})
         s, answer, _ = self.narrate("Hi.", voice="am_fenrir", speed="1.5", output="b.wav")
         self.assertEqual((s.requests[0]["body"]["voice"], s.requests[0]["body"]["speed"]), ("am_fenrir", 1.5))
+
+    def test_lang_is_sent_only_when_given_and_picks_the_default_voice(self):  # dub phase 1
+        s, _, _ = self.narrate("Hola.", lang="es")
+        self.assertEqual(s.requests[0]["body"], {"text": "Hola.", "voice": "ef_dora", "speed": 1.0,
+                                                 "model": "kokoro", "lang": "es"})
+        s, _, _ = self.narrate("Hola.", lang="es", voice="em_alex", output="b.wav")
+        self.assertEqual(s.requests[0]["body"]["voice"], "em_alex")
+        s, _, _ = self.narrate("Hello.", lang="en", output="c.wav")
+        self.assertEqual(s.requests[0]["body"]["voice"], "af_heart")
+
+    def test_a_voice_that_does_not_fit_the_language_or_a_bad_language_is_refused(self):  # dub phase 1
+        s = self.server()
+        for label, extra, hint in (("voice", {"lang": "es", "voice": "af_heart"}, "ef_dora"),
+                                   ("lang", {"lang": "xx"}, "es"), ("english voice", {"voice": "ef_dora"}, "af_heart")):
+            with self.subTest(label):
+                _, answer, notes = self.narrate("Hi.", s, **extra)
+                self.assertRefused(answer, notes, s, hint)
+
+    def test_ja_is_refused_before_the_file_is_read(self):
+        s = self.server()
+        answer, notes = self.invoke(s.url, {"file": "missing.md", "lang": "ja"})
+        self.assertRefused(answer, notes, s, "lang must be one of")
+        self.assertNotIn("ja", self.said(notes).split("one of")[1])
+
+    def test_a_refused_request_shows_the_servers_message(self):
+        s = self.server([{"status": 400, "json": {"error": "voice for lang es must be one of ef_dora"}}])
+        _, answer, notes = self.narrate("Hi.", s)
+        self.assertRefused(answer, notes, None, "(HTTP 400): voice for lang es must be one of ef_dora")
+        long = self.server([{"status": 400, "json": {"error": "x" * 900}}])
+        _, answer, notes = self.narrate("Hi.", long, output="b.wav")
+        self.assertIn("x" * 300, self.said(notes))
+        self.assertNotIn("x" * 301, self.said(notes))
 
     def test_a_2000_character_sentence_without_punctuation_is_split_at_spaces(self):  # R6
         text = " ".join(["abcdefgh"] * 222)  # 1997 characters
@@ -464,7 +511,7 @@ class Narrate(Base):
 
     def test_wrong_input_types_are_jsonrpc_errors(self):  # R12
         s = self.server()
-        for label, inputs in {"no file": {}, "file": {"file": 5}, "voice": {"file": "a.md", "voice": 3},
+        for label, inputs in {"no file": {}, "file": {"file": 5}, "voice": {"file": "a.md", "voice": 3}, "lang": {"file": "a.md", "lang": 3},
                               "speed": {"file": "a.md", "speed": 1.5}, "output": {"file": "a.md", "output": 7}}.items():
             with self.subTest(label):
                 self.doc("Hi.")

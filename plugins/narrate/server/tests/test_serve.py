@@ -51,10 +51,50 @@ def req(**over):
     return {"text": "Hello there.", "voice": "af_heart", "speed": 1.0, "model": "kokoro", **over}
 
 
-def test_health_lists_models_and_voices(server):
+@pytest.fixture
+def langs(monkeypatch):
+    """Pretend every language but ja has a working G2P, so no mlx or misaki is needed."""
+    monkeypatch.setattr(serve, "_supported", lambda: tuple(c for c in serve.LANGS if c != "ja"))
+
+
+def test_health_lists_models_and_voices(server, langs):
     status, out = call(server[0], "GET", "/health")
     assert status == 200
+    out.pop("languages")
     assert out == {"ok": True, "models": ["kokoro"], "voices": ["af_heart", "af_bella", "am_michael", "am_fenrir"]}
+
+
+def test_health_lists_voices_of_supported_languages_only(server, langs):
+    out = call(server[0], "GET", "/health")[1]
+    assert set(out["languages"]) == {c for c in serve.LANGS if c != "ja"}
+    assert out["languages"]["es"] == ["ef_dora", "em_alex"]
+    assert out["languages"]["en"] == out["voices"]
+
+
+def test_a_spanish_request_reaches_speak_with_its_language(server, langs):
+    assert call(server[0], "POST", "/speak", req(lang="es", voice="ef_dora"))[0] == 200
+    assert server[1][0]["lang"] == "es"
+    call(server[0], "POST", "/speak", req())
+    assert server[1][1]["lang"] == "en"
+
+
+def test_a_voice_of_another_language_is_refused_naming_the_voices(server, langs):
+    status, out = call(server[0], "POST", "/speak", req(lang="es"))
+    assert status == 400
+    assert "ef_dora" in out["error"] and "em_alex" in out["error"]
+    assert server[1] == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "xx", 5])
+def test_an_unsupported_or_unknown_language_is_refused(server, langs, lang):
+    status, out = call(server[0], "POST", "/speak", req(lang=lang, voice="jf_alpha"))
+    assert status == 400
+    assert "lang" in out["error"]
+
+
+def test_speak_passes_the_kokoro_code_of_the_language(fake_loader):
+    serve.speak({"text": "Hola.", "voice": "ef_dora", "speed": 1.0, "model": "kokoro", "lang": "es"})
+    assert fake_loader[0].calls[-1] == ("Hola.", "ef_dora", 1.0, "e")
 
 
 def test_unknown_path_is_404(server):
@@ -423,3 +463,47 @@ def test_main_binds_loopback_on_env_port(monkeypatch):
     monkeypatch.delenv("DOCK_SERVER_PORT")
     serve.main()
     assert seen == [("127.0.0.1", 7999), ("127.0.0.1", 7998), ("127.0.0.1", 7998), ("127.0.0.1", 7861)]
+
+
+def test_main_warms_the_language_check_before_serving(monkeypatch):
+    order = []
+
+    class Stub:
+        def serve_forever(self):
+            order.append("serve")
+
+    monkeypatch.setattr(serve, "make_server", lambda host, port: Stub())
+    monkeypatch.setattr(serve, "_supported", lambda: order.append("warm") or ())
+    serve.main()
+    assert order == ["warm", "serve"]
+
+
+def test_concurrent_first_language_checks_import_each_module_once(monkeypatch):
+    seen, gate = [], threading.Event()
+
+    def slow_import(name):
+        seen.append(name)
+        gate.wait(0.2)
+
+    monkeypatch.setattr(serve, "_langs", None)
+    monkeypatch.setattr("importlib.import_module", slow_import)
+    threads = [threading.Thread(target=serve._supported) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(seen) == len(serve.LANGS)  # one import per language, not one per thread
+
+
+@pytest.mark.parametrize(("error", "shown"), [
+    (ImportError("No module named 'misaki.espeak'"), "language es"),
+    (RuntimeError("oops"), "oops"),
+])
+def test_a_g2p_failure_of_a_supported_language_names_the_language(fake_loader, error, shown):
+    def broken(text, voice, speed, lang_code):
+        raise error
+        yield
+
+    fake_loader[0].generate = broken
+    with pytest.raises(RuntimeError, match=shown):
+        serve.speak({"text": "Hola.", "voice": "ef_dora", "speed": 1.0, "model": "kokoro", "lang": "es"})

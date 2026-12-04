@@ -5,12 +5,25 @@ Reads a text or Markdown file aloud and saves it as a new WAV file in the curren
 ## Use
 
 ```
-dock narrate notes.md [--voice af_heart|af_bella|am_michael|am_fenrir] [--speed 0.5-2.0] [-o name.wav]
+dock narrate notes.md [--lang en|es|fr|it|pt|hi|zh] [--voice af_heart|af_bella|am_michael|am_fenrir] [--speed 0.5-2.0] [-o name.wav]
 ```
 
 - `file` (required): a `.md` or `.txt` file (any case), resolved against the in folder (an absolute path stays absolute) and read only from inside it (symlinks that leave it are refused). At most 1,000,000 bytes, UTF-8.
 - Markdown is reduced to speech: code blocks, tables, images, HTML tags, URLs and horizontal rules are dropped; link text, inline code words and headings are kept (a heading gets a final period if it has no punctuation). `.txt` is read as is. Nothing to read, or more than 20,000 characters after that, is an error.
-- `--voice`: `af_heart` (default), `af_bella`, `am_michael`, `am_fenrir`.
+- `--lang`: the language of the text. Without it the request is English and unchanged. Voices per language (the first is the default when `--voice` is not given):
+
+  | `--lang` | Voices | Works |
+  |---|---|---|
+  | `en` | `af_heart`, `af_bella`, `am_michael`, `am_fenrir` | yes |
+  | `es` | `ef_dora`, `em_alex` | yes |
+  | `fr` | `ff_siwis` | yes |
+  | `it` | `if_sara`, `im_nicola` | yes |
+  | `pt` | `pf_dora`, `pm_alex` | yes |
+  | `hi` | `hf_alpha`, `hm_omega` | yes |
+  | `zh` | `zf_xiaobei`, `zm_yunjian` | yes |
+
+  There is no `ja`: `misaki[ja]` needs MeCab (`fugashi` fails to build), so the plugin refuses it. `GET /health` on the server lists the languages it offers. Spike results: es, fr, it, pt and hi work through `misaki[en]` (its bundled espeak-ng; no system espeak-ng needed), zh through `misaki[zh]`.
+- `--voice`: `af_heart` (default), `af_bella`, `am_michael`, `am_fenrir`, or a voice of the `--lang` language (see above). A voice that does not fit the language is refused.
 - `--speed`: 0.5 to 2.0, default 1.0.
 - `--output` / `-o`: a plain file name ending in `.wav`. Default `narrate-YYYYmmdd-HHMMSS.wav`. An existing file is never replaced. Saving needs a filesystem with hard-link support (`os.link`).
 
