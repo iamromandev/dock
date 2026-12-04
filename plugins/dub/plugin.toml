@@ -1,0 +1,25 @@
+kit = "plugkit"
+id = "dev.dock.dub"
+version = "0.1.0"
+uses_servers = ["dev.dock.transcribe", "dev.dock.narrate"]
+api_version = "2"
+description = "Re-voice a video of up to 30 minutes in another language: transcribe it, translate each line with the local model, speak it with the narrate server and mix it over the original audio"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_TRANSCRIBE_URL", "DOCK_NARRATE_URL"]
+
+[[commands]]
+name = "dub"
+summary = "Dub a video (up to 30 minutes) into another language, keeping the original audio quietly underneath: dub <video> --to en|es|fr|it|pt|hi|zh [--from xx] [--voice id, a voice of the --to language] [-o name]"
+keywords = ["dub", "dubbing", "voiceover", "translate", "video", "language", "speech"]
+inputs = [
+  { name = "video", type = "string", required = true },
+  { name = "to", type = "string", required = true, flag = "--to" },
+  { name = "from", type = "string", flag = "--from" },
+  { name = "voice", type = "string", flag = "--voice" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

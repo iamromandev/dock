@@ -29,6 +29,7 @@ UV := uv
 	podcast-install podcast-check podcast-check-ci podcast-test podcast-clean \
 	news-install news-check news-check-ci news-test news-clean \
 	subtitle-install subtitle-check subtitle-check-ci subtitle-test subtitle-test-docker subtitle-clean \
+	dub-install dub-check dub-check-ci dub-test dub-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -39,7 +40,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -410,6 +411,22 @@ subtitle-test-docker: # Run the subtitle tests inside an image with libass (need
 
 subtitle-clean: # Remove the subtitle plugin's Python caches
 	$(MOON) run subtitle:clean
+
+## dub - delegates to plugins/dub/moon.yml
+dub-install: # Install the dub plugin's dev tools
+	$(MOON) run dub:install
+
+dub-check: # Lint + typecheck the dub plugin (fixes what ruff can)
+	$(MOON) run dub:check
+
+dub-check-ci: # Lint + typecheck the dub plugin without fixing anything. For CI.
+	$(MOON) run dub:check-ci
+
+dub-test: # Run the dub plugin's tests (fake Whisper and narrate servers, no Docker or GPU)
+	$(MOON) run dub:test
+
+dub-clean: # Remove the dub plugin's Python caches
+	$(MOON) run dub:clean
 
 ## llm - delegates to plugins/llm/moon.yml
 llm-install: # Install the llm plugin's dev tools

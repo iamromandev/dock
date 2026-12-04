@@ -17,6 +17,18 @@ MODELS = ("kokoro",)
 DEFAULT_MODEL = MODELS[0]
 REPO = "mlx-community/Kokoro-82M-bf16"  # not gated
 VOICES = ("af_heart", "af_bella", "am_michael", "am_fenrir")
+DEFAULT_LANG = "en"
+LANGS = {"en": "a", "es": "e", "fr": "f", "it": "i", "pt": "p", "hi": "h", "ja": "j", "zh": "z"}  # to Kokoro codes
+VOICES_BY_LANG = {
+    "en": VOICES,
+    "es": ("ef_dora", "em_alex"),
+    "fr": ("ff_siwis",),
+    "it": ("if_sara", "im_nicola"),
+    "pt": ("pf_dora", "pm_alex"),
+    "hi": ("hf_alpha", "hm_omega"),
+    "ja": ("jf_alpha", "jm_kumo"),
+    "zh": ("zf_xiaobei", "zm_yunjian"),
+}
 MAX_TEXT = 1000  # characters
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
 MAX_BODY = 65536  # bytes
@@ -25,6 +37,8 @@ RATE = 24000  # Hz
 READ_TIMEOUT = 30  # seconds a client may stall on the socket
 HOSTS = ("127.0.0.1", "localhost", "host.docker.internal")  # accepted Host header names
 _model = None  # loaded lazily
+_langs = None  # supported language codes, found once (at startup)
+_langs_lock = threading.Lock()  # concurrent first calls import the G2P modules once
 _gpu = threading.Lock()  # one generation at a time: the GPU and the model are shared
 _slots = threading.BoundedSemaphore(2)  # at most one running plus one waiting generation
 
@@ -45,6 +59,26 @@ def _load():
     return _model
 
 
+def _supported():
+    """The language codes whose G2P imports here (found once). en and the espeak languages need only misaki[en];
+    ja needs misaki[ja] (MeCab) and zh needs misaki[zh]."""
+    global _langs
+    with _langs_lock:
+        if _langs is None:
+            import importlib
+
+            found = []
+            for lang in LANGS:
+                module = {"en": "misaki.en", "ja": "misaki.ja", "zh": "misaki.zh"}.get(lang, "misaki.espeak")
+                try:
+                    importlib.import_module(module)
+                except Exception:  # a missing extra or a broken native library: the language is just not offered
+                    continue
+                found.append(lang)
+            _langs = tuple(found)
+        return _langs
+
+
 def speak(req):
     """Synthesize req (already validated). Returns int16 little-endian mono PCM bytes at RATE Hz."""
     import numpy as np  # imported here so importing the module stays cheap
@@ -53,9 +87,12 @@ def speak(req):
         model = _load()
         if model.sample_rate != RATE:
             raise RuntimeError(f"model sample rate is {model.sample_rate}, expected {RATE}")
+        lang = req.get("lang", DEFAULT_LANG)
         try:
             parts = [np.array(r.audio, dtype=np.float32) for r in model.generate(
-                text=req["text"], voice=req["voice"], speed=req["speed"], lang_code="a")]
+                text=req["text"], voice=req["voice"], speed=req["speed"], lang_code=LANGS[lang])]
+        except ImportError as e:  # the language's G2P (misaki) failed to load on first use
+            raise RuntimeError(f"the text-to-speech step for language {lang} failed to load: {type(e).__name__}") from e
         finally:
             _clear_cache()
     audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
@@ -76,15 +113,19 @@ def parse(body):
     text = req.get("text")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
         raise ValueError(f"text must be a non-blank string of at most {MAX_TEXT} characters")
-    if req.get("voice") not in VOICES:
-        raise ValueError(f"voice must be one of {', '.join(VOICES)}")
+    lang = req.get("lang", DEFAULT_LANG)
+    if not isinstance(lang, str) or lang not in _supported():
+        raise ValueError(f"lang must be one of {', '.join(_supported())}")
+    voices = VOICES_BY_LANG[lang]
+    if req.get("voice") not in voices:
+        raise ValueError(f"voice for lang {lang} must be one of {', '.join(voices)}")
     speed = req.get("speed")
     if type(speed) not in (int, float) or not MIN_SPEED <= speed <= MAX_SPEED:
         raise ValueError(f"speed must be a number from {MIN_SPEED} to {MAX_SPEED}")
     model = req.get("model", DEFAULT_MODEL)
     if model not in MODELS:
         raise ValueError(f"model must be one of {', '.join(MODELS)}")
-    return {"text": text, "voice": req["voice"], "speed": speed, "model": model}
+    return {"text": text, "voice": req["voice"], "speed": speed, "model": model, "lang": lang}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -127,7 +168,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return
         if self.path == "/health":
-            self._json(200, {"ok": True, "models": list(MODELS), "voices": list(VOICES)})
+            self._json(200, {"ok": True, "models": list(MODELS), "voices": list(VOICES),
+                                  "languages": {c: list(VOICES_BY_LANG[c]) for c in _supported()}})
         else:
             self._json(404, {"error": "not found"})
 
@@ -174,6 +216,7 @@ def make_server(host, port):
 def main():
     # dock starts this with DOCK_SERVER_PORT set from [server].port in plugin.toml; DOCK_NARRATE_PORT is for a hand start
     port = int(os.environ.get("DOCK_SERVER_PORT") or os.environ.get("DOCK_NARRATE_PORT", "7861"))
+    _supported()  # the first check imports the G2P modules (slow): do it before the first request
     print(f"dock narrate server on http://127.0.0.1:{port}", flush=True)
     make_server("127.0.0.1", port).serve_forever()
 

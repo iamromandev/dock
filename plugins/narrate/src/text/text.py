@@ -106,8 +106,13 @@ def speech_text(text, name):
     return "\n\n".join(p for p in joined if p)
 
 
+PAUSES = "\uff0c\u3001,;\uff1b"  # where a long run without spaces (Chinese) is cut before a hard cut
+SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|(?<=[\u3002\uff01\uff1f\u0964])\s*")  # the CJK and Devanagari marks need no space after them
+
+
 def split_long(sentence, limit):
-    """A sentence over the limit: pieces at spaces; a word over the limit is hard-split."""
+    """A sentence over the limit: pieces at spaces; a word over the limit is cut after its last pause mark within the
+    limit, else hard-split."""
     out: list[str] = []
     cur = ""
     for word in sentence.split():
@@ -115,8 +120,9 @@ def split_long(sentence, limit):
             if cur:
                 out.append(cur)
                 cur = ""
-            out.append(word[:limit])
-            word = word[limit:]
+            cut = max(word.rfind(c, 0, limit) for c in PAUSES) + 1 or limit
+            out.append(word[:cut])
+            word = word[cut:]
         if cur and len(cur) + 1 + len(word) > limit:
             out.append(cur)
             cur = word
@@ -132,7 +138,7 @@ def chunks(text, limit=CHUNK):
     out: list[str] = []
     for paragraph in re.split(r"\n\s*\n", text):
         cur = ""
-        for sentence in re.split(r"(?<=[.!?…])\s+", " ".join(paragraph.split())):
+        for sentence in SENTENCE_END.split(" ".join(paragraph.split())):
             if not sentence:
                 continue
             for piece in [sentence] if len(sentence) <= limit else split_long(sentence, limit):

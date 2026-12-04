@@ -1,5 +1,6 @@
 """The narrate server client: one cancellable POST /speak per piece of text, with errors in words the user can act on.
-The server's own error text is never shown: it can quote the text being read."""
+The server's own error text is shown only for a refused request (HTTP 4xx), where it says which option was wrong;
+for any other failure it is never shown, because it can quote the text being read."""
 
 import base64
 import binascii
@@ -14,6 +15,7 @@ START_SERVER = "uv run --project plugins/narrate/server python plugins/narrate/s
 TIMEOUT = 300  # seconds without data from the server (a cold server needs about 40)
 CONNECT_TIMEOUT = 10  # seconds to connect (a cancel closes the connecting socket, so it never waits for this)
 MAX_REPLY = 8_000_000  # bytes accepted in one answer
+ERROR_CHARS = 300  # characters of a 4xx error that are quoted
 
 
 def parse_reply(status, data, where):
@@ -26,6 +28,10 @@ def parse_reply(status, data, where):
         if status != 200:
             raise Failure(f"the narrate server at {where} answered HTTP {status}") from None
         raise Failure(f"the narrate server at {where} sent a broken answer") from None
+    if 400 <= status < 500:
+        error = reply.get("error")
+        detail = f": {str(error)[:ERROR_CHARS]}" if error else ""
+        raise Failure(f"the narrate server at {where} refused the request (HTTP {status}){detail}")
     if status != 200 or "error" in reply:
         raise Failure(f"the narrate server at {where} refused the request (HTTP {status})")
     if reply.get("sample_rate") != SAMPLE_RATE:

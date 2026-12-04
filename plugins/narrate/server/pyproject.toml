@@ -4,7 +4,7 @@ version = "0.0.0"
 requires-python = "==3.15.2"
 dependencies = [
     "mlx-audio==0.6.8",
-    "misaki[en]==0.9.4",
+    "misaki[en,zh]==0.9.4",
     # spaCy would pip-install this at runtime when missing; pin it instead
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]

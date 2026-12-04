@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.narrate"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "2"
 description = "Read a text or Markdown file aloud into a WAV file with a local Kokoro server"
 
@@ -19,11 +19,12 @@ start_timeout = 300
 
 [[commands]]
 name = "narrate"
-summary = "Read a text or Markdown file aloud into a WAV file in the current folder (speech, audio, narration): narrate <file> [--voice af_heart|af_bella|am_michael|am_fenrir] [--speed 0.5-2.0] [-o name.wav]"
+summary = "Read a text or Markdown file aloud into a WAV file in the current folder (speech, audio, narration): narrate <file> [--lang en|es|fr|it|pt|hi|zh] [--voice af_heart|af_bella|am_michael|am_fenrir, or the voices of the language] [--speed 0.5-2.0] [-o name.wav]"
 keywords = ["narrate", "speech", "audio", "read aloud", "tts", "voice"]
 inputs = [
   { name = "file", type = "string", required = true },
   { name = "voice", type = "string", flag = "--voice" },
   { name = "speed", type = "string", flag = "--speed" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
+  { name = "lang", type = "string", flag = "--lang" },
 ]
