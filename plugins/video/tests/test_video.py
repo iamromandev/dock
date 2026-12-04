@@ -26,7 +26,7 @@ class Env:
         self.image = servers(ImageServer)
         self.narrate = servers(NarrateServer, seconds=[1.0, 2.0, 0.5])
         self.argv: list[list[str]] = []
-        self.files: dict[str, str] = {}
+        self.files: dict[str, str | bytes] = {}
         self.messages: list[dict] = []
         self.ctx = Context(cwd=str(self.cwd), in_dir=str(self.inn), work=None, call=cancel.Call())
         monkeypatch.setenv("DOCK_IMAGE_URL", self.image.url)
@@ -41,8 +41,10 @@ class Env:
         self.argv.append(argv)
         for path in argv:
             if path.startswith(("/", ".")) and os.path.isfile(path) and path != dst:
-                with open(path, encoding="utf-8") as fh:
-                    self.files[os.path.basename(path)] = fh.read()
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                # the music is audio, kept as bytes; every other file is text and must decode
+                self.files[os.path.basename(path)] = data if path.endswith("music.wav") else data.decode("utf-8")
         with open(dst, "wb") as fh:
             fh.write(b"mp4")
 
@@ -174,6 +176,95 @@ def test_bad_inputs_are_refused_before_any_server_call(env, inputs, message):
         video.run({"size": "320x180", **inputs}, env.ctx)
     assert env.requests() == 0
     assert env.leftovers() == []
+
+
+def bad_music(env, kind, monkeypatch):
+    from test_music import make_wav
+
+    if kind == "text":
+        (env.inn / "m.wav").write_text("nope")
+    elif kind == "empty":
+        make_wav(env.inn / "m.wav", frames=0)
+    else:
+        make_wav(env.inn / "m.wav", frames=5000)
+        monkeypatch.setattr(video.music, "MUSIC_MAX_BYTES", 100)
+
+
+@pytest.mark.parametrize("kind", ["text", "empty", "big"])
+def test_bad_music_file_fails_with_its_name_before_any_server_call(env, monkeypatch, kind):
+    # catches: music checked after the slow image/narrate work, or a bad file reaching ffmpeg
+    bad_music(env, kind, monkeypatch)
+    with pytest.raises(Failure, match=r"m\.wav"):
+        env.run(music="m.wav")
+    assert env.requests() == 0 and env.leftovers() == [] and env.argv == []
+
+
+def test_music_must_be_a_non_empty_string(env):
+    # catches: a number or empty value treated as a file
+    with pytest.raises(Failure, match="music must be") as e:
+        env.run(music=5)
+    assert e.value.code == -32602
+    with pytest.raises(Failure, match="music must be"):
+        env.run(music="")
+
+
+@pytest.mark.parametrize("how", ["outside", "dotdot", "symlink"])
+def test_music_outside_the_folders_or_through_a_link_is_refused(env, tmp_path, how):
+    # catches: music read from anywhere on disk, like the scene file must not be
+    from test_music import make_wav
+
+    secret = make_wav(tmp_path / "secret.wav")
+    if how == "outside":
+        name = str(secret)
+    elif how == "dotdot":
+        name = "../secret.wav"
+    else:
+        os.symlink(secret, env.inn / "m.wav")
+        name = "m.wav"
+    with pytest.raises(Failure, match=r"music (secret|m)\.wav: must be a regular file inside the in folder") as e:
+        env.run(music=name)
+    assert str(tmp_path) not in str(e.value)
+    assert env.requests() == 0
+
+
+def test_missing_music_names_the_music_file(env, tmp_path):
+    # catches: a missing music file reported as the scene file or with a full path
+    with pytest.raises(Failure, match=r"music nope\.wav: must be a regular file inside the in folder") as e:
+        env.run(music="nope.wav")
+    assert str(tmp_path) not in str(e.value)
+    assert env.requests() == 0
+
+
+def test_the_music_written_for_ffmpeg_is_the_bytes_that_were_checked(env, monkeypatch):
+    # catches: a second read of the source, so a file swapped after the check reaches ffmpeg
+    from test_music import make_wav
+
+    make_wav(env.inn / "m.wav")
+    good = (env.inn / "m.wav").read_bytes()
+    real_load = video.music.load
+
+    def load_then_swap(path, name, limit):
+        raw = real_load(path, name, limit)
+        (env.inn / "m.wav").write_bytes(b"swapped")
+        return raw
+
+    monkeypatch.setattr(video.music, "load", load_then_swap)
+    env.run(music="m.wav")
+    assert env.files["music.wav"] == good
+
+
+def test_good_music_is_copied_into_the_work_folder_and_given_to_ffmpeg(env):
+    # catches: music not passed on, or ffmpeg reading the user's file instead of our copy
+    from test_music import make_wav
+
+    make_wav(env.inn / "m.wav")
+    env.run(music="m.wav")
+    argv = env.argv[0]
+    path = argv[argv.index("-stream_loop") + 3]
+    assert os.path.basename(path) == "music.wav" and os.path.dirname(path).startswith(str(env.cwd))
+    assert env.files["music.wav"].startswith(b"RIFF")
+    assert "volume=0.15" in " ".join(argv)
+    assert env.leftovers() == ["f.mp4"]
 
 
 def test_bad_scene_file_is_refused_before_any_server_call(env):

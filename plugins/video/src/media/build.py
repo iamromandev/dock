@@ -3,6 +3,9 @@ text only ever goes into the .srt file, never into a list or an argument."""
 
 PROTOCOLS = "file,pipe"  # the only protocols ffmpeg may open: a crafted list cannot reach the network
 FPS = 30
+MUSIC_GAIN = 0.15
+FADE_IN = 1.0
+FADE_OUT = 2.0
 
 
 def concat_images(paths: list[str], durations: list[float]) -> str:
@@ -39,19 +42,33 @@ def srt(cues: list[tuple[float, float, str]]) -> str:
     return "\n".join(blocks)
 
 
-def ffmpeg_args(img_list: str, aud_list: str, srt_path: str, size: tuple[int, int], dst: str) -> list[str]:
+def music_graph(seconds: float) -> str:
+    """The filter that loops-fades the music (input 3) and mixes it under the narration (input 1). Short videos get
+    fades of a third of their length."""
+    fade_in, fade_out = (FADE_IN, FADE_OUT) if seconds >= 3 else (round(seconds / 3, 6), round(seconds / 3, 6))
+    start = round(seconds - fade_out, 6)
+    return (f"[3:a]volume={MUSIC_GAIN},afade=t=in:d={fade_in},afade=t=out:st={start}:d={fade_out}[m];"
+            "[1:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
+
+
+def ffmpeg_args(img_list: str, aud_list: str, srt_path: str, size: tuple[int, int], dst: str,
+                music: str | None = None, seconds: float = 0.0) -> list[str]:
     """One ffmpeg run: the pictures (a list), the audio (a list) and the subtitles (a file) into an MP4 at `dst`.
     The picture is scaled to fill the frame and cropped, so a size rounded up for the image server loses no more
-    than a few pixels at the edges."""
+    than a few pixels at the edges. With `music` (our own file name), it is looped under the narration for the
+    video's `seconds`."""
     width, height = size
     video = (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},"
              f"fps={FPS},format=yuv420p")
+    music_input = ["-protocol_whitelist", PROTOCOLS, "-stream_loop", "-1", "-i", music] if music else []
+    mix = ["-filter_complex", music_graph(seconds)] if music else []
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
         "-protocol_whitelist", PROTOCOLS, "-f", "concat", "-safe", "1", "-i", img_list,
         "-protocol_whitelist", PROTOCOLS, "-f", "concat", "-safe", "1", "-i", aud_list,
         "-protocol_whitelist", PROTOCOLS, "-i", srt_path,
-        "-map", "0:v", "-map", "1:a", "-map", "2:s", "-vf", video,
+        *music_input, *mix,
+        "-map", "0:v", "-map", "[a]" if music else "1:a", "-map", "2:s", "-vf", video,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-c:s", "mov_text",
         "-shortest", "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", "-y", dst,
     ]

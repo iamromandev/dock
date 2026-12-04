@@ -47,6 +47,48 @@ def test_ffmpeg_args_use_our_files_only_and_the_planned_encoding():
     assert [a for a in args if a.startswith("/")] == ["/w/img.txt", "/w/aud.txt", "/w/s.srt", "/o/.x.mp4.part"]
 
 
+NO_MUSIC = [
+    "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+    "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1", "-i", "/w/img.txt",
+    "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1", "-i", "/w/aud.txt",
+    "-protocol_whitelist", "file,pipe", "-i", "/w/s.srt",
+    "-map", "0:v", "-map", "1:a", "-map", "2:s", "-vf",
+    "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,fps=30,format=yuv420p",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-c:s", "mov_text",
+    "-shortest", "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", "-y", "/o/x",
+]
+
+
+def test_ffmpeg_args_without_music_are_exactly_the_old_list():
+    # catches: any change to the no-music command line
+    assert build.ffmpeg_args("/w/img.txt", "/w/aud.txt", "/w/s.srt", (1920, 1080), "/o/x") == NO_MUSIC
+
+
+def music_args(seconds):
+    return build.ffmpeg_args("/w/img.txt", "/w/aud.txt", "/w/s.srt", (1920, 1080), "/o/x", "/w/music.wav", seconds)
+
+
+def test_music_is_a_looped_fourth_input_mixed_quietly_and_mapped():
+    # catches: no loop, no whitelist before the input, wrong gain/mix, or the raw narration still mapped
+    args = music_args(60.0)
+    i = args.index("/w/music.wav")
+    assert args[i - 5:i + 1] == ["-protocol_whitelist", "file,pipe", "-stream_loop", "-1", "-i", "/w/music.wav"]
+    assert args.count("-i") == 4
+    graph = args[args.index("-filter_complex") + 1]
+    assert graph == ("[3:a]volume=0.15,afade=t=in:d=1.0,afade=t=out:st=58.0:d=2.0[m];"
+                     "[1:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
+    maps = [args[k + 1] for k, a in enumerate(args) if a == "-map"]
+    assert maps == ["0:v", "[a]", "2:s"]
+    assert "-shortest" in args
+
+
+def test_short_video_gets_fades_of_a_third_of_its_length():
+    # catches: fades longer than the video (T=2 -> 2/3 s each, fade out starting at 4/3)
+    graph = music_args(2.0)[music_args(2.0).index("-filter_complex") + 1]
+    assert "afade=t=in:d=0.666667" in graph
+    assert "afade=t=out:st=1.333333:d=0.666667" in graph
+
+
 def test_srt_replaces_markup_characters_with_lookalikes():
     # catches: <b>, {\\an8} or backslash codes reaching ffmpeg's subtitle parser unescaped
     out = build.srt([(0, 1, "<b>x</b> {\\an8} a\\Nb")])
