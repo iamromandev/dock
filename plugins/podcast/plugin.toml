@@ -1,0 +1,26 @@
+kit = "plugkit"
+id = "dev.dock.podcast"
+version = "0.1.0"
+uses_servers = ["dev.dock.narrate"]
+api_version = "2"
+description = "Turn a text, Markdown or subtitle file into a two-host spoken conversation with the local model and the narrate server"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_NARRATE_URL", "DOCK_NARRATE_MODEL", "DOCK_PODCAST_MAX_BYTES"]
+
+[[commands]]
+name = "podcast"
+summary = "Turn a .txt, .md, .srt or .vtt file into a two-host spoken conversation (script .md and WAV in the current folder): podcast <file> [--length short|medium] [--voices A,B] [--music m.wav] [-o name.wav], or podcast --from-script talk.podcast.md to voice an edited script without the model"
+keywords = ["podcast", "conversation", "dialogue", "audio", "listen", "discussion"]
+inputs = [
+  { name = "file", type = "string" },
+  { name = "from_script", type = "string", flag = "--from-script" },
+  { name = "length", type = "string", flag = "--length" },
+  { name = "voices", type = "string", flag = "--voices" },
+  { name = "music", type = "string", flag = "--music" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
