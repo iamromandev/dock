@@ -1,0 +1,27 @@
+kit = "plugkit"
+id = "dev.dock.thumbnail"
+version = "0.1.0"
+uses_servers = ["dev.dock.image"]
+api_version = "2"
+description = "Make a YouTube, square or vertical thumbnail: a picture from the local image server with a title drawn on it"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_IMAGE_URL"]
+
+[[commands]]
+name = "thumbnail"
+summary = "Make a thumbnail PNG (cover, poster, preview picture with a title on it) from a title or a .txt or .md file in the current folder: thumbnail <title|file> [--format youtube|square|vertical] [--title T] [--prompt P] [--no-text] [--seed N] [-o name.png]"
+keywords = ["thumbnail", "cover", "poster", "youtube", "banner", "title picture", "preview"]
+inputs = [
+  { name = "source", type = "string", required = true },
+  { name = "format", type = "string", flag = "--format", default = "youtube" },
+  { name = "title", type = "string", flag = "--title" },
+  { name = "prompt", type = "string", flag = "--prompt" },
+  { name = "no_text", type = "bool", flag = "--no-text" },
+  { name = "seed", type = "int", flag = "--seed" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

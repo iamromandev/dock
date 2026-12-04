@@ -30,6 +30,7 @@ UV := uv
 	news-install news-check news-check-ci news-test news-clean \
 	subtitle-install subtitle-check subtitle-check-ci subtitle-test subtitle-test-docker subtitle-clean \
 	dub-install dub-check dub-check-ci dub-test dub-clean \
+	thumbnail-install thumbnail-check thumbnail-check-ci thumbnail-test thumbnail-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
@@ -40,7 +41,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install llm:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -427,6 +428,22 @@ dub-test: # Run the dub plugin's tests (fake Whisper and narrate servers, no Doc
 
 dub-clean: # Remove the dub plugin's Python caches
 	$(MOON) run dub:clean
+
+## thumbnail - delegates to plugins/thumbnail/moon.yml
+thumbnail-install: # Install the thumbnail plugin's dev tools
+	$(MOON) run thumbnail:install
+
+thumbnail-check: # Lint + typecheck the thumbnail plugin (fixes what ruff can)
+	$(MOON) run thumbnail:check
+
+thumbnail-check-ci: # Lint + typecheck the thumbnail plugin without fixing anything. For CI.
+	$(MOON) run thumbnail:check-ci
+
+thumbnail-test: # Run the thumbnail plugin's tests (a fake image server and a stand-in llm host, no Docker or GPU)
+	$(MOON) run thumbnail:test
+
+thumbnail-clean: # Remove the thumbnail plugin's Python caches
+	$(MOON) run thumbnail:clean
 
 ## llm - delegates to plugins/llm/moon.yml
 llm-install: # Install the llm plugin's dev tools
