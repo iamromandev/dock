@@ -96,3 +96,23 @@ def test_subtitle_text_survives_into_mov_text_as_written(tmp_path, monkeypatch, 
     shown = data[2:2 + length].decode()
     assert shown == "\u2039b>bold\u2039/b> \u2774\u29f5an8} a\u29f5Nb &lt; x"
     assert b"styl" not in data
+
+
+@pytest.mark.parametrize(("channels", "rate", "width"), [(2, 44100, 2), (1, 8000, 1), (2, 44100, 3)])
+def test_music_is_mixed_under_the_narration_without_changing_the_length(tmp_path, monkeypatch, servers, channels, rate, width):
+    # catches: the looped music making the video longer, a second audio stream, or a music format ffmpeg cannot mix
+    from test_music import make_wav
+
+    cwd, inn = tmp_path / "out", tmp_path / "in"
+    cwd.mkdir()
+    inn.mkdir()
+    monkeypatch.setenv("DOCK_IMAGE_URL", servers(ImageServer).url)
+    monkeypatch.setenv("DOCK_NARRATE_URL", servers(NarrateServer, seconds=[4.0]).url)
+    monkeypatch.setattr(video, "SIZES", {"320x180": (320, 180)})
+    make_wav(inn / "m.wav", channels=channels, frames=rate * 3, rate=rate, width=width)
+    story = {"version": 1, "source": "f.md", "scenes": [{"narration": "One.", "image_prompt": "p"}]}
+    (inn / "f.scenes.json").write_text(json.dumps(story))
+    video.run({"file": "f.scenes.json", "size": "320x180", "music": "m.wav"}, Context(str(cwd), str(inn), None, cancel.Call()))
+    info = probe(cwd / "f.mp4", "-show_streams", "-show_format")
+    assert [s["codec_type"] for s in info["streams"]].count("audio") == 1
+    assert abs(float(info["format"]["duration"]) - 4.0) <= 0.1

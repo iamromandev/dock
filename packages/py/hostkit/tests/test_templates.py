@@ -10,8 +10,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from hostkit import templates
-from test_flow import make_store
+from hostkit import flow, templates
+from hostkit.manifest import Manifest
+from test_flow import FakeStore, make_store
 
 
 def body(desc, plugin="dev.dock.dm"):
@@ -78,6 +79,15 @@ class TemplateTests(unittest.TestCase):
         (self.user / "y.toml").write_text(two)
         y = templates.find(self.store, "y", self.warnings.append)
         self.assertEqual(templates.missing(y, self.store), ["dev.dock.nope"])
+        # the shipped reel: music is step 1 and feeds video; without the music plugin it is reported missing
+        repo = ROOT.parents[2]
+        templates.builtin_dir = lambda here=None: repo / "templates"
+        manifests = [Manifest.load(repo / "plugins" / n) for n in ("music", "story", "scene", "video")]
+        reel = templates.find(FakeStore(*manifests, home=self.tmp / "home"), "reel", self.warnings.append)
+        self.assertEqual([s.plugin for s in reel.flow.steps][:2], ["dev.dock.music", "dev.dock.story"])
+        self.assertEqual(reel.flow.steps[3].inputs["music"], "{steps.1.file}")
+        self.assertEqual(flow.check(reel.flow, FakeStore(*manifests, home=self.tmp / "home"), {"topic": "x"}), [])
+        self.assertEqual(templates.missing(reel, FakeStore(*manifests[1:], home=self.tmp / "home")), ["dev.dock.music"])
 
     def test_find_does_not_warn_about_an_unrelated_broken_file(self):
         (self.user / "broken.toml").write_text("not [toml")

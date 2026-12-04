@@ -33,10 +33,11 @@ class LayoutTest(unittest.TestCase):
         )
         cmd = m["commands"][0]
         self.assertEqual(cmd["name"], "video")
-        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "size", "quality", "output", "max_seconds"])
+        self.assertEqual([i["name"] for i in cmd["inputs"]], ["file", "voice", "size", "quality", "music", "output", "max_seconds"])
         self.assertIn({"name": "quality", "type": "string", "flag": "--quality"}, cmd["inputs"])
         self.assertIn("[--quality fast|full]", cmd["summary"])
-        self.assertEqual(m["version"], "0.3.0")
+        self.assertEqual(m["version"], "0.4.0")
+        self.assertIn("[--music file.wav]", cmd["summary"])
         self.assertEqual(m["uses_servers"], ["dev.dock.image", "dev.dock.narrate"])
 
     def test_dockerfile_has_python_3_15_2_ffmpeg_and_plugkit(self):

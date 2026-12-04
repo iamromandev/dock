@@ -8,7 +8,7 @@ import stat
 import tempfile
 
 from clients import image, narrate
-from media import build
+from media import build, music
 from media.encode import encode, remove
 from plugkit import cancel, env, files, net, ui
 from plugkit.cancel import Cancelled, Failure
@@ -180,7 +180,7 @@ def write(path, text):
         fh.write(text)
 
 
-def assemble(story, durations, work_dir, size, part, call):
+def assemble(story, durations, work_dir, size, part, call, music_path=None):
     """Writes the lists and the subtitle file and runs ffmpeg into `part`."""
     names = [f"{n:02d}" for n in range(1, len(durations) + 1)]
     starts = [sum(durations[:i]) for i in range(len(durations))]
@@ -190,7 +190,8 @@ def assemble(story, durations, work_dir, size, part, call):
     write(aud_list, build.concat_audio([f"{n}.wav" for n in names]))
     write(srt_path, build.srt(cues))
     step(len(durations), len(durations), "joining the scenes")
-    encode(build.ffmpeg_args(img_list, aud_list, srt_path, size, part), sum(durations), part, call, ENCODE_MAX_SECONDS)
+    extra = {"music": music_path, "seconds": sum(durations)} if music_path else {}
+    encode(build.ffmpeg_args(img_list, aud_list, srt_path, size, part, **extra), sum(durations), part, call, ENCODE_MAX_SECONDS)
 
 
 def clock(seconds):
@@ -243,6 +244,17 @@ def checked_run(inputs, ctx):
         max_seconds = min(max_seconds, cap)
     base = os.path.basename(name.rstrip("/")) or "scenes"
     story = load(read_file(resolve_source(name, ctx.in_dir, ctx.work), base, limit))
+    music_name = inputs.get("music")
+    music_raw = None
+    if music_name is not None:
+        if not isinstance(music_name, str) or not music_name:
+            raise Failure("music must be a non-empty file name", -32602)
+        label = f"music {os.path.basename(music_name.rstrip('/')) or 'file'}"
+        try:
+            music_src = resolve_source(music_name, ctx.in_dir, ctx.work)
+        except Failure:
+            raise Failure(f"{label}: must be a regular file inside the in folder") from None
+        music_raw = music.load(music_src, label, music.MUSIC_MAX_BYTES)
     target = target_path(inputs.get("output"), base, ctx.cwd)
     size = SIZES[size_name]
     ui.bar(0, message="starting")
@@ -256,7 +268,12 @@ def checked_run(inputs, ctx):
         except Failure:
             raise Failure(f"{os.path.basename(target)} was taken while the video was being made") from None
         part = make_part(ctx.cwd, target)
-        assemble(story, durations, work_dir, size, part, ctx.call)
+        music_path = None
+        if music_raw is not None:
+            music_path = os.path.join(work_dir, "music.wav")
+            with open(music_path, "wb") as fh:
+                fh.write(music_raw)
+        assemble(story, durations, work_dir, size, part, ctx.call, music_path)
         publish(part, target, ctx.call)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

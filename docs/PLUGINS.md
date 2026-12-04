@@ -106,7 +106,7 @@ A template is a flow TOML plus a `[template]` table; dock ships built-ins in `te
 
 ```toml
 [template]
-description = "Short portrait reel: a short story, 5 illustrated scenes, a narrated 1080x1920 video (90 s max)"
+description = "Short portrait reel: gentle background music, a short story, 5 illustrated scenes, a narrated 1080x1920 video with the music under the voice (3 min max)"
 keywords = ["reel", "short", "shorts", "tiktok", "story video", "vertical video"]
 
 [params.topic]
@@ -114,10 +114,16 @@ type = "string"
 required = true
 
 [[steps]]
+plugin = "dev.dock.music"
+command = "music"
+inputs = { prompt = "gentle, calm instrumental background music, soft piano", seconds = 30 }
+
+[[steps]]
 plugin = "dev.dock.story"
 command = "story"
 inputs = { prompt = "{params.topic}", length = "short" }
-# ... then scene (5 scenes) and video (1080x1920, max_seconds = 90)
+# ... then scene (5 scenes) and video (file = the scene step's file, music = "{steps.1.file}",
+# 1080x1920, max_seconds = 180)
 ```
 
 Run it with `dock flow run reel topic="baby story"`, list templates with `dock flow list`. Only templates whose plugins

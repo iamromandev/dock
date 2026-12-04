@@ -271,14 +271,17 @@ class FlowCli(unittest.TestCase):
 
     def test_the_shipped_reel_template_checks_against_the_real_plugin_manifests(self):
         # catches: a typo in templates/reel.toml (plugin id, command, input name, reference or int input)
-        store = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("story", "scene", "video")), home=self.home)
+        store = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("music", "story", "scene", "video")), home=self.home)
         out = io.StringIO()
         with mock.patch.object(templates, "builtin_dir", REAL_BUILTIN), contextlib.redirect_stdout(out):
             self.assertEqual(cli_flow.cmd_flow(store, ["check", "reel"], cwd=self.dir), 0)
         f = flow.load_toml(REPO / "templates" / "reel.toml")
         self.assertEqual(flow.check(f, store, {"topic": "x"}), [])
-        for want in ("1080x1920", "max_seconds=90", "scenes=5"):
+        for want in ("1080x1920", "max_seconds=180", "scenes=5", "music="):
             self.assertIn(want, out.getvalue())
+        self.assertEqual(f.steps[3].inputs["music"], "{steps.1.file}")
+        bare = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("story", "scene", "video")), home=self.home)
+        self.assertIn("dev.dock.music", " ".join(e.reason for e in flow.check(f, bare, {"topic": "x"})))
 
     def test_main_dispatches_flow_and_help_lists_it(self):
         with mock.patch.dict(os.environ, {"DOCK_HOME": str(self.dir / "home")}):
