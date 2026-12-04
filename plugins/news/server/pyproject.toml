@@ -1,0 +1,29 @@
+[project]
+name = "dock-news-server"
+version = "0.0.0"
+requires-python = "==3.15.2"
+dependencies = [
+    "searxng @ git+https://github.com/searxng/searxng@44427d4a87d6d3d78170cc57b713df1766f08cba",
+    "waitress==3.0.2",
+]
+
+[dependency-groups]
+dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
+
+[tool.uv]
+package = false
+
+[tool.uv.extra-build-dependencies]
+# searxng's setup.py imports the whole searx package, so the isolated build needs its runtime requirements
+searxng = [
+    "certifi", "babel", "flask-babel", "flask", "jinja2", "lxml", "pygments", "python-dateutil", "pyyaml",
+    "curl_cffi", "valkey", "markdown-it-py", "msgspec", "typer", "isodate", "whitenoise", "typing-extensions",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ty.src]
+include = ["src", "tests"]  # only this project: without it ty also checks the parent plugin
