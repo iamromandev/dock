@@ -399,6 +399,110 @@ any container with network access can reach that peer's server through the forwa
 - A server the gateway starts for a peer keeps running after `dock mesh stop`.
 - `dock mesh forget <peer>` ends its sessions within about two seconds and removes its routes and consents.
 
+### Host your own API
+
+`dock host` runs your own Python web API from a folder in a sandboxed container, on `127.0.0.1` only.
+
+```
+dock host ./my-api                      # build and start; prints the URL
+dock host ./my-api --name api --port 9001 --env KEY=value
+dock host list                          # name, port, status (running, exited N), folder
+dock host logs api [-f] [--tail 50]
+dock host stop api                      # or: dock host stop --all
+```
+
+Options: `--name` (default: the folder name), `--port` (default: a free one), `--app mod:obj`, `--cmd <command>`,
+`--env K=V` (repeatable), `--replace` (replace a running app of that name), `--rebuild` (force a build), `--allow-root`, `--yes`.
+
+**Detection.** A `pyproject.toml` (installed with uv, using `uv.lock` when present) or a `requirements.txt` is
+required. The app is found by reading `main.py`, `app.py`, `app/main.py`, `src/*/main.py` and `*/wsgi.py` (never
+running them): FastAPI and Starlette are served by uvicorn, Flask and Django by gunicorn. Name the app with
+`--app main:app` when there are several, or run any command with `--cmd` (it must listen on port 8000).
+
+**Your own Dockerfile.** If the folder has a `Dockerfile` it is built as it is, with the folder as the context and
+its own `.dockerignore`; secret-looking files (`.env*`, `*.pem`, `*.key`, `.netrc`, `.git`) that it does not
+exclude are named in a warning before the build. An image that would run as root (`USER root`, `0`, `0:0`,
+`root:<group>`) is refused unless you pass `--allow-root`, which runs it as root with a warning. A `VOLUME` the
+image declares stays writable despite the read-only filesystem (a warning names the paths); it is removed
+with the app. `--app` is refused; `--cmd` replaces the image's CMD. The container port is the lowest
+tcp port the image `EXPOSE`s (8000 if none; the choice is printed), published on `127.0.0.1:<port>`. An image's
+`USER` is kept; without one the app runs as 10001:10001 and a warning says the image might not support it.
+
+**Caching.** The image is tagged `dock-host/<name>:<hash>` of the generator version (with the pinned uv image
+version), the Dockerfile, the dependency files (`pyproject.toml`, `uv.lock`, `requirements.txt`), the folder's full
+path and a fingerprint of the build context (the path, size and modification time of every file the ignore rules
+let through). Changing code, or building another folder of the same name, therefore builds again; otherwise the
+image is reused and a note says so, and the image's folder label is checked too. `--rebuild` only forces a build.
+Older images of the app are removed after a successful start, and the image of a start that failed is removed.
+
+**Consent.** The first time a plugin would use a server on a peer, dock asks `Allow <plugin id> to use the <server>
+server on <peer>? [y/N]` and keeps the answer per plugin, server and peer (and the peer's fingerprint); the plugin
+that calls `llm.chat` is asked in its own name, and checked on every chat. `--yes` never answers it. Without a terminal
+(a queued job, a pipe) a first use fails with a message saying so: run it once as a one-shot `dock <command>` to be
+asked. The live `dock shell` and `dock server` do not ask either. While a routed run is active, any local process and
+any container with network access can reach that peer's server through the forwarder's port.
+
+**Security.**
+- A paired machine gets **full access to everything it is shared**; for `llm` that is the whole Ollama API, pull and
+  delete included.
+- Only private LAN addresses connect (loopback, 10/8, 172.16/12, 192.168/16, link-local); Tailscale's `100.64.0.0/10`
+  is refused. Do not pair on a network you do not trust.
+- Pairing needs the 6-digit code shown on the other machine; five wrong tries close the window. Type it only into
+  `dock mesh join`.
+- A server the gateway starts for a peer keeps running after `dock mesh stop`.
+- `dock mesh forget <peer>` ends its sessions within about two seconds and removes its routes and consents.
+
+### Host your own API
+
+`dock host` runs your own Python web API from a folder in a sandboxed container, on `127.0.0.1` only.
+
+```
+dock host ./my-api                      # build and start; prints the URL
+dock host ./my-api --name api --port 9001 --env KEY=value
+dock host list                          # name, port, status (running, exited N), folder
+dock host logs api [-f] [--tail 50]
+dock host stop api                      # or: dock host stop --all
+```
+
+Options: `--name` (default: the folder name), `--port` (default: a free one), `--app mod:obj`, `--cmd <command>`,
+`--env K=V` (repeatable), `--replace` (replace a running app of that name), `--rebuild` (force a build), `--allow-root`, `--yes`.
+
+**Detection.** A `pyproject.toml` (installed with uv, using `uv.lock` when present) or a `requirements.txt` is
+required. The app is found by reading `main.py`, `app.py`, `app/main.py`, `src/*/main.py` and `*/wsgi.py` (never
+running them): FastAPI and Starlette are served by uvicorn, Flask and Django by gunicorn. Name the app with
+`--app main:app` when there are several, or run any command with `--cmd` (it must listen on port 8000).
+
+**Your own Dockerfile.** If the folder has a `Dockerfile` it is built as it is, with the folder as the context and
+its own `.dockerignore`; secret-looking files (`.env*`, `*.pem`, `*.key`, `.netrc`, `.git`) that it does not
+exclude are named in a warning before the build. An image that would run as root (`USER root`, `0`, `0:0`,
+`root:<group>`) is refused unless you pass `--allow-root`, which runs it as root with a warning. A `VOLUME` the
+image declares stays writable despite the read-only filesystem (a warning names the paths); it is removed
+with the app. `--app` is refused; `--cmd` replaces the image's CMD. The container port is the lowest
+tcp port the image `EXPOSE`s (8000 if none; the choice is printed), published on `127.0.0.1:<port>`. An image's
+`USER` is kept; without one the app runs as 10001:10001 and a warning says the image might not support it.
+
+**Caching.** The image is tagged `dock-host/<name>:<hash>` of the generator version, the Dockerfile and the
+dependency files (`pyproject.toml`, `uv.lock`, `requirements.txt`). When that image exists the build is skipped
+and a note says so. The app code is copied into the image, so after changing code pass `--rebuild`. Older images
+of the app are removed after a successful build.
+
+**Consent.** The first build of a folder runs its dependency installs (and its Dockerfile) with network access,
+so `dock host` asks first. `--yes` answers it; without a terminal and without `--yes` it is refused. The answer is
+remembered per folder in `<dock home>/host/consent.json`.
+
+**Generated builds.** The folder's `.dockerignore` is joined with `.venv`, `__pycache__`, `.git*`, `.env`, `.env.*`,
+`*.pem`, `*.key` and `.netrc`, so those are not copied into the image (an app that reads a `.env` file there must be
+given the values with `--env`).
+
+**Sandbox.** Non-root user, all capabilities dropped, `no-new-privileges`, read-only root filesystem with a
+writable `/tmp`, no restart policy, published on `127.0.0.1` only. The app sees only the `--env` values you give,
+never your own environment.
+
+**Limits.** Tested with Docker; Podman is untested. The ignore file of a generated build needs BuildKit (the classic
+builder sends the ignored files along; they only make the image bigger). Code is copied into the image; an app that
+writes outside `/tmp` fails (a declared `VOLUME` aside); a crashed app stays `exited N` in `dock host list`
+and is not restarted.
+
 ### dm
 
 `dm` is a bundled plugin (`dev.dock.dm`) that downloads one http(s) URL, the content of a `.torrent` file, or a magnet link into the current folder:

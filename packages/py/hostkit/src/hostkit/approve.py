@@ -137,3 +137,10 @@ class Approver:
                           "routed run is active, local processes and containers with network access can reach that "
                           "peer server through a local port. [y/N] ")
         return "yes" if answer is not None and answer.strip().lower() in ("y", "yes") else "no"
+
+    def host_build(self, folder: str) -> str:
+        """"yes", "no" or "refused" (no terminal and no --yes) for the first build of a folder by `dock host`.
+        Unlike a mesh route, --yes answers it."""
+        return self.decide(
+            f"building {folder} runs its dependency installs (and its Dockerfile) with network access",
+            f"Build and host {folder}? Its dependency installs (and its Dockerfile) run with network access. [y/N] ")
