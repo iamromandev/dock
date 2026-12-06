@@ -1,0 +1,335 @@
+"""dock mesh pair|join|peers|forget|serve|stop|use|routes: pair machines on the LAN, share model servers, run them on a peer."""
+
+from __future__ import annotations
+
+import getpass
+import socket
+import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
+from hostkit import uimsg
+from hostkit.mesh import discovery, identity, pair, runner, tlsctx, wire
+from hostkit.mesh.peers import Peer, Peers
+from hostkit.mesh.routes import Routes
+from hostkit.mesh.wire import DEFAULT_PORT, MeshError
+
+USAGE = """\
+usage: dock mesh pair [--port 7900]
+       dock mesh join [--address host[:port]] [--name <name>] [<code>]
+         (leave <code> out: it is asked for without echo, or read from stdin; a code on the command
+          line stays in the shell history and the process list)
+       dock mesh serve <server>... [--background] [--port 7900]
+       dock mesh stop
+       dock mesh peers
+       dock mesh forget <peer>
+       dock mesh use <server> <peer>
+       dock mesh use <server> --local
+       dock mesh routes
+"""
+
+BIND = "0.0.0.0"  # the pairing window listens on the LAN; it closes at the first success, 5 wrong codes or 2 minutes
+PAIR_SECONDS = 120
+PROBE_SECONDS = 1.0
+SHARING_NOTE = (
+    "a paired machine gets full access to everything shared (for llm, the whole Ollama API, pull and delete "
+    "included); only private LAN addresses connect (Tailscale's 100.64.0.0/10 is refused); servers started for a "
+    "peer keep running after 'dock mesh stop'")
+
+
+def _err(text: str) -> None:
+    print(text, file=sys.stderr)
+
+
+def parse_address(text: str) -> tuple[str, int | None]:
+    """`host`, `host:port`, `[v6]:port` or a bare IPv6 address -> (host, port or None). ValueError on a bad port."""
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        if rest and not rest.startswith(":"):
+            raise ValueError(text)
+        port = rest[1:]
+    elif text.count(":") == 1:
+        host, _, port = text.partition(":")
+    else:
+        host, port = text, ""
+    if not host:
+        raise ValueError(text)
+    if port and not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
+        raise ValueError(text)
+    return host, int(port) if port else None
+
+
+def _port(text: str) -> int | None:
+    return int(text) if text.isascii() and text.isdigit() and 1 <= int(text) <= 65535 else None
+
+
+def _ask_code() -> str:
+    """The pairing code from a hidden prompt on a terminal, or one line of stdin when it is piped."""
+    if sys.stdin.isatty():
+        return getpass.getpass("pairing code: ").strip()
+    return sys.stdin.readline().strip()
+
+
+def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | None = None,
+             browse: Callable[[], list] = discovery.browse, announce: Callable = discovery.announce,
+             probe: Callable[[Peer], bool] | None = None, ask_code: Callable[[], str] = _ask_code,
+             servers: Callable[[Peer], list[str] | None] | None = None, serve: Callable = runner.serve,
+             stop: Callable = runner.stop) -> int:
+    """`code`, `bind`, `browse`, `announce`, `probe`, `ask_code`, `servers`, `serve` and `stop` replace the generated
+    code, the pairing interface, mDNS, the online check, the code prompt, the `list` op, the gateway and its stop (tests)."""
+    sub, rest = (args[0] if args else ""), args[1:]
+    try:
+        if sub == "pair":
+            if rest == []:
+                return _pair(store, DEFAULT_PORT, code, bind or BIND, announce)
+            if len(rest) == 2 and rest[0] == "--port" and (port := _port(rest[1])) is not None:
+                return _pair(store, port, code, bind or BIND, announce)
+        elif sub == "join":
+            parsed = _join_args(rest)
+            if parsed is not None:
+                return _join(store, *parsed, browse, ask_code)
+        elif sub == "peers" and rest == []:
+            return _peers(store, probe, servers)
+        elif sub == "serve":
+            parsed_serve = _serve_args(rest)
+            if parsed_serve is not None:
+                return _serve(store, *parsed_serve, serve)
+        elif sub == "stop" and rest == []:
+            return _stop(store, stop)
+        elif sub == "forget" and len(rest) == 1:
+            return _forget(store, rest[0])
+        elif sub == "use" and len(rest) == 2 and rest[1] == "--local":
+            return _unuse(store, rest[0])
+        elif sub == "use" and len(rest) == 2 and not rest[0].startswith("-") and not rest[1].startswith("-"):
+            return _use(store, rest[0], rest[1])
+        elif sub == "routes" and rest == []:
+            return _routes(store)
+    except (MeshError, OSError) as e:
+        _err(f"dock: mesh: {uimsg.sanitize(str(e))}")
+        return 1
+    _err(USAGE.rstrip())
+    return 2
+
+
+def _pair(store, port: int, code: str | None, bind: str, announce: Callable) -> int:
+    me = identity.load_or_create(store)
+
+    def show(shown: str, expires: float) -> None:
+        print(f"pairing code: {shown}  (expires at {time.strftime('%H:%M:%S', time.localtime(expires))})")
+        print("on the other machine run: dock mesh join   (and type the code)")
+
+    def listening(bound: int) -> None:
+        where = discovery.local_addresses() if bind == BIND else [bind]
+        print("listening on " + ", ".join(f"{a}:{bound}" for a in where))
+
+    close = lambda: None  # noqa: E731
+    try:
+        close = announce(me.name, port, discovery.ROLE_PAIRING, me.fingerprint)
+    except MeshError as e:
+        _err(f"dock: mesh: not announced on the network ({e}); the other machine needs --address")
+    try:
+        peer = pair.host_pairing(store, me, port=port, timeout=PAIR_SECONDS, code=code, bind=bind, show=show,
+                                  on_listen=listening)
+    except KeyboardInterrupt:
+        _err("dock: mesh: pairing cancelled")
+        return 130
+    finally:
+        close()
+    print(f"paired with {uimsg.sanitize(peer.name)} ({peer.fingerprint}) at {peer.address}")
+    return 0
+
+
+def _join_args(rest: list[str]) -> tuple[str | None, str | None, str | None] | None:
+    """(code or None, address, name); the code is the one positional argument, before or after the flags."""
+    code = None
+    if rest and not rest[0].startswith("-"):
+        code, rest = rest[0], rest[1:]
+    address = name = None
+    items = rest
+    while items:
+        flag, value = items[0], (items[1] if len(items) > 1 else None)
+        if value is None or flag not in ("--address", "--name"):
+            return None
+        if flag == "--address":
+            try:
+                parse_address(value)
+            except ValueError:
+                return None
+            address = value
+        else:
+            name = value
+        items = items[2:]
+    return code, address, name
+
+
+def _join(store, code: str | None, address: str | None, name: str | None, browse: Callable,
+          ask_code: Callable[[], str]) -> int:
+    me = identity.load_or_create(store)
+    if address is None:
+        found = [f for f in browse() if f[4] == discovery.ROLE_PAIRING and f[3] != me.fingerprint]
+        if not found:
+            _err("dock: mesh: no machine is pairing on the network: run 'dock mesh pair' there, or pass --address")
+            return 1
+        if len(found) > 1:
+            names = ", ".join(f"{uimsg.sanitize(f[0])} ({f[1]}:{f[2]})" for f in found)
+            _err(f"dock: mesh: several machines are pairing: {names}; pass --address host[:port]")
+            return 1
+        host, port = found[0][1], found[0][2]
+        print(f"found {uimsg.sanitize(found[0][0])} at {host}:{port}")
+    else:
+        host, given = parse_address(address)
+        port = given or DEFAULT_PORT
+    if code is None:
+        code = ask_code()
+    try:
+        peer = pair.join(store, me, code, host, port, name=name)
+    except ConnectionRefusedError:
+        _err(f"dock: mesh: nothing is listening at {host}:{port}: is 'dock mesh pair' running there?")
+        return 1
+    print(f"paired with {uimsg.sanitize(peer.name)} ({peer.fingerprint}) at {peer.address}:{peer.port}")
+    return 0
+
+
+def _serve_args(rest: list[str]) -> tuple[list[str], bool, int] | None:
+    names: list[str] = []
+    background, port = False, DEFAULT_PORT
+    items = list(rest)
+    while items:
+        item = items.pop(0)
+        if item == "--background":
+            background = True
+        elif item == "--port":
+            value = _port(items.pop(0)) if items else None
+            if value is None:
+                return None
+            port = value
+        elif item.startswith("-"):
+            return None
+        else:
+            names.append(item)
+    return (names, background, port) if names else None
+
+
+def _serve(store, names: list[str], background: bool, port: int, serve: Callable) -> int:
+    shown = ", ".join(uimsg.sanitize(n) for n in names)
+    if not background:
+        print(f"sharing {shown} on port {port}; Ctrl-C stops", file=sys.stderr)
+        print(f"note: {SHARING_NOTE}", file=sys.stderr)
+        serve(store, names, background=False, port=port)
+        return 0
+    st = serve(store, names, background=True, port=port)
+    print(f"sharing {', '.join(st.servers)} on port {st.port} in the background (pid {st.pid}); "
+          "stop with: dock mesh stop")
+    print(f"note: {SHARING_NOTE}")
+    return 0
+
+
+def _stop(store, stop: Callable) -> int:
+    if not stop(store):
+        _err("dock: mesh: the gateway is not running")
+        return 1
+    print("stopped the mesh gateway")
+    return 0
+
+
+def _list_servers(me: identity.Identity, p: Peer) -> list[str] | None:
+    """The server names a peer shares, or None when it cannot be asked."""
+    try:
+        with socket.create_connection((p.address, p.port), PROBE_SECONDS) as sock:
+            sock.settimeout(PROBE_SECONDS)
+            tls, _ = tlsctx.client_handshake(tlsctx.client_ctx(me), sock, p.fingerprint)
+            with tls:
+                wire.write_header(tls, {"op": "list"})
+                reply = wire.read_header(tls)
+    except (MeshError, OSError):
+        return None
+    names = reply.get("servers")
+    if reply.get("ok") is not True or not isinstance(names, list):
+        return None
+    return [n for n in names if isinstance(n, str)]
+
+
+def _peers(store, probe: Callable[[Peer], bool] | None, servers: Callable[[Peer], list[str] | None] | None) -> int:
+    peers = Peers(store).list()
+    if not peers:
+        print("no machines paired: run 'dock mesh pair' on one and 'dock mesh join <code>' on the other")
+        return 0
+    me = identity.load_or_create(store)
+    if probe is None:
+        def probe(p: Peer) -> bool:
+            return tlsctx.probe(me, p.address, p.port, p.fingerprint, PROBE_SECONDS)
+
+    if servers is None:
+        def servers(p: Peer) -> list[str] | None:
+            return _list_servers(me, p)
+
+    def look(p: Peer) -> tuple[bool, list[str] | None]:
+        up = probe(p)
+        return up, (servers(p) if up else None)
+
+    with ThreadPoolExecutor(max_workers=min(len(peers), 8)) as pool:
+        seen = list(pool.map(look, peers))
+    rows = [("NAME", "FINGERPRINT", "ADDRESS", "ONLINE", "SERVERS")]
+    for p, (up, shared) in zip(peers, seen, strict=True):
+        rows.append((uimsg.sanitize(p.name), uimsg.sanitize(p.fingerprint), uimsg.sanitize(f"{p.address}:{p.port}"),
+                     "yes" if up else "no",
+                     uimsg.sanitize(",".join(shared)) if shared else "-"))
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    for r in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r[:4], widths, strict=True)) + "  " + r[4])
+    return 0
+
+
+def _forget(store, name: str) -> int:
+    peer = Peers(store).get(name)
+    if peer is None:
+        _err(f"dock: mesh: no peer called '{uimsg.sanitize(name)}' (see 'dock mesh peers')")
+        return 1
+    removed = _forget_routes(store, peer)  # first: a failure here leaves the peer paired, with its routes, to retry
+    Peers(store).remove(name)
+    print(f"forgot {uimsg.sanitize(peer.name)}; its open sessions end within about 2 seconds")
+    if removed:
+        print(f"removed routes: {', '.join(uimsg.sanitize(r) for r in removed)} (they run on this machine again)")
+    return 0
+
+
+def _forget_routes(store, peer: Peer) -> list[str]:
+    """Drop the routes to this peer and every plugin's consent to use it; the server names that were routed to it."""
+    return Routes(store).forget_peer(peer.name)
+
+
+def _use(store, server: str, peer: str) -> int:
+    known = runner.shareable(store)  # the plugin must be installed here too: dock reads its port from it
+    if server not in known:
+        raise MeshError(f"'{uimsg.sanitize(server)}' is not an installed plugin with a server "
+                        f"(known: {', '.join(sorted(known))}); the plugin has to be installed on both machines")
+    paired = Peers(store).get(peer)
+    if paired is None:
+        raise MeshError(f"no peer called '{uimsg.sanitize(peer)}' (see 'dock mesh peers')")
+    Routes(store).set(server, peer, paired.fingerprint)
+    print(f"{server} now runs on {uimsg.sanitize(peer)}; each plugin that uses it asks once before it does, and a run "
+          f"fails (it never falls back to this machine) while {uimsg.sanitize(peer)} is down or not sharing {server}")
+    print(f"back to this machine: dock mesh use {server} --local")
+    return 0
+
+
+def _unuse(store, server: str) -> int:
+    peer = Routes(store).unset(server)
+    if peer is None:
+        print(f"{uimsg.sanitize(server)} had no route; it runs on this machine")
+    else:
+        print(f"{uimsg.sanitize(server)} runs here again (it was on {uimsg.sanitize(peer)})")
+    return 0
+
+
+def _routes(store) -> int:
+    routes = Routes(store).all()
+    if not routes:
+        print("no routes: every server runs on this machine; to use a peer's: dock mesh use <server> <peer>")
+        return 0
+    rows = [("SERVER", "PEER"), *((uimsg.sanitize(s), uimsg.sanitize(p)) for s, p in sorted(routes.items()))]
+    width = max(len(r[0]) for r in rows)
+    for server, peer in rows:
+        print(f"{server.ljust(width)}  {peer}")
+    return 0

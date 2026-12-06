@@ -348,6 +348,57 @@ dock server stop <id>      stop one: prints "stopped <id>"; an id dock started n
 With none running, `server list` prints `no servers started by dock`. In the shell the same are `/servers` and
 `/servers stop <id>`.
 
+### Mesh: use another machine's servers
+
+Machines on the same LAN can lend each other their model servers. The plugin has to be **installed on both machines**
+(the one that runs the server, and the one that borrows it: dock reads the server's port from the local copy). `llm`
+(Ollama) needs no plugin on the serving side.
+
+```
+dock mesh pair [--port 7900]      on one machine: shows a 6-digit code (valid 2 minutes) and waits
+dock mesh join [--address host[:port]] [--name <name>]
+                                  on the other: finds the pairing machine and asks for the code (without echo)
+dock mesh peers                   paired machines: name, fingerprint, address, online, what each shares
+dock mesh serve <server>... [--background] [--port 7900]
+                                  share installed plugin servers (their short name, e.g. `transcribe`) or `llm`
+dock mesh stop                    stop the background gateway
+dock mesh use <server> <peer>     run <server> on <peer> instead of here
+dock mesh use <server> --local    run it here again
+dock mesh routes                  list the routes (server and peer)
+dock mesh forget <peer>           unpair, and drop that peer's routes and consents
+```
+
+**Routing.** `dock mesh use <server> <peer>` sets one route per server name (a plugin's short name, or `llm`),
+stored in `~/.dock/mesh/routes.json` (mode 0600). A plugin that uses a routed server no longer starts it here: dock
+listens on the server's usual port on `127.0.0.1` for the length of the run only (it is stopped when the run ends, and
+checked again before the next one), and each connection the plugin makes
+(through `host.docker.internal`) is carried over TLS to the peer's server. For `llm` the port is `11534`, so a local
+Ollama on `11434` can keep running, and the llm plugin gets `DOCK_LLM_URL=http://host.docker.internal:11534`.
+If a route is set and the peer is down, not sharing the server, or the port is taken here, the run fails and says
+which; it never falls back to a server on this machine. Remove the route to go local. A route remembers the
+fingerprint of the peer it was set for: if that peer is forgotten and another machine is paired under the same name,
+runs fail until you run `dock mesh use <server> <peer>` again. A plugin that is itself the routed server, run directly
+(`dock <command>` of that plugin), still starts its server on this machine; only plugins that use it are routed.
+If `mesh/routes.json` is damaged every run that uses a server fails (it never reads as "no routes"): repair the file, or
+delete it and set the routes again.
+
+**Consent.** The first time a plugin would use a server on a peer, dock asks `Allow <plugin id> to use the <server>
+server on <peer>? [y/N]` and keeps the answer per plugin, server and peer (and the peer's fingerprint); the plugin
+that calls `llm.chat` is asked in its own name, and checked on every chat. `--yes` never answers it. Without a terminal
+(a queued job, a pipe) a first use fails with a message saying so: run it once as a one-shot `dock <command>` to be
+asked. The live `dock shell` and `dock server` do not ask either. While a routed run is active, any local process and
+any container with network access can reach that peer's server through the forwarder's port.
+
+**Security.**
+- A paired machine gets **full access to everything it is shared**; for `llm` that is the whole Ollama API, pull and
+  delete included.
+- Only private LAN addresses connect (loopback, 10/8, 172.16/12, 192.168/16, link-local); Tailscale's `100.64.0.0/10`
+  is refused. Do not pair on a network you do not trust.
+- Pairing needs the 6-digit code shown on the other machine; five wrong tries close the window. Type it only into
+  `dock mesh join`.
+- A server the gateway starts for a peer keeps running after `dock mesh stop`.
+- `dock mesh forget <peer>` ends its sessions within about two seconds and removes its routes and consents.
+
 ### dm
 
 `dm` is a bundled plugin (`dev.dock.dm`) that downloads one http(s) URL, the content of a `.torrent` file, or a magnet link into the current folder:

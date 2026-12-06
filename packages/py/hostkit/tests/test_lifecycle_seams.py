@@ -208,7 +208,7 @@ class InvokeInputs(unittest.TestCase):
 
     def with_deps(self, deps, **manifest_kw):
         session, manifest = self.session_to_start(uses_servers=("d1", "d2"), **manifest_kw)
-        session.store = mock.Mock()
+        session.store = mock.Mock(home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-"))))  # no routes
         session.store.get.side_effect = lambda pid: deps[pid]
         return session, manifest
 
@@ -233,7 +233,7 @@ class InvokeInputs(unittest.TestCase):
         for name, dep, granted, message in cases:
             with self.subTest(name):
                 session, manifest = self.session_to_start(uses_servers=("d1",))
-                session.store = mock.Mock()
+                session.store = mock.Mock(home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-"))))
                 session.store.server_granted.return_value = granted
                 session.store.index.return_value = {} if name == "missing" else {"d1": {}}
                 if isinstance(dep, Exception):

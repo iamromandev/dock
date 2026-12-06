@@ -71,7 +71,7 @@ class FlowCli(unittest.TestCase):
     def run_args(self, *extra):
         return ["run", str(self.file), *extra]
 
-    def test_flow_check_names_the_out_folder_in_the_permissions(self):
+    def test_flow_check_names_the_out_folder_in_the_permissions_and_in_ignored_is_said_once(self):
         store = make_store(self.home)
         store.by_id["dev.dock.dm"] = dataclasses.replace(
             store.by_id["dev.dock.dm"], permissions=["fs:write:cwd"]
@@ -81,8 +81,7 @@ class FlowCli(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             cli_flow.cmd_flow(store, ["check", str(self.file)], cwd=self.dir)
         self.assertIn("fs:write:cwd → ~/o", out.getvalue())
-
-    def test_in_ignored_is_said_once_when_no_step_reads_it(self):
+        # and --in ignored is said once when no step reads it
         for perms, expect in ((["network"], 1), (["fs:read:in"], 0)):
             with self.subTest(perms=perms):
                 store = make_store(self.home)
@@ -118,7 +117,7 @@ class FlowCli(unittest.TestCase):
         made = []
 
         class FakeSession:
-            def __init__(self, store, ui_factory, *, verbose=False, work_dir=None):
+            def __init__(self, store, ui_factory, *, verbose=False, work_dir=None, approver=None):
                 made.append(work_dir)
 
             cancelled = False
@@ -141,14 +140,13 @@ class FlowCli(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertEqual(made[0].parent, self.home / "flows")
 
-    def test_bad_params_are_usage_errors(self):
+    def test_bad_params_are_usage_errors_and_an_unset_optional_param_is_reported_before_anything_starts(self):
         for extra in (["url=u", "nope=1"], ["url"], ["url=u", "url=v"]):
             with self.subTest(extra=extra):
                 code, _, err, _ = self.go(self.run_args(*extra, "--yes"))
                 self.assertEqual(code, 2)
                 self.assertEqual(self.runner.calls, [])
-
-    def test_unset_optional_param_is_reported_before_anything_starts(self):
+        # and an unset optional param is reported before anything starts
         f = self.dir / "opt.toml"
         f.write_text(
             '[params.u]\ntype="string"\n[[steps]]\nplugin="dev.dock.dm"\ncommand="dm"\n'

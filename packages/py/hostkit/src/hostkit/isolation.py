@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -100,15 +101,17 @@ def container_name(m: Manifest) -> str:
     return f"dock-{m.id.replace('.', '-')}-{os.getpid()}-{next(_names)}"
 
 
-def container_env(m: Manifest) -> dict[str, str]:
-    """The plugin's whole environment inside the container: the allowlist, never the rest of the host's."""
+def container_env(m: Manifest, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The plugin's whole environment inside the container: the allowlist, never the rest of the host's.
+    `extra` is what dock itself sets for this launch (the address of a mesh forwarder), by value."""
     env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
-    return env | {"HOME": "/tmp", "DOCK_PLUGIN_ID": m.id, "DOCK_API_VERSION": API_VERSION}
+    return env | {"HOME": "/tmp", "DOCK_PLUGIN_ID": m.id, "DOCK_API_VERSION": API_VERSION} | dict(extra or {})
 
 
-def passthrough_env(m: Manifest) -> list[str]:
-    """The declared variables that are set on the host: handed to the runtime by name, never by value."""
-    return [n for n in m.env if n in os.environ]
+def passthrough_env(m: Manifest, skip: Collection[str] = ()) -> list[str]:
+    """The declared variables that are set on the host: handed to the runtime by name, never by value.
+    `skip`: names dock sets itself (they come after the by-value ones, so the host's value must not be passed)."""
+    return [n for n in m.env if n in os.environ and n not in skip]
 
 
 def owner_label() -> str:
@@ -361,8 +364,9 @@ def in_folder(store, m: Manifest, cwd) -> Path | None:
     return real
 
 
-def prepare(store, m: Manifest, cwd: str | None = None, work_dir=None) -> Launch:
-    """Decide how to spawn `m`: in a container, building its image first if needed."""
+def prepare(store, m: Manifest, cwd: str | None = None, work_dir=None,
+            extra_env: Mapping[str, str] | None = None) -> Launch:
+    """Decide how to spawn `m`: in a container, building its image first if needed. `extra_env`: see container_env."""
     cfg = _resolved(store)
     _require_dockerfile(m)
     cwd = cwd or os.getcwd()
@@ -382,7 +386,7 @@ def prepare(store, m: Manifest, cwd: str | None = None, work_dir=None) -> Launch
     argv = run_argv(
         cfg.runtime, m, name=name, data_dir=data_dir, cwd=cwd,
         uid_gid=(os.getuid(), os.getgid()) if hasattr(os, "getuid") else None,
-        env=container_env(m), passthrough=passthrough_env(m), work_dir=work_dir, in_dir=in_dir,
+        env=container_env(m, extra_env), passthrough=passthrough_env(m, extra_env or ()), work_dir=work_dir, in_dir=in_dir,
     )
     # The runtime client keeps the host environment (it needs DOCKER_HOST and friends, and resolves the
     # value-free `-e NAME` entries from it); only the -e entries above reach the plugin.

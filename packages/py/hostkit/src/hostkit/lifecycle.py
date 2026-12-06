@@ -12,10 +12,14 @@ import os
 import time
 from collections.abc import Callable
 
-from hostkit import API_VERSION, __version__, isolation, server
-from hostkit.broker import LlmBroker
+from hostkit import API_VERSION, __version__, approve, isolation, server
+from hostkit.broker import LLM_ID, LlmBroker
 from hostkit.inputs import parse_for
 from hostkit.manifest import Manifest, ManifestError
+from hostkit.mesh import forward
+from hostkit.mesh.peers import Peers
+from hostkit.mesh.routes import Routes, server_name
+from hostkit.mesh.wire import MeshError
 from hostkit.process import CANCELLED, Cancelled, Hub, PluginError, PluginProcess
 from hostkit.store import Store
 from hostkit.ui import UI
@@ -27,8 +31,12 @@ CANCEL_GRACE = float(os.environ.get("DOCK_CANCEL_GRACE", 5))  # seconds a plugin
 
 
 class Session:
-    def __init__(self, store: Store, ui_factory: Callable[[str], UI], *, verbose: bool = False, work_dir=None):
+    def __init__(self, store: Store, ui_factory: Callable[[str], UI], *, verbose: bool = False, work_dir=None,
+                 approver: approve.Approver | None = None):
         self.store = store
+        # who is asked whether a plugin may use a server on a paired machine (default: nobody, so a first use fails)
+        self.approver = approver or approve.Approver(False, False, lambda _question: None, store.notice)
+        self.forwards: dict[str, forward.Forwarder] = {}  # server name -> its mesh forwarder; stopped when the run ends
         self.ui_factory = ui_factory                 # plugin id -> who shows that plugin's messages
         self.work_dir = work_dir                     # a flow's work folder: mounted read-write into every plugin
         self.verbose = verbose
@@ -51,7 +59,11 @@ class Session:
         """`work_dir` overrides the session's work folder for this plugin (None: no work folder, as for dev.dock.llm)."""
         # may build an image; raises before anything starts
         work_dir = self.work_dir if work_dir is SESSION_WORK_DIR else work_dir
-        launch = isolation.prepare(self.store, manifest, work_dir=work_dir)
+        extra_env = None
+        if manifest.id == LLM_ID and Routes(self.store).get("llm") is not None:  # a routed llm: its URL is the forwarder's
+            self._forward(None, "llm", forward.LLM_FORWARD_PORT)  # who may use it was settled per caller, before the run
+            extra_env = {"DOCK_LLM_URL": forward.LLM_URL}
+        launch = isolation.prepare(self.store, manifest, work_dir=work_dir, **({"extra_env": extra_env} if extra_env else {}))
         if self.cancelled:  # cancel() came while the image was prepared: stop before a container exists
             raise Cancelled
         proc = PluginProcess(manifest, self.store.log_path(manifest.id), ui.handlers(), launch, self.hub)
@@ -86,6 +98,46 @@ class Session:
             self.hub.waiting = was_waiting
         return proc
 
+    # mesh routes -------------------------------------------------------------------
+    def _forward(self, plugin_id: str | None, name: str, port: int) -> None:
+        """Serve the route of server `name` on 127.0.0.1:<port> until the run ends (MeshError: it cannot be).
+        `plugin_id` None: the caller was settled already (see _consent_llm)."""
+        self.forwards[name] = forward.ensure_forward(
+            self.store, plugin_id, name, port, self.store.notice, lambda: self.cancelled, self.approver,
+            running=self.forwards.get(name))
+
+    def _prune_forwards(self) -> None:
+        """Stop the forwarders whose route is gone, points at another peer, or whose peer is not the paired one any more."""
+        if not self.forwards:
+            return
+        routes, peers = Routes(self.store), Peers(self.store)
+        for name, fwd in list(self.forwards.items()):
+            peer_name = routes.get(name)
+            peer = peers.get(peer_name) if peer_name is not None else None
+            if (peer is None or peer.name != fwd.peer.name or peer.fingerprint != fwd.peer.fingerprint
+                    or routes.fingerprint(name) != peer.fingerprint):
+                self.forwards.pop(name).stop()
+
+    def _consent_llm(self, manifest: Manifest) -> None:
+        """A plugin that may call llm.chat (or dev.dock.llm itself) while llm is routed must be allowed to use it on that
+        peer: asked here, before anything starts, in its own name. MeshError when it may not."""
+        if (manifest.id == LLM_ID or "llm" in manifest.permissions) and Routes(self.store).get("llm") is not None:
+            forward.consent(self.store, manifest.id, "llm", self.approver)
+
+    def _chat(self, proc: PluginProcess, manifest: Manifest, params: dict):
+        """llm.chat of a plugin: with a routed llm the caller is checked on every chat (one forwarder serves them all)."""
+        try:
+            if Routes(self.store).get("llm") is not None:
+                forward.consent(self.store, manifest.id, "llm")
+        except MeshError as e:
+            raise PluginError(str(e), -32000) from e
+        return self._llm().submit(proc, params)
+
+    def _stop_forwards(self) -> None:
+        forwards, self.forwards = list(self.forwards.values()), {}
+        for fwd in forwards:
+            fwd.stop()
+
     # llm.chat ------------------------------------------------------------------------
     def _llm(self) -> LlmBroker:
         if self.broker is None:
@@ -96,7 +148,7 @@ class Session:
         """What the plugin of an invoke may send: the UI's messages, and llm.chat with the llm permission."""
         handlers = dict(ui.handlers())
         if "llm" in manifest.permissions:
-            handlers["llm.chat"] = lambda p: self._llm().submit(proc, p)
+            handlers["llm.chat"] = lambda p: self._chat(proc, manifest, p)
         return handlers
 
     def _gone(self, proc: PluginProcess) -> None:
@@ -250,12 +302,22 @@ class Session:
                 self.stop_proc(proc)
             except BaseException as e:  # includes Ctrl-C; the others must still stop
                 first = first or e
+        try:
+            self._stop_forwards()  # after the plugins: their containers may still be using them
+        except BaseException as e:
+            first = first or e
         if first is not None:
             raise first
 
     # running a command -----------------------------------------------------------
     def _invoke(self, manifest: Manifest, command: str, args: list[str], ui: UI, inputs: dict | None = None) -> dict:
         """`inputs` given (a flow step): sent as they are, `args` are not parsed."""
+        try:
+            return self._run(manifest, command, args, ui, inputs)
+        finally:
+            self._stop_forwards()  # the run is over: its local ports are not open to the machine's other processes
+
+    def _run(self, manifest: Manifest, command: str, args: list[str], ui: UI, inputs: dict | None) -> dict:
         # Parse first: a usage error (UsageError) must surface before anything starts.
         if inputs is None:
             inputs = parse_for(manifest, command, args)
@@ -272,6 +334,8 @@ class Session:
                 self.started_servers.add(server.identity(record))
 
             try:  # on every invoke (a server may have died since): the granted servers it calls, then its own
+                self._prune_forwards()
+                self._consent_llm(manifest)
                 for pid in manifest.uses_servers:
                     shown = sanitize(pid)
                     try:
@@ -285,6 +349,10 @@ class Session:
                     if dep.server is None:
                         ui.warn(f"{shown} has no server")
                         return {"exit_code": 1}
+                    short = server_name(pid)  # the name a server is shared and routed by
+                    if short is not None and Routes(self.store).get(short) is not None:
+                        self._forward(manifest.id, short, dep.server.port)  # not started or granted here
+                        continue
                     if not self.store.server_granted(dep):
                         ui.warn(f"{shown}'s server is not approved; reinstall it: dock plugin install {shown}")
                         return {"exit_code": 1}
@@ -294,11 +362,15 @@ class Session:
                     ui.warn(f"{shown}'s server is not approved, so dock did not start it; "
                             f"to approve it: dock plugin install {shown}")
                 server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled, on_start=on_start)
-            except server.ServerError as e:
+            except (server.ServerError, MeshError) as e:
                 ui.warn(str(e))
                 return {"exit_code": 1}
             if proc is None:
-                proc = self.start(manifest, ui)
+                try:
+                    proc = self.start(manifest, ui)
+                except MeshError as e:  # dev.dock.llm itself, with a route that cannot be used
+                    ui.warn(str(e))
+                    return {"exit_code": 1}
                 self.commands[manifest.id] = proc
 
             self.last_used[proc] = time.monotonic()
@@ -374,8 +446,8 @@ class Session:
 
 
 def run(store: Store, manifest: Manifest, command: str, args: list[str], ui_factory: Callable[[str], UI],
-        verbose: bool = False) -> int:
-    session = Session(store, ui_factory, verbose=verbose)
+        verbose: bool = False, approver: approve.Approver | None = None) -> int:
+    session = Session(store, ui_factory, verbose=verbose, approver=approver)
     try:
         return session.invoke(manifest, command, args)
     finally:

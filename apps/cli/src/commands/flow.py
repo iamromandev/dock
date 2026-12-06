@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from hostkit import flow, isolation, templates, uimsg
+from hostkit import approve, flow, isolation, templates, uimsg
 from hostkit.inputs import InputSpec, UsageError, check_values
 from hostkit.lifecycle import Session
 from hostkit.manifest import ManifestError
@@ -19,7 +19,7 @@ from hostkit.process import PluginError
 from hostkit.store import Store
 
 from src.config import paths
-from src.terminal.stdio import ask_stdin
+from src.terminal.stdio import ask_stdin, tty
 from src.ui.ui import make_ui
 
 BRAIN_ID = "dev.dock.brain"
@@ -260,7 +260,8 @@ def _open(store: Store, runner: flow.StepRunner | None, verbose: bool, work: Pat
     if runner is not None:
         return runner, None
     isolation.sweep(store)
-    session = Session(store, lambda pid: make_ui(pid, verbose), verbose=verbose, work_dir=work)
+    session = Session(store, lambda pid: make_ui(pid, verbose), verbose=verbose, work_dir=work,
+                      approver=approve.Approver(False, tty(), ask_stdin))  # asks before a plugin uses a peer
     session.begin()  # one operation for the whole flow: a cancel() before it is stale, one after it stops the flow
     return _session_runner(store, session), session
 

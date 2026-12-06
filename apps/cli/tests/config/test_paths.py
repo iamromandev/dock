@@ -58,13 +58,10 @@ class Config(PathsCase):
 
 
 class InFolder(PathsCase):
-    def test_config_in_is_named_as_its_source(self):
+    def test_config_in_is_named_as_its_source_and_a_stale_one_does_not_stop_plugin_list(self):
         # bug: the label the host names in its "in folder" errors (isolation.in_folder) silently changes
         self.conf(f'[paths]\nin = "{self.user}/nope"\n')
         self.assertEqual(paths.resolve(self.store, None, None).in_source, "[paths] in")
-
-    def test_plugin_list_works_with_a_stale_config_in(self):
-        self.conf(f'[paths]\nin = "{self.user}/nope"\n')
         with (
             mock.patch.dict(os.environ, {"DOCK_HOME": str(self.home)}),
             mock.patch("sys.stdout", new_callable=io.StringIO),
@@ -101,18 +98,17 @@ class MainWiring(PathsCase):
             code = main_mod.main(argv)
         return code, seen, err.getvalue()
 
-    def test_out_flag_applies_to_the_shell(self):
+    def test_out_flag_applies_to_the_shell_and_a_refused_out_prints_the_error_and_exits_1(self):
         out = self.user / "o"
         code, seen, _ = self.run_main(["-v", "--out", str(out), "shell"])
         self.assertEqual((code, seen["cwd"], seen["dirs"].out_source), (0, out, "--out"))
-
-    def test_a_refused_out_prints_the_error_and_exits_1(self):
+        os.chdir(self.user)  # the first main() moved into o
         code, seen, err = self.run_main(["--out", str(self.user), "shell"])
         self.assertEqual((code, seen), (1, {}))
         self.assertIn("dock: --out", err)
         self.assertEqual(Path(os.getcwd()).resolve(), self.user)
 
-    def test_plugin_install_and_info_of_a_relative_folder_work_with_out(self):
+    def test_relative_plugin_folders_work_with_out_and_a_plugin_command_without_fs_read_in_says_in_is_ignored(self):
         tc.make_plugin(self.user, "rel", "dev.t.rel")
         for argv in (["plugin", "info", "./rel"], ["plugin", "install", "./rel"]):
             os.chdir(self.user)  # an earlier main() moved into o
@@ -124,8 +120,6 @@ class MainWiring(PathsCase):
                 code = main_mod.main(["--out", "o", *argv])
             self.assertEqual((code, err.getvalue()), (0, ""), out.getvalue())
         self.assertIn("dev.t.rel", self.store.index())
-
-    def test_a_plugin_command_without_fs_read_in_says_that_in_is_ignored(self):
         tc.make_plugin(self.user, "rd", "dev.t.rd")
         self.store.install(self.user / "rd")
         (self.user / "i").mkdir()
