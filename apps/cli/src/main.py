@@ -60,6 +60,25 @@ built-in:
   queue cancel <id>         cancel a queued job (stop a running one with Ctrl-C in the runner)
   queue retry <id>          queue a failed or cancelled job again, as a new job
   queue clear               delete done, failed and cancelled jobs and their logs
+  mesh pair [--port 7900]   pair this machine with another on the LAN: shows a 6-digit code (valid 2 minutes)
+                            and announces itself while it waits
+  mesh join [--address host[:port]] [--name <name>]
+                            pair with the machine showing a code (found on the LAN unless --address); the
+                            code is asked for, so it stays out of the shell history
+  mesh serve <server>... [--background] [--port 7900]
+                            share model servers (installed plugins with a [server], or llm for Ollama)
+                            with the paired machines; runs until Ctrl-C, or detached with --background
+                            a paired machine gets full access to what is shared (for llm, the whole Ollama
+                            API, pull and delete included); only private LAN addresses connect (Tailscale's
+                            100.64.0.0/10 is refused); servers started for a peer keep running after stop
+  mesh stop                 stop the background gateway
+  mesh peers                list paired machines: name, fingerprint, address, online, shared servers
+  mesh forget <peer>        unpair a machine, and drop the routes and consents that name it
+  mesh use <server> <peer>  run a server (a plugin's short name, or llm) on a paired machine instead of here;
+                            each plugin asks once before it uses the peer, and a run fails (no fallback to
+                            this machine) while the peer is down; the plugin must be installed on both
+  mesh use <server> --local run it here again
+  mesh routes               list the routes
 
 options (before the command, e.g. `dock --out ~/o shell`):
   -v, --verbose             show plugin debug logs
@@ -420,6 +439,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import queue
 
             return queue.cmd_queue(store, argv[1:], verbose=verbose)
+        if argv[0] == "mesh":
+            from src.commands import mesh
+
+            return mesh.cmd_mesh(store, argv[1:])
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process
@@ -429,7 +452,8 @@ def main(argv: list[str] | None = None) -> int:
         if term is not None:
             term.install()
         try:
-            return lifecycle.run(store, manifest, command, argv[1:], lambda pid: make_ui(pid, verbose, term), verbose=verbose)
+            return lifecycle.run(store, manifest, command, argv[1:], lambda pid: make_ui(pid, verbose, term), verbose=verbose,
+                                 approver=_approver(False, None, None, store))
         finally:
             if term is not None:
                 term.close()

@@ -127,3 +127,13 @@ class Approver:
             return False
         answer = self.ask(f"Allow {line}? [y/N] ")
         return answer is not None and answer.strip().lower() in ("y", "yes")
+
+    def route(self, plugin_id: str, server: str, peer: str) -> str:
+        """"yes", "no" or "refused" (no terminal) for a plugin using a server on a paired machine. Like `server`,
+        --yes never allows it: it takes a terminal and a typed yes."""
+        if not self.interactive:
+            return "refused"
+        answer = self.ask(f"Allow {plugin_id} to use the {server} server on {peer}? This covers only that server. While a "
+                          "routed run is active, local processes and containers with network access can reach that "
+                          "peer server through a local port. [y/N] ")
+        return "yes" if answer is not None and answer.strip().lower() in ("y", "yes") else "no"

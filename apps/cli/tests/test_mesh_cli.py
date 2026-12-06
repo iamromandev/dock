@@ -1,0 +1,201 @@
+"""`dock mesh pair|join|peers|forget`: help, listing, forgetting, and a pairing end to end on loopback."""
+
+import io
+import json
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import pytest
+from hostkit.mesh import identity
+from hostkit.mesh.peers import Peer, Peers
+from hostkit.mesh.routes import Routes
+from hostkit.store import Store
+from src.commands import mesh
+from src.commands.mesh import cmd_mesh
+from src.main import main
+
+CODE = "314159"
+
+
+@pytest.fixture
+def stores(tmp_path):
+    return Store(tmp_path / "a", notice=lambda _m: None), Store(tmp_path / "b", notice=lambda _m: None)
+
+
+def _peer(name, fp="SHA256:aaa", port=7900):
+    return Peer(name=name, fingerprint=fp, address="10.0.0.2", port=port, proto=1, added=1.0)
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exits_2(stores, capsys, tmp_path, monkeypatch):
+    # bug: a command missing from `dock help` cannot be found; a typo silently does nothing
+    monkeypatch.setenv("DOCK_HOME", str(tmp_path / "h"))
+    assert main(["help"]) == 0
+    out = capsys.readouterr().out
+    for text in ("mesh pair [--port 7900]", "mesh join [--address", "mesh peers", "mesh forget <peer>",
+                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh use <server> <peer>", "mesh use <server> --local", "mesh routes",
+                 "full access to what is shared",
+                 "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop"):
+        assert text in out
+    for args in ([], ["bogus"], ["peers", "x"], ["forget"], ["join", "--bogus"], ["join", CODE, "extra"],
+                 ["serve"], ["serve", "--port", "0", "llm"], ["serve", "llm", "--bogus"], ["stop", "x"],
+                 ["use"], ["use", "llm"], ["use", "llm", "a", "b"], ["use", "llm", "--bogus"], ["routes", "x"],
+                 ["pair", "--port", "abc"], ["pair", "--port", "0"], ["join", CODE, "--address", "h:99999"]):
+        assert cmd_mesh(stores[0], args) == 2, args
+    assert "usage: dock mesh pair" in capsys.readouterr().err
+
+
+def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_call_the_runner(stores, capsys):
+    # bug: online decided from anything but the probe, servers not from the list op, an unprintable name forging table lines,
+    # forget removing the wrong peer, serve dropping its flags or names, or stop reporting success when nothing ran
+    assert cmd_mesh(stores[0], ["peers"]) == 0
+    assert "no machines paired" in capsys.readouterr().out
+    peers = Peers(stores[0])
+    peers.add(_peer("up", "SHA256:aaa", 7901))
+    peers.add(_peer("down", "SHA256:bbb"))
+    raw = json.loads(peers.path.read_text())  # a hand-edited file: `add` itself refuses such a name
+    raw["peers"].append({**raw["peers"][0], "name": "evil\x1b[2J", "fingerprint": "SHA256:ccc"})
+    peers.path.write_text(json.dumps(raw))
+    listed = {"up": ["image", "llm"], "down": None}
+    assert cmd_mesh(stores[0], ["peers"], probe=lambda p: p.name == "up", servers=lambda p: listed.get(p.name)) == 0
+    out = capsys.readouterr().out
+    lines = {line.split()[0]: line for line in out.splitlines()[1:]}
+    assert out.splitlines()[0].split() == ["NAME", "FINGERPRINT", "ADDRESS", "ONLINE", "SERVERS"]
+    assert lines["up"].split() == ["up", "SHA256:aaa", "10.0.0.2:7901", "yes", "image,llm"]
+    assert lines["down"].split()[3:] == ["no", "-"]
+    assert "\x1b" not in out
+    # routes: set, listed, replaced, removed with --local; a wrong peer or server is refused; forget drops a peer's routes
+    capsys.readouterr()
+    assert cmd_mesh(stores[0], ["routes"]) == 0
+    assert "no routes" in capsys.readouterr().out
+    assert cmd_mesh(stores[0], ["use", "llm", "ghost"]) == 1 and cmd_mesh(stores[0], ["use", "nope", "up"]) == 1
+    assert "no peer called 'ghost'" in capsys.readouterr().err and Routes(stores[0]).all() == {}
+    assert cmd_mesh(stores[0], ["use", "llm", "down"]) == 0
+    assert "llm" in capsys.readouterr().out and Routes(stores[0]).all() == {"llm": "down"}
+    assert Routes(stores[0]).fingerprint("llm") == "SHA256:bbb"  # the machine it was set for
+    assert cmd_mesh(stores[0], ["use", "llm", "up"]) == 0 and cmd_mesh(stores[0], ["routes"]) == 0
+    assert [line.split() for line in capsys.readouterr().out.splitlines()[-2:]] == [["SERVER", "PEER"], ["llm", "up"]]
+    assert cmd_mesh(stores[0], ["use", "llm", "--local"]) == 0 and Routes(stores[0]).all() == {}
+    assert "runs here" in capsys.readouterr().out
+    assert cmd_mesh(stores[0], ["use", "llm", "--local"]) == 0 and "had no route" in capsys.readouterr().out
+    Routes(stores[0]).set("llm", "down", "SHA256:bbb")
+    Routes(stores[0]).allow("dev.dock.llm", "down", "llm", "SHA256:bbb")
+    assert cmd_mesh(stores[0], ["forget", "down"]) == 0
+    forgot = capsys.readouterr().out
+    assert "open sessions end within about 2 seconds" in forgot and "removed routes: llm" in forgot
+    assert Routes(stores[0]).all() == {} and not Routes(stores[0]).consented("dev.dock.llm", "down", "llm", "SHA256:bbb")
+    assert [p.name for p in Peers(stores[0]).list()][:1] == ["up"] and peers.get("down") is None
+    assert cmd_mesh(stores[0], ["forget", "down"]) == 1
+    assert "no peer called 'down'" in capsys.readouterr().err
+    Routes(stores[0]).set("llm", "up", "SHA256:aaa")
+    Routes(stores[0]).path.write_text("not json")  # routes first: a forget that fails must not leave a peer without them
+    assert cmd_mesh(stores[0], ["forget", "up"]) == 1
+    assert "damaged" in capsys.readouterr().err and peers.get("up") is not None
+    calls = []
+
+    def serve(store, names, background=False, port=7900):
+        calls.append((names, background, port))
+        return mesh.runner.Status(4242, port, names, 0.0) if background else None
+
+    assert cmd_mesh(stores[0], ["serve", "image", "--background", "llm", "--port", "7911"], serve=serve) == 0
+    shown = capsys.readouterr().out
+    assert "image, llm" in shown and "4242" in shown and "full access" in shown and "100.64.0.0/10" in shown
+    assert cmd_mesh(stores[0], ["serve", "llm"], serve=serve) == 0
+    assert calls == [(["image", "llm"], True, 7911), (["llm"], False, 7900)]
+    foreground = capsys.readouterr().err
+    assert "full access" in foreground and "keep running after 'dock mesh stop'" in foreground
+    assert cmd_mesh(stores[0], ["stop"], stop=lambda _s: True) == 0
+    assert "stopped" in capsys.readouterr().out
+    assert cmd_mesh(stores[0], ["stop"], stop=lambda _s: False) == 1
+    assert "not running" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("host", ("host", None)), ("10.0.0.5:7901", ("10.0.0.5", 7901)), ("[::1]:7901", ("::1", 7901)), ("::1", ("::1", None)),
+])
+def test_an_address_is_host_or_host_and_port(text, expected):
+    # bug: splitting an IPv6 address on its last colon
+    assert mesh.parse_address(text) == expected
+
+
+def _run_pair(store, port, announced, **kw):
+    out = []
+
+    def announce(name, p, role, fp):
+        announced.append((name, p, role, fp))
+        return lambda: announced.append("closed")
+
+    def run():
+        out.append(cmd_mesh(store, ["pair", "--port", str(port)], code=CODE, bind="127.0.0.1", announce=announce, **kw))
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t, out
+
+
+def _join(store, args, port, **kw):
+    """Join once the pair thread listens (a bare connect is ignored by the host: it is no code guess)."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            break
+        except OSError:
+            assert time.monotonic() < deadline, "the pair command never listened"
+            time.sleep(0.02)
+    return cmd_mesh(store, ["join", *args], **kw)
+
+
+@pytest.mark.parametrize("mode", ["address-and-prompt", "found-on-the-network", "code-on-stdin"])
+def test_pair_and_join_end_to_end_on_loopback(stores, capsys, monkeypatch, mode):
+    # bug: the CLI wiring (code shown, listening address, announcing, discovery, code prompt, storing) breaks while the library works
+    a, b = stores
+    port, announced = _free_port(), []
+    t, out = _run_pair(a, port, announced)
+    if mode == "address-and-prompt":
+        rc = _join(b, ["--address", f"127.0.0.1:{port}", "--name", "joiner"], port, ask_code=lambda: CODE)
+    elif mode == "found-on-the-network":
+        found = [("serving-box", "127.0.0.1", 1, "SHA256:x", "serving"), ("pair-box", "127.0.0.1", port, "SHA256:y", "pairing")]
+        rc = _join(b, [CODE, "--name", "joiner"], port, browse=lambda: found)
+    else:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(CODE + "\n"))
+        rc = _join(b, ["--address", f"127.0.0.1:{port}", "--name", "joiner"], port)
+    assert rc == 0
+    t.join(10)
+    assert out == [0]
+    shown = capsys.readouterr().out
+    assert CODE in shown and "expires" in shown and f"listening on 127.0.0.1:{port}" in shown
+    assert announced[0][1:3] == (port, "pairing") and announced[0][3] == identity.load_or_create(a).fingerprint
+    assert announced[-1] == "closed"
+    assert Peers(a).get("joiner") is not None and len(Peers(b).list()) == 1
+    assert Peers(b).list()[0].fingerprint == identity.load_or_create(a).fingerprint
+
+
+def test_join_asks_for_an_address_when_several_or_none_pair_and_a_wrong_code_is_not_echoed(stores, capsys):
+    # bug: guessing between two pairing machines could hand the code to the wrong one; the typed code leaking into an error line
+    two = [("one", "10.0.0.1", 7900, "SHA256:x", "pairing"), ("two", "10.0.0.2", 7900, "SHA256:y", "pairing")]
+    assert cmd_mesh(stores[1], ["join", CODE], browse=lambda: two) == 1
+    err = capsys.readouterr().err
+    assert "--address" in err and "one" in err and "two" in err
+    assert cmd_mesh(stores[1], ["join", CODE], browse=lambda: []) == 1
+    assert "--address" in capsys.readouterr().err
+    a, b = stores
+    port, announced = _free_port(), []
+    t, out = _run_pair(a, port, announced)
+    assert _join(b, ["000000", "--address", f"127.0.0.1:{port}"], port) == 1
+    err = capsys.readouterr().err
+    assert "wrong code" in err and "000000" not in err
+    assert _join(b, [CODE, "--address", f"127.0.0.1:{port}"], port) == 0
+    t.join(10)
