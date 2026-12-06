@@ -79,6 +79,17 @@ built-in:
                             this machine) while the peer is down; the plugin must be installed on both
   mesh use <server> --local run it here again
   mesh routes               list the routes
+  host <folder> [--name <name>] [--port <port>] [--app mod:obj] [--cmd <command>] [--env K=V]... [--replace]
+                [--rebuild] [--allow-root] [--yes]
+                            run your own Python web API (FastAPI, Starlette, Flask, Django; a pyproject.toml,
+                            requirements.txt or your own Dockerfile) in a sandboxed container, published on
+                            127.0.0.1 only; the image is cached and rebuilt when the folder changes (--rebuild
+                            forces it); a Dockerfile that runs as root is refused unless --allow-root; the
+                            first build of a folder asks first (--yes answers it)
+  host list                 list hosted apps: name, port, status, folder
+  host logs <name> [-f] [--tail N]
+                            show an app's output (-f follows)
+  host stop <name>|--all    stop and remove a hosted app (or all of them)
 
 options (before the command, e.g. `dock --out ~/o shell`):
   -v, --verbose             show plugin debug logs
@@ -443,6 +454,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import mesh
 
             return mesh.cmd_mesh(store, argv[1:])
+        if argv[0] == "host":
+            from src.commands import host
+
+            return host.cmd_host(store, argv[1:])
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process

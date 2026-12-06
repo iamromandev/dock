@@ -18,6 +18,7 @@ from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.routes import Routes
 from hostkit.store import Store
 from src.commands import mesh
+from src.commands.host import cmd_host
 from src.commands.mesh import cmd_mesh
 from src.main import main
 
@@ -39,6 +40,19 @@ def _free_port():
         return s.getsockname()[1]
 
 
+class _NoImages:
+    """A runtime with no containers and no images; records the verbs it was asked."""
+
+    def __init__(self):
+        self.verbs = []
+
+    def run(self, args):
+        from hostkit.host.runtime import Result
+
+        self.verbs.append(args[0])
+        return Result(0 if args[0] == "ps" else 1, "")
+
+
 def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exits_2(stores, capsys, tmp_path, monkeypatch):
     # bug: a command missing from `dock help` cannot be found; a typo silently does nothing
     monkeypatch.setenv("DOCK_HOME", str(tmp_path / "h"))
@@ -47,7 +61,8 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
     for text in ("mesh pair [--port 7900]", "mesh join [--address", "mesh peers", "mesh forget <peer>",
                  "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh use <server> <peer>", "mesh use <server> --local", "mesh routes",
                  "full access to what is shared",
-                 "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop"):
+                 "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop",
+                 "host <folder>", "--rebuild", "--allow-root", "--yes", "host list", "host logs <name>", "host stop <name>"):
         assert text in out
     for args in ([], ["bogus"], ["peers", "x"], ["forget"], ["join", "--bogus"], ["join", CODE, "extra"],
                  ["serve"], ["serve", "--port", "0", "llm"], ["serve", "llm", "--bogus"], ["stop", "x"],
@@ -55,6 +70,24 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
                  ["pair", "--port", "abc"], ["pair", "--port", "0"], ["join", CODE, "--address", "h:99999"]):
         assert cmd_mesh(stores[0], args) == 2, args
     assert "usage: dock mesh pair" in capsys.readouterr().err
+    # `dock host` shares this test: its usage errors exit 2 and a bad folder exits 1, all before any runtime is asked
+    for args in ([], ["list", "x"], ["stop"], ["stop", "a", "b"], ["stop", "a", "--all"], ["logs"], ["logs", "a", "--tail", "x"],
+                 ["x", "--bogus"], ["x", "--port", "abc"], ["x", "--env", "NOEQUALS"], ["x", "y"], ["x", "--name"]):
+        assert cmd_host(stores[0], args, runner=object()) == 2, args
+    assert "usage: dock host <folder>" in capsys.readouterr().err
+    for args in (["./no-such-folder"], ["./no-such-folder", "--name", "Bad_Name"]):
+        assert cmd_host(stores[0], args, runner=object()) == 1, args
+    assert "dock: host: " in capsys.readouterr().err
+    from src.commands.host import _start_args
+    flagged, plain = _start_args(["x", "--allow-root"]), _start_args(["x"])
+    assert flagged is not None and plain is not None and flagged["allow_root"] is True and plain["allow_root"] is False
+    # a first build without a terminal and without --yes is refused, before anything is built
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "requirements.txt").write_text("flask\n")
+    (tmp_path / "proj" / "app.py").write_text("from flask import Flask\napp = Flask(__name__)\n")
+    rt = _NoImages()
+    assert cmd_host(stores[0], [str(tmp_path / "proj"), "--port", "18999"], runner=rt, interactive=False) == 1
+    assert "--yes" in capsys.readouterr().err and "build" not in rt.verbs
 
 
 def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_call_the_runner(stores, capsys):

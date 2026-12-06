@@ -56,6 +56,7 @@ def call(store, args, out=None, **kw):
     (["flow", "check", "x"], 2, "cannot be queued"),
     (["flow", "list"], 2, "cannot be queued"),
     (["do", "x"], 2, "cannot be queued"),
+    (["host", "list"], 2, "cannot be queued"),
     (["queue", "list"], 2, "cannot be queued"),
     (["flow", "run", "x"], 1, "no file or template named 'x'"),
     (["flow", "run", "--bogus", "x"], 2, "unknown option '--bogus'"),
