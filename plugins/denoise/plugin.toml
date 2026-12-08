@@ -1,0 +1,30 @@
+kit = "plugkit"
+id = "dev.dock.denoise"
+version = "0.1.0"
+api_version = "2"
+description = "Remove noise from speech in an audio or video file with a local DeepFilterNet server, then level the loudness (a video keeps its picture untouched)"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_DENOISE_URL"]
+
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7867
+start_timeout = 600
+
+[[commands]]
+name = "denoise"
+summary = "Remove noise from speech in an audio or video file and level its loudness, writing <name>.clean.<ext> in the current folder (clean up audio, remove background noise, normalize loudness, clean the sound of a video): denoise <file> [--lufs -16] [--no-normalize] [-o name]"
+keywords = ["denoise", "noise", "clean", "speech", "audio", "video", "mp4", "loudness", "normalize", "lufs", "podcast"]
+inputs = [
+  { name = "file", type = "string", required = true },
+  # a string, not an int: the manifest has no float type; level.target parses it (-30 to -5, decimals allowed)
+  { name = "lufs", type = "string", flag = "--lufs" },
+  { name = "no_normalize", type = "bool", flag = "--no-normalize" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
