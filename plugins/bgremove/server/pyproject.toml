@@ -1,0 +1,27 @@
+[project]
+name = "dock-bgremove-server"
+version = "0.0.0"
+requires-python = "==3.15.2"
+dependencies = [
+    "torch>=2.15.0",
+    "torchvision",
+    "transformers",
+    "pillow",
+    "timm",
+    "einops",
+    "numpy",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ty.src]
+include = ["src", "tests"]  # only this project: without it ty also checks the parent plugin

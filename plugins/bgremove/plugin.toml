@@ -1,0 +1,29 @@
+kit = "plugkit"
+id = "dev.dock.bgremove"
+version = "0.1.0"
+api_version = "2"
+description = "Cut the subject out of an image with a local BiRefNet server and save it as a transparent PNG, or put it on a colour, an image or a blurred copy of the original"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_BGREMOVE_URL"]
+
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7868
+start_timeout = 900
+
+[[commands]]
+name = "bgremove"
+summary = "Remove the background of a PNG, JPG or WebP image, writing <name>.nobg.png with a transparent background in the current folder, or with --bg COLOR (#rgb, #rrggbb or a CSS name) or --bg IMAGE (a file in the in folder) a new background, or with --blur N (1 to 100; always needs a number; not with --bg) a blurred one, keeping the input format (cut out the subject, remove background, transparent PNG, replace background): bgremove <image> [--bg COLOR|IMAGE] [--blur N] [-o name]"
+keywords = ["bgremove", "background", "remove", "cutout", "transparent", "png", "image", "photo", "subject", "matte"]
+inputs = [
+  { name = "image", type = "string", required = true },
+  { name = "bg", type = "string", flag = "--bg" },
+  { name = "blur", type = "int", flag = "--blur" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
