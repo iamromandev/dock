@@ -1,0 +1,41 @@
+[project]
+name = "dock-lipsync-server"
+version = "0.0.0"
+requires-python = "==3.15.2"
+dependencies = [
+    "torch>=2.15.0",
+    "torchvision",
+    "diffusers",
+    "transformers",
+    "huggingface-hub",
+    "opencv-python-headless",
+    "numpy",
+    "pillow",
+    "einops",
+    "librosa",
+    "face-alignment",
+    "scikit-image",
+    "scipy",
+]
+
+[tool.uv]
+package = false
+# face-alignment depends on opencv-python (full), which clashes with the headless wheel both ship cv2
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "python-speech-features>=0.6",
+    "ruff==0.17.0",
+    "ty==0.0.86",
+]
+
+[tool.ty.src]
+include = ["src", "spike", "tests"]
+exclude = ["src/musetalk"]  # vendored upstream code
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

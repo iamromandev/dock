@@ -1,0 +1,28 @@
+kit = "plugkit"
+id = "dev.dock.lipsync"
+version = "0.1.0"
+api_version = "2"
+description = "Redraw one speaker's mouth so it matches new audio with a local MuseTalk server, then write the video with that audio (the output is always tagged as AI-altered)"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_LIPSYNC_URL"]
+
+[server]
+cmd = "uv"
+args = ["run", "--project", "server", "python", "server/src/serve.py"]
+port = 7869
+start_timeout = 1800
+
+[[commands]]
+name = "lipsync"
+summary = "Redraw the speaker's mouth in a video so it matches a new audio track (a dub or a re-recorded voiceover), writing <name>.lipsync.<ext> with that audio as the soundtrack and an AI-altered metadata tag, in the current folder; one speaker, up to 10 minutes of output, always 25 fps and as long as the audio (lip sync, dubbing, match mouth to audio, re-narrate a video): lipsync <video> --audio <file> [-o name]"
+keywords = ["lipsync", "lip", "sync", "dub", "dubbing", "mouth", "speaker", "video", "audio", "voiceover", "musetalk"]
+inputs = [
+  { name = "video", type = "string", required = true },
+  { name = "audio", type = "string", required = true, flag = "--audio" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
