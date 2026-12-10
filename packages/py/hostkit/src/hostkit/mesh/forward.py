@@ -153,7 +153,7 @@ class PeerUnusable(MeshError):
     """The peer is unreachable or does not share the server (an automatic route may try another one)."""
 
 
-class _Timed:
+class Timed:
     """A socket whose every send and read has to finish before one deadline, however slowly the peer drips bytes."""
 
     def __init__(self, sock, deadline: float):
@@ -174,7 +174,7 @@ class _Timed:
         self.sock.sendall(data)
 
 
-def _ask(me: ident.Identity, p: Peer, request: dict, deadline: float | None = None) -> dict:
+def ask(me: ident.Identity, p: Peer, request: dict, deadline: float | None = None) -> dict:
     """One op against the peer's gateway (one connection per op), all of it done by `deadline` (a time.monotonic()
     value; default PROBE_SECONDS from now); MeshError or OSError (TimeoutError too) when it cannot be done."""
     if deadline is None:
@@ -186,7 +186,7 @@ def _ask(me: ident.Identity, p: Peer, request: dict, deadline: float | None = No
         sock.settimeout(max(deadline - time.monotonic(), 0.001))
         tls, _ = tlsctx.client_handshake(tlsctx.client_ctx(me), sock, p.fingerprint)
         with tls:
-            timed = _Timed(tls, deadline)
+            timed = Timed(tls, deadline)
             wire.write_header(timed, request)
             return wire.read_header(timed)
 
@@ -195,8 +195,8 @@ def _check_peer(me: ident.Identity, peer: Peer, server: str) -> None:
     """MeshError unless the peer answers the probe op and lists `server` among what it shares."""
     name = uimsg.sanitize(peer.name)
     try:
-        up = _ask(me, peer, {"op": "probe"}).get("ok") is True
-        shared = _ask(me, peer, {"op": "list"}).get("servers") if up else None
+        up = ask(me, peer, {"op": "probe"}).get("ok") is True
+        shared = ask(me, peer, {"op": "list"}).get("servers") if up else None
     except MeshError, OSError:
         up, shared = False, None
     if not up or not isinstance(shared, list):
@@ -289,25 +289,25 @@ def peer_info(me: ident.Identity, peer: Peer) -> tuple[Info | None, list[str] | 
         start + PROBE_SECONDS
     )  # one for everything: a peer that drips bytes cannot hold the thread longer
     try:
-        reply = _ask(me, peer, {"op": "info"}, deadline)
+        reply = ask(me, peer, {"op": "info"}, deadline)
         rtt = time.monotonic() - start
         if reply.get("ok") is True and isinstance(reply.get("servers"), dict):
             details = _parse_info(reply)
             shared = sorted(details.servers)
             if reply.get("truncated") is True:  # the reply cut servers off: the full list is `list`'s
                 with contextlib.suppress(MeshError, OSError):
-                    listed = _ask(me, peer, {"op": "list"}, deadline).get("servers")
+                    listed = ask(me, peer, {"op": "list"}, deadline).get("servers")
                     if isinstance(listed, list):
                         shared = sorted({*shared, *(n for n in listed if isinstance(n, str))})
             return details, shared, rtt
-        listed = _ask(me, peer, {"op": "list"}, deadline).get("servers")
+        listed = ask(me, peer, {"op": "list"}, deadline).get("servers")
     except MeshError, OSError:
         return None, None, time.monotonic() - start
     shared = [n for n in listed if isinstance(n, str)] if isinstance(listed, list) else None
     return None, shared, rtt
 
 
-_GPU_RANK = {"cuda": 0, "mps": 1, "none": 2}
+GPU_RANK = {"cuda": 0, "mps": 1, "none": 2}
 
 
 def rank(cands: list[Candidate], server: str) -> list[Candidate]:
@@ -320,7 +320,7 @@ def rank(cands: list[Candidate], server: str) -> list[Candidate]:
             return (True, False, 3, 0, c.rtt, c.peer.name)
         busy = i.servers.get(server, (False, 0))[1] > 0
         mem = i.mem_avail if i.mem_avail is not None else -1
-        return (False, busy, _GPU_RANK.get(i.gpu_kind or "", 3), -mem, c.rtt, c.peer.name)
+        return (False, busy, GPU_RANK.get(i.gpu_kind or "", 3), -mem, c.rtt, c.peer.name)
 
     return sorted(cands, key=key)
 

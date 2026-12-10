@@ -194,7 +194,7 @@ def test_peer_info_reads_info_falls_back_to_list_for_an_old_gateway_and_none_whe
             raise reply
         return reply
 
-    monkeypatch.setattr(forward, "_ask", ask)
+    monkeypatch.setattr(forward, "ask", ask)
     got, shared, rtt = forward.peer_info(me, peer)
     assert (
         got is not None
@@ -301,7 +301,7 @@ def test_a_truncated_info_reply_adds_the_full_share_list_from_list(store, monkey
         "info": {"ok": True, "truncated": True, "servers": {"a": {"running": True, "sessions": 0}}},
         "list": {"ok": True, "servers": ["a", "z"]},
     }
-    monkeypatch.setattr(forward, "_ask", lambda _me, _peer, request, _deadline=None: replies[request["op"]])
+    monkeypatch.setattr(forward, "ask", lambda _me, _peer, request, _deadline=None: replies[request["op"]])
     got, shared, _ = forward.peer_info(me, peer)
     assert got is not None and shared == ["a", "z"]
     del replies["info"]["truncated"]

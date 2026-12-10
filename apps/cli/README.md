@@ -369,6 +369,8 @@ dock mesh routes                  list the routes (server and peer, or `auto`)
 dock mesh forget <peer>           unpair, and drop that peer's routes and consents
 dock mesh share weights on|off|status
                                   let paired machines copy your plugins' model weights (default off)
+dock mesh share jobs on|off|status
+                                  let paired machines send you jobs to run here (default off; see "Running jobs")
 dock mesh pull <plugin>           copy a plugin's missing model weights from a paired machine (command name or id)
 ```
 
@@ -451,6 +453,46 @@ the size and hash of every file) can get them from a paired machine on your LAN 
 - Large Hugging Face files that a recent `huggingface_hub` stores in the shared `hub/blobs` folder are found and shared
   too; any other link leaving the model's own folder is ignored.
 - A paired machine that can copy your weights can read those files: turn sharing on only for models you are free to share.
+
+### Running jobs on another machine
+
+`dock jobs` sends a long plugin command or flow to an idle paired machine, which runs it while you do something else;
+you list it, read its output and fetch its files later. The commands are in the root [README](../../README.md#running-jobs-on-another-machine).
+This section is the machine that **receives** jobs.
+
+- `dock mesh share jobs on` lets paired machines send you jobs; `off` refuses new ones at the next request and stops
+  running queued ones from starting (they stay queued), `status` shows the setting and how many jobs are queued and
+  running (`status` only reads: it makes no folder). It is **off by default**, stored with the weights setting in
+  `~/.dock/mesh/share.json` (mode 0600). Jobs only run while the gateway runs: `dock mesh serve --background` (with no
+  server name it shares whichever of jobs and weights is on);
+  turning sharing on needs no restart, but the gateway must have been started by a `dock` it can find
+  (`dock mesh serve` warns when it cannot).
+- Jobs are kept **outside the dock home**, in `~/.dock-jobs/<number>/` (mode 0700: the job, `in/`, `out/`, `flow.toml`
+  and `log`; the folder is `<DOCK_HOME>-jobs`, beside the dock home, and also holds the `next` counter). It has to be
+  outside because dock refuses to mount any folder inside or above the dock home, and a job's `--in`/`--out` are
+  mounted. Choose another place with `[mesh] jobs_dir = "~/somewhere"` in `~/.dock/config.toml` (absolute, `~`
+  allowed); a folder that is the dock home, inside or above it, your home, above it, relative or a symlink is refused
+  with the reason (the same check runs when `mesh serve` starts with jobs on, which then refuses to start; with jobs
+  off a bad folder is only mentioned in the gateway log and nothing is created). Changing `jobs_dir` needs a gateway
+  restart, and jobs queued in the old folder are not picked up. `share.json`, `sent.json` and the rest stay in
+  `~/.dock/mesh/`. Jobs run
+  one at a time, as a `dock` command started by the gateway, with no terminal and no input (`stdin` is empty). A
+  plugin that asks for consent or input is refused or sees end of input, so the job fails with the reason in its log
+  instead of waiting. Plugin permissions are your own: the usual sandbox applies, and a flow runs only if its permissions
+  here equal the ones the sender approved.
+- Limits: 2 GB and 1000 files of input per job, 20 queued jobs per sender (100 in all), 10 GiB of finished jobs kept per
+  sender (the oldest finished ones are deleted to make room), finished jobs deleted after 7 days, an upload that stops for
+  10 minutes deleted, a log capped at 64 MiB (it ends with `dock: log truncated`), and at least 1 GiB of free disk left.
+  Only new or changed files under the job's `out/` folder come back to the sender (a flow's work folder is not kept,
+  `--keep` is refused).
+- A job is only accepted when every plugin it needs is installed here **at the same version**; it fails (`plugin X is now
+  1.2`) if that changes before it starts. A sender sees and controls only its own jobs. If the gateway stops while one
+  runs, it ends as `failed` (`interrupted`) after the restart; queued jobs still run.
+- **Security.** A paired machine can make yours run any installed plugin command with arguments and files it chooses, in
+  the plugin's normal sandbox and with your plugins' permissions, unattended. Only pair and turn this on for machines
+  you trust. Senders are identified by the pinned certificate of the pairing, not by name; `dock mesh forget <peer>`
+  makes its queued jobs fail (`sender is no longer paired`). File names are checked (no `..`, absolute paths
+  or links), sizes and hashes are checked on both sides, and `jobs log`, `get` and `list` only show a sender its own jobs.
 
 **Security.**
 - A paired machine gets **full access to everything it is shared**; for `llm` that is the whole Ollama API, pull and

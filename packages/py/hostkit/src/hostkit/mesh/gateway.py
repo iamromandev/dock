@@ -13,6 +13,9 @@ its fingerprint is pinned after the handshake), one JSON header frame {"op": ...
                              both answer {"ok": false, "error": ...} when weight sharing is off, the plugin or lock
                              is not ours, the index is not in the lock, or the file is not verified and unchanged.
 
+  jcheck, jsubmit, jput, jstart, jlist, jlog, jcancel, jrm: jobs sent by a paired peer, see mesh/jobops.py; they answer
+                             {"ok": false, "error": "not shared"} unless `dock mesh share jobs` is on.
+
 The weight ops carry a lock index, never a path. They run after the pin check, only while `dock mesh share weights`
 is on (read per request), and a file is sent only when its resolved path is inside its allowed root, it opens by
 walking down from the root with O_NOFOLLOW at every step, and its size and mtime still equal what was hashed (the memo
@@ -48,8 +51,9 @@ from pathlib import Path
 
 from hostkit import uimsg, weights
 from hostkit.manifest import ManifestError, WeightsSpec
-from hostkit.mesh import hostinfo, tlsctx
+from hostkit.mesh import hostinfo, jobops, tlsctx
 from hostkit.mesh import identity as ident
+from hostkit.mesh.jobs import JobRunner, JobStore
 from hostkit.mesh.peers import Peers
 from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import DEFAULT_PORT, MAX_HEADER, MESH_PROTO, MeshError
@@ -261,8 +265,11 @@ class Gateway:
         max_weight_per_peer: int = MAX_WEIGHT_PER_PEER,
         min_weight_rate: float = MIN_WEIGHT_RATE,
         weight_rate_grace: float = WEIGHT_RATE_GRACE,
+        jobstore: JobStore | None = None,
+        job_runner: JobRunner | None = None,
     ):
         self.store, self.hub = store, hub
+        self.jobstore, self.job_runner = jobstore, job_runner
         self.verified = weights.Verified(store) if store is not None else None
         self.verify_done = threading.Event()  # set when a verify pass has finished
         self._verify_running = False
@@ -493,20 +500,41 @@ class Gateway:
             return None
         return fd, st.st_size
 
+    # transfer slots (weights and jobs share them) ------------------------------------------------------------------
+    def _take_slot(self, fp: str) -> bool:
+        """Count one more transfer for peer `fp`, or False when the caps are reached ("busy"). No await between the
+        check and the count: they cannot disagree."""
+        if self._wf_total >= self.max_weight_transfers or self._wf_per[fp] >= self.max_weight_per_peer:
+            return False
+        self._wf_total += 1
+        self._wf_per[fp] += 1
+        return True
+
+    def _free_slot(self, fp: str) -> None:
+        self._wf_total -= 1
+        self._wf_per[fp] -= 1
+        if self._wf_per[fp] <= 0:
+            del self._wf_per[fp]
+
+    def _too_slow(self, done: int, total: int, started: float) -> bool:
+        """Whether a transfer with `done` of `total` bytes moved since `started` (monotonic) must be cut: past the
+        grace period its average rate is under the minimum. An idle limit alone lets a peer that drips bytes keep
+        its slot for ever."""
+        elapsed = time.monotonic() - started
+        return done < total and elapsed > self.weight_rate_grace and done / elapsed < self.min_weight_rate
+
     async def _wfetch(self, header: dict, writer: asyncio.StreamWriter, fp: str, count: list[int]) -> str:
         """Send {"ok": true, "size": N} and N raw bytes of a lock entry; returns the log note. `count[0]` is the
         number of file bytes sent so far, kept up to date for the log line even when this is cancelled or fails."""
         refusal, spec, index = await asyncio.to_thread(self._weight_target, header, True)
-        if refusal is None and (
-            self._wf_total >= self.max_weight_transfers or self._wf_per[fp] >= self.max_weight_per_peer
-        ):
+        if refusal is None and spec is None:
+            refusal = {"ok": False, "error": "unknown plugin"}
+        if refusal is None and not self._take_slot(fp):
             refusal = {"ok": False, "error": "busy"}
         if refusal is not None or spec is None:
             refusal = refusal or {"ok": False, "error": "unknown plugin"}
             await _write_header(writer, refusal)
             return str(refusal["error"])
-        self._wf_total += 1  # no await since the check above: the count and the cap cannot disagree
-        self._wf_per[fp] += 1
         source = _WeightFile(self, spec, index)
         try:
             size = await asyncio.to_thread(source.open)
@@ -522,19 +550,10 @@ class Gateway:
                 writer.write(chunk)
                 await asyncio.wait_for(writer.drain(), self.idle_seconds)
                 count[0] += len(chunk)
-                elapsed = time.monotonic() - started
-                # an idle limit alone lets a reader that drips bytes keep its slot for ever
-                if (
-                    count[0] < size
-                    and elapsed > self.weight_rate_grace
-                    and count[0] / elapsed < self.min_weight_rate
-                ):
+                if self._too_slow(count[0], size, started):
                     return "closed: too slow"
         finally:
-            self._wf_total -= 1
-            self._wf_per[fp] -= 1
-            if self._wf_per[fp] <= 0:
-                del self._wf_per[fp]
+            self._free_slot(fp)
             # a worker thread may still be inside open or read (this was cancelled): the close waits for it
             threading.Thread(target=source.close, daemon=True, name="mesh-wclose").start()
         return ""
@@ -565,6 +584,7 @@ class Gateway:
         source = _source_key(host)
         who, op, name, sent, got, note = "-", "-", "-", 0, 0, ""
         wf_sent = [0]  # file bytes a wfetch has sent, however it ended
+        job_io = [0, 0]  # bytes a job op received from the peer and sent to it, however it ended
         pre = counted = False
         try:
             if not is_private_source(host):
@@ -611,6 +631,8 @@ class Gateway:
                 if isinstance(header.get("plugin"), str):
                     name = header["plugin"][:MAX_PLUGIN_ID]
                 note = await self._wfetch(header, writer, fp, wf_sent)
+            elif op in jobops.OPS:
+                note = await jobops.handle(self, op, header, reader, writer, fp, job_io)
             else:
                 await _write_header(writer, {"ok": False, "error": "unknown op"})
                 note = "unknown op"
@@ -623,6 +645,8 @@ class Gateway:
             try:
                 if op == "wfetch":
                     got = wf_sent[0]
+                elif op in jobops.OPS:
+                    sent, got = job_io
                 extra = self._log_note(source) if who == "-" else ""
                 if extra is not None:
                     self.emit(

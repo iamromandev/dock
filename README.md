@@ -195,6 +195,55 @@ dock queue run
   jobs, their logs and their saved flows.
 - In `dock shell`, `/queue ...` does the same.
 
+## Running jobs on another machine
+
+If you have paired another machine (`dock mesh pair` / `dock mesh join`), you can send it a long command and carry on:
+
+```
+dock jobs send dub talk.mp4 --lang de          # picks the best idle machine that has the plugin
+dock jobs send --on studio --in ./frames render scene.json
+dock jobs send flow run reel topic="baby story"
+dock jobs                                       # id, machine, status, age, time, exit code
+dock jobs log studio-3 --follow
+dock jobs get studio-3                          # the output files, into the folder you sent from (or --to DIR)
+dock jobs cancel studio-3
+dock jobs rm studio-3
+```
+
+- The other machine has to opt in: `dock mesh share jobs on` there, with `dock mesh serve` running (default off).
+  Without `--on` dock asks every paired machine at once and takes one that accepts jobs, has the plugin installed at
+  the same version and is the least busy (then the best GPU and the most free memory). With `--on <peer>` only that
+  one is tried, and it fails with the reason (`studio doesn't accept jobs`, `missing plugin dub`). If no machine can
+  take it the job is **not** run here.
+- Only the files named in the command are sent (`talk.mp4`, not the rest of the folder), plus everything in `--in DIR`
+  (or a global `dock --in DIR jobs send …`) when you give that flag. A file is sent only when it resolves inside the
+  `--in` or `--out` folder: the folder you are in is just the base for a relative name, so a file elsewhere is not
+  sent. Only whole words are matched: `--input=talk.mp4` is not uploaded, `talk.mp4` is, and a bare word that equals a file name counts as that file. The job gets the whole upload
+  checked by hash; Ctrl-C during the upload leaves nothing queued there.
+- A flow is shown and approved here, as with `dock queue add` (`--yes` after `flow run`, or a terminal to answer); the
+  approved copy with its params filled in is what runs, and the other machine runs it only if its plugins ask for the
+  same permissions. A param value (`name=value`) that names a file inside the `--in` or `--out` folder is uploaded
+  like a command's file words and the flow refers to it by its place on the other machine; one that names a file
+  elsewhere is not sent (dock says so). A value with `{`/`}` text (`{work}`, `{steps...}`) is refused, and `--keep` is
+  refused: the other machine keeps no work folder, so files a flow writes to its work folder do not come back.
+- `jobs get` fetches only the files the job created or changed in its output folder (not those the flow wrote in its
+  work folder), checks each hash, writes them into the `--out` folder the job was sent from (a file that exists gets
+  `-1` added to its name), and reports them. `log` shows the output so far, `--follow` waits for the end (before or
+  after the id). The output of a peer is cleaned of terminal control codes.
+- The other machine keeps your job's files in `~/.dock-jobs/<number>/` (next to its dock home, not in it, because dock
+  refuses to mount folders inside the dock home); `[mesh] jobs_dir` in its `config.toml` moves that.
+- Limits: 2 GB and 1000 files of input per job, 20 queued jobs per sender on one machine, 10 GiB of your finished jobs
+  kept there (the oldest go first), finished jobs deleted after 7 days (get the files before), a log of at most
+  64 MiB.
+- Security: only machines you paired can send or see jobs, identified by the pinned certificate (not the name), and
+  each sender only sees its own jobs. A job runs unattended on the other machine in the usual plugin sandbox with
+  that machine's own permissions; it has no terminal, so a plugin that needs a question answered or a consent
+  fails with that reason. Both machines need the same plugin versions. Turn `share jobs on` only for machines you trust.
+- `dock jobs` asks every machine for 4 seconds at most and marks an unreachable one with the last state it knew.
+  `dock jobs rm <id> --force` forgets a job whose machine is gone.
+
+See `apps/cli/README.md` for `dock mesh share jobs` on the receiving side.
+
 ## Docs
 
 - [apps/cli/README.md](apps/cli/README.md): usage, shell, plugins, configuration, `dm`

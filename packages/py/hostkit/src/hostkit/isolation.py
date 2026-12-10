@@ -364,6 +364,11 @@ def _mount_refusal(store, path) -> str | None:
     return None
 
 
+mount_refusal = (
+    _mount_refusal  # public: other modules apply the same rules to a folder they will hand to dock
+)
+
+
 def check_mount(store, path, source: str, mode: str = "read-write") -> None:
     """Refuse a folder (named by `source`, e.g. `--out`) that would hand over more than a project directory.
 

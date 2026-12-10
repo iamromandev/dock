@@ -19,7 +19,7 @@ from hostkit import uimsg, weights
 from hostkit.manifest import LockEntry, WeightsSpec
 from hostkit.mesh import identity as ident
 from hostkit.mesh import tlsctx, wire
-from hostkit.mesh.forward import CONNECT_SECONDS, PROBE_SECONDS, _ask, _Timed
+from hostkit.mesh.forward import CONNECT_SECONDS, PROBE_SECONDS, Timed, ask
 from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.wire import MeshError
 
@@ -67,10 +67,10 @@ def offers(
     right is left out; one that has too many files to share is also added to `notes` as (peer, reason), and one that
     could not be asked (down, timed out, handshake or bitmap failed) to `unreached`."""
 
-    def ask(p: Peer) -> tuple[Peer, set[int], float] | None:
+    def offer(p: Peer) -> tuple[Peer, set[int], float] | None:
         start = time.monotonic()
         try:
-            reply = _ask(me, p, {"op": "wlist", "plugin": plugin_id, "lock": digest}, deadline)
+            reply = ask(me, p, {"op": "wlist", "plugin": plugin_id, "lock": digest}, deadline)
             if reply.get("ok") is False and reply.get("error") == "too many files" and notes is not None:
                 notes.append((uimsg.sanitize(p.name), "too many files to share"))
             have = weights.from_bitmap(reply.get("have"), n) if reply.get("ok") is True else None
@@ -86,7 +86,7 @@ def offers(
     if not peers:
         return []
     with ThreadPoolExecutor(max_workers=min(len(peers), MAX_OFFER_THREADS)) as pool:
-        return [o for o in pool.map(ask, peers) if o is not None]
+        return [o for o in pool.map(offer, peers) if o is not None]
 
 
 def choose_source(offers: list[tuple[Peer, set[int], float]], need: set[int]) -> Peer | None:
@@ -99,7 +99,7 @@ def choose_source(offers: list[tuple[Peer, set[int], float]], need: set[int]) ->
     return best[0] if best is not None and need & best[1] else None
 
 
-def _throttled(
+def throttled(
     progress: Callable[[int, int, str], None], interval: float = PROGRESS_SECONDS, clock=time.monotonic
 ) -> Callable[[int, int, str], None]:
     """`progress` called at most once per `interval`; the first call and the one that reaches the total always go."""
@@ -114,7 +114,7 @@ def _throttled(
     return report
 
 
-def _chunks(tls, size: int, cancelled: Callable[[], bool], deadline: float | None) -> Iterator[bytes]:
+def chunks(tls, size: int, cancelled: Callable[[], bool], deadline: float | None) -> Iterator[bytes]:
     """Exactly the bytes after a wfetch header, up to `size`: it ends early when the peer closes. Each read waits at
     most POLL_SECONDS (less near the deadline), so `cancelled()` is looked at that often however quiet the peer is;
     the whole copy still ends at `deadline`, and a peer silent for IDLE_SECONDS is given up on."""
@@ -163,7 +163,7 @@ def _fetch(
         tls, _ = tlsctx.client_handshake(tlsctx.client_ctx(me), sock, peer.fingerprint)
         with tls:
             if deadline is not None:
-                io = _Timed(tls, deadline)
+                io = Timed(tls, deadline)
             else:
                 tls.settimeout(IDLE_SECONDS)
                 io = tls
@@ -176,7 +176,7 @@ def _fetch(
                 raise _Refused(f"{peer.name} refused: {error}", error)
             if type(reply.get("size")) is not int or reply["size"] != entry.size:
                 raise MeshError("the peer announced a size that is not the locked one")
-            weights.write_verified(entry, _chunks(tls, entry.size, cancelled, deadline), spec, hub, on_bytes)
+            weights.write_verified(entry, chunks(tls, entry.size, cancelled, deadline), spec, hub, on_bytes)
 
 
 def _reason(entry: LockEntry, error: BaseException) -> str:
@@ -227,7 +227,7 @@ def pull(
     total = sum(spec.lock[i].size for i in need)
     done = 0
     current = [""]
-    report = _throttled(progress) if progress else None
+    report = throttled(progress) if progress else None
 
     def on_bytes(n: int) -> None:
         nonlocal done

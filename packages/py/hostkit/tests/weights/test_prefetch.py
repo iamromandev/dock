@@ -173,7 +173,7 @@ def _name(m):
 def test_a_peer_that_was_down_is_asked_again_on_the_next_start(pair, monkeypatch):
     # bug: one unreachable moment is remembered as "no paired machine had them" for the rest of the process
     a, b = pair
-    real = pull._ask
+    real = pull.ask
     up = []
 
     def ask(*args, **kw):
@@ -181,7 +181,7 @@ def test_a_peer_that_was_down_is_asked_again_on_the_next_start(pair, monkeypatch
             raise OSError("down")
         return real(*args, **kw)
 
-    monkeypatch.setattr(pull, "_ask", ask)
+    monkeypatch.setattr(pull, "ask", ask)
     notes = []
     pull.prefetch(b.store, b.manifest, notes.append, 30, hub=b.hub)
     assert "no paired machine" not in notes[1] and weights.missing(b.spec, b.hub)
