@@ -25,10 +25,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hostkit import pidstart, server
+from hostkit import flow, pidstart, server
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity as ident
 from hostkit.mesh.gateway import ENSURE_SECONDS, Gateway
+from hostkit.mesh.jobs import JobRunner, JobStore, LazyJobStore, jobs_root
 from hostkit.mesh.peers import Peers
 from hostkit.mesh.routes import LLM, server_name  # LLM: Ollama, which is not a plugin's [server]
 from hostkit.mesh.share import ShareSettings
@@ -80,7 +81,8 @@ def shareable(store) -> dict[str, tuple[int, str | None]]:
 
 def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
     if not servers:
-        if ShareSettings(store).weights():  # a gateway that only shares model weights
+        share = ShareSettings(store)
+        if share.weights() or share.jobs():  # a gateway that only shares model weights and/or jobs
             return {}
         raise MeshError("name at least one server to share")
     known = shareable(store)
@@ -201,12 +203,89 @@ def _ensurer(store, plan: dict[str, tuple[int, str | None]]):
     return ensure
 
 
-async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
+def _installed(store):
+    """{plugin id: version} of the installed plugins that load, read when asked."""
+
+    def have() -> dict[str, str]:
+        out = {}
+        for pid in store.index():
+            try:
+                out[pid] = store.get(pid).version
+            except ManifestError:
+                continue
+        return out
+
+    return have
+
+
+def _grants_for(store):
+    """The grants summary of a flow file as this machine computes it, for the re-check before a flow job runs."""
+
+    def grants(path: str) -> list[str]:
+        return flow.grants_summary(flow.load_toml(Path(path)), store)
+
+    return grants
+
+
+def _sharing_line(plan: dict, store, jobs_active: bool) -> str:
+    """What the gateway says it shares: the servers, then model weights and jobs when those are on."""
+    share = ShareSettings(store)
+    try:
+        extras = [
+            name
+            for name, on in (("model weights", share.weights()), ("jobs", jobs_active and share.jobs()))
+            if on
+        ]
+    except MeshError:
+        extras = []
+    if plan:
+        return ", ".join([*plan, *extras])
+    return {
+        ("model weights",): "model weights only",
+        ("jobs",): "jobs only",
+        ("model weights", "jobs"): "model weights and jobs",
+    }.get(tuple(extras), "nothing")
+
+
+def _jobs_on(store) -> bool:
+    try:
+        return ShareSettings(store).jobs()
+    except MeshError:  # a share.json that cannot be read: off, as for every request
+        return False
+
+
+def _lazy_jobs(store, emit) -> LazyJobStore:
+    """The job store, opened when first needed. While sharing is off the jobs folder is only checked (and a problem
+    said once), never created and never fatal."""
+    if not _jobs_on(store):
+        try:
+            jobs_root(store, create=False)
+        except MeshError as e:
+            emit(f"mesh: jobs are off, and when turned on they need another folder: {e}")
+    return LazyJobStore(lambda: JobStore(jobs_root(store), installed=_installed(store)))
+
+
+async def _run(store, servers: list[str], port: int, bind: str, emit, exe: str | None = None) -> None:
+    """With `exe` (the dock executable) the gateway also keeps jobs sent by peers and runs them; which peers may
+    send is the `share jobs` setting, read per request."""
     plan = validate(store, servers)
     lock = _lock(
         store
     )  # held while the gateway lives: a second one is refused here, before it binds or writes anything
     try:
+        jobstore = job_runner = None
+        if exe is not None:
+            jobstore = _lazy_jobs(store, emit)
+            if _jobs_on(store):
+                jobstore.opened()  # sharing is on: a bad jobs folder stops the gateway here
+            job_runner = JobRunner(
+                jobstore,
+                exe,
+                grants_for=_grants_for(store),
+                sharing=ShareSettings(store).jobs,
+                is_paired=lambda fp: Peers(store).by_fingerprint(fp) is not None,
+                emit=emit,
+            )
         gw = Gateway(
             ident.load_or_create(store),
             Peers(store),
@@ -218,17 +297,24 @@ async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
             emit=emit,
             ensure_seconds=_ensure_seconds(store, plan),
             store=store,
+            jobstore=jobstore,
+            job_runner=job_runner,
         )
         await gw.start()
-        _write_state(store, gw.port, list(plan))
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
-        emit(f"mesh: sharing {', '.join(plan) or 'model weights only'} on port {gw.port}")
         try:
+            if job_runner is not None:
+                # recovery may wait for a leftover child to stop: not on the event loop that serves the peers
+                await asyncio.to_thread(job_runner.start)
+            _write_state(store, gw.port, list(plan))
+            stop = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(sig, stop.set)
+            emit(f"mesh: sharing {_sharing_line(plan, store, exe is not None)} on port {gw.port}")
             await stop.wait()
         finally:
+            if job_runner is not None:
+                await asyncio.to_thread(job_runner.stop)
             await gw.close()
             _remove_own_state(store)
     finally:
@@ -236,11 +322,19 @@ async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
 
 
 def serve(
-    store, servers: list[str], background: bool = False, port: int = DEFAULT_PORT, bind: str = "0.0.0.0"
+    store,
+    servers: list[str],
+    background: bool = False,
+    port: int = DEFAULT_PORT,
+    bind: str = "0.0.0.0",
+    exe: str | None = None,
 ) -> Status | None:
     """Share these servers. Foreground: runs until Ctrl-C or SIGTERM and returns None. Background: starts a detached
-    gateway, waits until it listens, and returns its Status. MeshError when a name is wrong or one is already running."""
+    gateway, waits until it listens, and returns its Status. MeshError when a name is wrong or one is already running.
+    With `exe` (the dock executable) the gateway also keeps and runs the jobs peers send while `share jobs` is on."""
     validate(store, servers)
+    if exe is not None and _jobs_on(store):
+        jobs_root(store)  # a bad [mesh] jobs_dir is said here, not only in the detached gateway's log
     if status(store) is not None:
         raise MeshError("the mesh gateway is already running: stop it first with 'dock mesh stop'")
     if not background:
@@ -249,13 +343,22 @@ def serve(
             print(f"{time.strftime('%H:%M:%S')} {line}", file=sys.stderr, flush=True)
 
         with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(_run(store, servers, port, bind, emit))
+            asyncio.run(_run(store, servers, port, bind, emit, exe))
         return None
     log = _log_path(store)
     fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "hostkit.mesh.runner", str(store.home), str(port), bind, *servers],
+            [
+                sys.executable,
+                "-m",
+                "hostkit.mesh.runner",
+                str(store.home),
+                str(port),
+                bind,
+                *(["--exe", exe] if exe is not None else []),
+                *servers,
+            ],
             stdin=subprocess.DEVNULL,
             stdout=fd,
             stderr=subprocess.STDOUT,
@@ -300,6 +403,9 @@ def _main(argv: list[str]) -> int:
     from hostkit.store import Store
 
     home, port, bind, *servers = argv
+    exe = None
+    if servers[:1] == ["--exe"] and len(servers) >= 2:
+        exe, servers = servers[1], servers[2:]
     store = Store(Path(home), notice=lambda _m: None)
 
     def emit(line: str) -> None:
@@ -307,7 +413,7 @@ def _main(argv: list[str]) -> int:
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}", flush=True)
 
     try:
-        asyncio.run(_run(store, servers, int(port), bind, emit))
+        asyncio.run(_run(store, servers, int(port), bind, emit, exe))
     except (MeshError, OSError) as e:
         print(f"mesh gateway failed: {e}", flush=True)
         return 1

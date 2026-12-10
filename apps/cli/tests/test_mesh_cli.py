@@ -241,7 +241,7 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
     assert main(["help"]) == 0
     out = capsys.readouterr().out
     for text in ("mesh pair [--port 7900]", "mesh join [--address", "mesh peers", "mesh forget <peer>",
-                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh share weights on|off|status", "mesh pull <plugin>", "mesh use <server> <peer>", "mesh use <server> --local", "mesh use <server> --auto", "mesh routes",
+                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh share weights on|off|status", "mesh share jobs on|off|status", "jobs send", "jobs log <id>", "jobs get <id>", "mesh pull <plugin>", "mesh use <server> <peer>", "mesh use <server> --local", "mesh use <server> --auto", "mesh routes",
                  "full access to what is shared",
                  "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop",
                  "host <folder>", "--rebuild", "--allow-root", "--yes", "host list", "host logs <name>", "host stop <name>"):
@@ -341,7 +341,7 @@ def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_ca
     assert "damaged" in capsys.readouterr().err and peers.get("up") is not None
     calls = []
 
-    def serve(store, names, background=False, port=7900):
+    def serve(store, names, background=False, port=7900, exe=None):
         calls.append((names, background, port))
         return mesh.runner.Status(4242, port, names, 0.0) if background else None
 

@@ -88,6 +88,20 @@ built-in:
   mesh pull <plugin>        copy a plugin's missing model weights from a paired machine that shares them
                             instead of the internet (command name or plugin id); exits 0 when nothing is
                             missing afterwards, else 1
+  mesh share jobs on|off|status
+                            let paired machines send you jobs to run here (default off); they run unattended
+                            in the usual sandbox, one at a time, with your installed plugins; needs the gateway
+                            running (dock mesh serve, which then also runs the jobs)
+  jobs [list]               list the jobs sent to other machines: id, status, age, exit code
+  jobs send [--on <peer>] [--in DIR] [--out DIR] <plugin command [args...]>
+  jobs send [--on <peer>] [--in DIR] [--out DIR] flow run [--yes] <file|template> [name=value...]
+                            run a command or flow on an idle paired machine that accepts jobs (--on picks it);
+                            sends the files the arguments (or flow param values) name, plus all of --in DIR; the
+                            flow is approved here
+  jobs log <id> [--follow]  show a job's output (--follow waits for the end)
+  jobs get <id> [--to DIR]  copy a finished job's output files to the --out folder it was sent with (or DIR)
+  jobs cancel <id>          stop a job, or take it out of the peer's queue
+  jobs rm <id> [--force]    delete a finished job there and the record here (--force: even if the peer is down)
   host <folder> [--name <name>] [--port <port>] [--app mod:obj] [--cmd <command>] [--env K=V]... [--replace]
                 [--rebuild] [--allow-root] [--yes]
                             run your own Python web API (FastAPI, Starlette, Flask, Django; a pyproject.toml,
@@ -463,6 +477,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import mesh
 
             return mesh.cmd_mesh(store, argv[1:])
+        if argv[0] == "jobs":
+            from src.commands import jobs
+
+            return jobs.cmd_jobs(store, argv[1:], verbose=verbose)
         if argv[0] == "host":
             from src.commands import host
 

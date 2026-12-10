@@ -14,10 +14,13 @@ from hostkit import uimsg
 from hostkit.manifest import ManifestError
 from hostkit.mesh import discovery, identity, pair, runner, tlsctx, wire
 from hostkit.mesh import pull as weight_pull
+from hostkit.mesh.jobs import JobStore, jobs_root
 from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.routes import AutoRoutes, Routes
 from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import DEFAULT_PORT, MeshError
+
+from src.commands.queue import dock_exe
 
 USAGE = """\
 usage: dock mesh pair [--port 7900]
@@ -33,6 +36,7 @@ usage: dock mesh pair [--port 7900]
        dock mesh use <server> --local
        dock mesh routes
        dock mesh share weights on|off|status
+       dock mesh share jobs on|off|status
        dock mesh pull <plugin>
 """
 
@@ -103,7 +107,9 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             return _peers(store, probe, servers, info)
         elif sub == "serve":
             parsed_serve = _serve_args(rest)
-            if parsed_serve is not None and (parsed_serve[0] or ShareSettings(store).weights()):
+            if parsed_serve is not None and (
+                parsed_serve[0] or ShareSettings(store).weights() or ShareSettings(store).jobs()
+            ):
                 return _serve(store, *parsed_serve, serve)
         elif sub == "stop" and rest == []:
             return _stop(store, stop)
@@ -119,6 +125,8 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             return _routes(store)
         elif sub == "share" and len(rest) == 2 and rest[0] == "weights" and rest[1] in ("on", "off", "status"):
             return _share_weights(store, rest[1])
+        elif sub == "share" and len(rest) == 2 and rest[0] == "jobs" and rest[1] in ("on", "off", "status"):
+            return _share_jobs(store, rest[1])
         elif sub == "pull" and len(rest) == 1 and not rest[0].startswith("-"):
             return _pull(store, rest[0], pull, sys.stderr.isatty() if tty is None else tty)
     except (MeshError, OSError) as e:
@@ -228,14 +236,20 @@ def _serve_args(rest: list[str]) -> tuple[list[str], bool, int] | None:
 
 
 def _serve(store, names: list[str], background: bool, port: int, serve: Callable) -> int:
-    shown = ", ".join(uimsg.sanitize(n) for n in names) or "model weights only"
+    settings = ShareSettings(store)
+    only = ("jobs" if settings.jobs() and not settings.weights()
+            else "model weights" + (" and jobs" if settings.jobs() else ""))
+    shown = ", ".join(uimsg.sanitize(n) for n in names) or f"{only} only"
+    exe = dock_exe()  # the gateway runs the jobs peers send as `dock` subprocesses
+    if exe is None and settings.jobs():
+        _err("dock: mesh: job sharing is on but the dock executable was not found, so jobs can't run here")
     if not background:
         print(f"sharing {shown} on port {port}; Ctrl-C stops", file=sys.stderr)
         print(f"note: {SHARING_NOTE}", file=sys.stderr)
-        serve(store, names, background=False, port=port)
+        serve(store, names, background=False, port=port, exe=exe)
         return 0
-    st = serve(store, names, background=True, port=port)
-    print(f"sharing {', '.join(st.servers) or 'model weights only'} on port {st.port} in the background (pid {st.pid}); "
+    st = serve(store, names, background=True, port=port, exe=exe)
+    print(f"sharing {', '.join(st.servers) or f'{only} only'} on port {st.port} in the background (pid {st.pid}); "
           "stop with: dock mesh stop")
     print(f"note: {SHARING_NOTE}")
     return 0
@@ -452,6 +466,26 @@ def _share_weights(store, action: str) -> int:
     if action == "on":
         print("paired machines can copy the model weights of your installed plugins (each file is checked against the "
               "plugin's lock); this only works while the gateway runs: dock mesh serve [<server>...] --background")
+    return 0
+
+
+def _share_jobs(store, action: str) -> int:
+    settings = ShareSettings(store)
+    if action == "status":
+        on = settings.jobs()
+        line = f"job sharing: {'on' if on else 'off'}"
+        if on:
+            root = jobs_root(store, create=False)  # a status question creates nothing
+            queued, running = JobStore(root, create=False).counts() if root.is_dir() else (0, 0)
+            line += f" ({queued} queued, {running} running)"
+        print(line)
+        return 0
+    settings.set_jobs(action == "on")
+    print(f"job sharing: {action}")
+    if action == "on":
+        print("paired machines can send you jobs that run here, unattended, as dock commands in the usual sandbox "
+              "with your installed plugins and permissions (same plugin versions on both machines); this only works "
+              "while the gateway runs: dock mesh serve [<server>...] --background")
     return 0
 
 

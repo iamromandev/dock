@@ -230,7 +230,7 @@ def test_cancelling_ends_a_pull_stalled_on_a_silent_peer_within_a_poll(world, tm
 def test_progress_is_throttled_but_the_last_report_always_comes():
     # bug: a callback per 64 KiB chunk flooding the terminal, or the final 100 % swallowed by the throttle
     now, seen = [0.0], []
-    report = pull._throttled(lambda done, total, path: seen.append(done), clock=lambda: now[0])
+    report = pull.throttled(lambda done, total, path: seen.append(done), clock=lambda: now[0])
     for i in range(1, 101):
         now[0] += 0.001
         report(i, 100, "x")

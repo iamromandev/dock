@@ -15,7 +15,7 @@ class MeshError(Exception):
     """Anything that makes a mesh operation fail; the message is meant for the user."""
 
 
-def _read_exact(sock, n: int) -> bytes:
+def read_exact(sock, n: int) -> bytes:
     data = bytearray()
     while len(data) < n:
         chunk = sock.recv(n - len(data))
@@ -33,11 +33,11 @@ def write_header(sock, obj: dict) -> None:
 
 
 def read_header(sock) -> dict:
-    (size,) = struct.unpack(">H", _read_exact(sock, 2))
+    (size,) = struct.unpack(">H", read_exact(sock, 2))
     if size == 0 or size > MAX_HEADER:
         raise MeshError(f"header length {size} is outside 1..{MAX_HEADER}")
     try:
-        obj = json.loads(_read_exact(sock, size).decode("utf-8"))
+        obj = json.loads(read_exact(sock, size).decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
         raise MeshError("header is not JSON") from e
     if not isinstance(obj, dict):

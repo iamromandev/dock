@@ -7,7 +7,9 @@ logs/<id>.log             each plugin's stderr
 history                   shell input history
 config.toml               optional; [container] runtime names the container runtime (else docker, then podman),
                           [shell] idle_timeout sets the idle stop (seconds), [mesh] weights_timeout bounds the
-                          copy of plugin weights from a peer before a server starts (seconds, 0 = off)
+                          copy of plugin weights from a peer before a server starts (seconds, 0 = off),
+                          [mesh] jobs_dir is where jobs sent by peers are kept (default <home>-jobs, next to the
+                          dock home: dock refuses to mount a folder inside it)
 """
 
 from __future__ import annotations
@@ -334,6 +336,24 @@ class Store:
             self.notice(f"dock: invalid [mesh] weights_timeout {value!r}; using 600")
             return 600
         return value
+
+    def jobs_dir(self) -> Path:
+        """Where jobs sent by peers are kept: [mesh] jobs_dir (`~` expanded, absolute), else `<home>-jobs` beside the
+        dock home (outside it: dock refuses to mount a folder inside the dock home). ManifestError when not a path."""
+        value = self.config().get("mesh", {}).get("jobs_dir")
+        if value is None:
+            return self.home.parent / f"{self.home.name}-jobs"
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ManifestError(f"invalid [mesh] jobs_dir {value!r}: it must be a folder path")
+        try:
+            path = Path(value).expanduser()
+        except RuntimeError, OSError:  # `~user` of nobody, or no home directory at all
+            raise ManifestError(f"invalid [mesh] jobs_dir {value!r}: its ~ cannot be expanded") from None
+        if not path.is_absolute():
+            raise ManifestError(
+                f"invalid [mesh] jobs_dir {value!r}: it must be an absolute path (or start with ~)"
+            )
+        return path
 
     # per-plugin paths ----------------------------------------------------
     def data_dir(self, plugin_id: str) -> Path:
