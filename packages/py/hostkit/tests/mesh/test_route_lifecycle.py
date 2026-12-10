@@ -32,6 +32,7 @@ class FakeProc:
 @pytest.fixture
 def run(store):
     """invoke a plugin that uses DEP's server; returns (result, session, events, ensure mock, ensure_forward mock)."""
+
     def go(route=None, forward_error=None, granted=False):
         if route and Peers(store).get(route) is None:
             pair(store, route)
@@ -41,14 +42,31 @@ def run(store):
         manifest = mock.Mock(id="p", permissions=[], uses_servers=(DEP,), server=None)
         dep = mock.Mock(server=mock.Mock(port=8123))
         fwd = mock.Mock(alive=True)
-        with mock.patch.object(Session, "start", return_value=FakeProc()), \
-                mock.patch.object(store, "get", return_value=dep), \
-                mock.patch.object(store, "server_granted", return_value=granted) as granted_check, \
-                mock.patch.object(server, "ensure") as ensure, \
-                mock.patch.object(forward, "ensure_forward", side_effect=forward_error, return_value=fwd) as fwd_ensure:
+        with (
+            mock.patch.object(Session, "start", return_value=FakeProc()),
+            mock.patch.object(store, "get", return_value=dep),
+            mock.patch.object(store, "server_granted", return_value=granted) as granted_check,
+            mock.patch.object(server, "ensure") as ensure,
+            mock.patch.object(
+                forward, "ensure_forward", side_effect=forward_error, return_value=fwd
+            ) as fwd_ensure,
+        ):
             result = session.invoke_inputs(manifest, "go", {})
-        return type("R", (), {"result": result, "session": session, "events": events, "ensure": ensure,
-                              "fwd_ensure": fwd_ensure, "fwd": fwd, "dep": dep, "manifest": manifest, "granted": granted_check})
+        return type(
+            "R",
+            (),
+            {
+                "result": result,
+                "session": session,
+                "events": events,
+                "ensure": ensure,
+                "fwd_ensure": fwd_ensure,
+                "fwd": fwd,
+                "dep": dep,
+                "manifest": manifest,
+                "granted": granted_check,
+            },
+        )
 
     return go
 
@@ -57,7 +75,9 @@ def test_a_routed_server_is_forwarded_not_started_and_an_unrouted_one_is_unchang
     # bug: a route still starts (or demands a grant for) the local server, or no route stops starting it
     routed = run(route="mini")
     assert routed.result == {"exit_code": 0}
-    assert [c.args[1] for c in routed.ensure.call_args_list] == [routed.manifest]  # only the plugin's own server
+    assert [c.args[1] for c in routed.ensure.call_args_list] == [
+        routed.manifest
+    ]  # only the plugin's own server
     routed.granted.assert_not_called()
     args = routed.fwd_ensure.call_args
     assert args.args[1:4] == ("p", "news", 8123)  # plugin that uses it, server name, the plugin's own port
@@ -67,7 +87,11 @@ def test_a_routed_server_is_forwarded_not_started_and_an_unrouted_one_is_unchang
     routed.fwd.stop.assert_called_once()
     local = run(route=None, granted=True)
     local.fwd_ensure.assert_not_called()
-    assert local.result == {"exit_code": 0} and [c.args[1] for c in local.ensure.call_args_list] == [local.dep, local.manifest] and local.session.forwards == {}
+    assert (
+        local.result == {"exit_code": 0}
+        and [c.args[1] for c in local.ensure.call_args_list] == [local.dep, local.manifest]
+        and local.session.forwards == {}
+    )
     assert run(route=None).result == {"exit_code": 1}  # not approved and not routed: refused as before
 
 
@@ -93,9 +117,11 @@ def test_the_llm_container_gets_the_forwarded_url_only_when_llm_is_routed(store)
         if route:
             Routes(store).set("llm", route, "fp")
         session = Session(store, lambda pid: RecordingUI(pid, []))
-        with mock.patch.object(isolation, "prepare", side_effect=stop), \
-                mock.patch.object(forward, "ensure_forward", return_value=mock.Mock()) as fwd_ensure, \
-                pytest.raises(RuntimeError, match="stop"):
+        with (
+            mock.patch.object(isolation, "prepare", side_effect=stop),
+            mock.patch.object(forward, "ensure_forward", return_value=mock.Mock()) as fwd_ensure,
+            pytest.raises(RuntimeError, match="stop"),
+        ):
             session.start(llm, RecordingUI("dev.dock.llm", []))
         assert fwd_ensure.call_count == (1 if route else 0)
         if route:  # no plugin id: who may use the route was settled per caller, before the run
@@ -124,8 +150,12 @@ def test_llm_consent_is_per_calling_plugin_and_checked_on_every_chat(store):
     with mock.patch.object(Session, "start", return_value=FakeProc()) as start:
         assert session.invoke_inputs(a, "go", {}) == {"exit_code": 0}
         assert session.invoke_inputs(b, "go", {}) == {"exit_code": 1}  # not asked for: no terminal
-    assert start.call_count == 1 and any(e[:2] == ("dev.dock.b", "warn") and "dev.dock.b" in e[2] for e in events)
-    with mock.patch.object(session, "_llm") as broker:  # a chat of b that got past the start (a flow's other step)
+    assert start.call_count == 1 and any(
+        e[:2] == ("dev.dock.b", "warn") and "dev.dock.b" in e[2] for e in events
+    )
+    with mock.patch.object(
+        session, "_llm"
+    ) as broker:  # a chat of b that got past the start (a flow's other step)
         assert session._handlers(FakeProc(), a, RecordingUI("a", []))["llm.chat"]({"text": "x"})
         with pytest.raises(PluginError, match=r"dev\.dock\.b has not been allowed"):
             session._handlers(FakeProc(), b, RecordingUI("b", []))["llm.chat"]({"text": "x"})
@@ -146,8 +176,10 @@ def test_a_direct_llm_run_with_an_unusable_route_is_exit_1_not_a_crash(store, co
     assert len(warned) == 1 and ("unreachable" if consented else "not been allowed") in warned[0]
 
 
-@pytest.mark.parametrize("change, exit_code, said", [
-    ("unroute", 0, None), ("unpair", 1, "not paired"), ("repair", 1, "dock mesh use echo amy")])
+@pytest.mark.parametrize(
+    "change, exit_code, said",
+    [("unroute", 0, None), ("unpair", 1, "not paired"), ("repair", 1, "dock mesh use echo amy")],
+)
 def test_a_forwarder_of_a_route_that_changed_is_stopped_before_the_next_run(lan, change, exit_code, said):  # noqa: F811
     # bug: the session keeps forwarding to a peer after unroute / forget / re-pair, and the local server sees a taken port
     store, fp = lan.b_store, lan.a.fingerprint
@@ -155,7 +187,9 @@ def test_a_forwarder_of_a_route_that_changed_is_stopped_before_the_next_run(lan,
     Routes(store).set("echo", "amy", fp)
     Routes(store).allow("p", "amy", "echo", fp)
     events = []
-    session = Session(store, lambda pid: RecordingUI(pid, events), approver=approve.Approver(False, False, lambda _q: None))
+    session = Session(
+        store, lambda pid: RecordingUI(pid, events), approver=approve.Approver(False, False, lambda _q: None)
+    )
     session._forward("p", "echo", port)
     assert exchange(port, b"x") == b"x"
     old = Peers(store).get("amy")
@@ -164,13 +198,19 @@ def test_a_forwarder_of_a_route_that_changed_is_stopped_before_the_next_run(lan,
     else:
         Peers(store).remove("amy")
         if change == "repair":
-            Peers(store).add(Peer(name="amy", fingerprint="other-fp", address=old.address, port=old.port, proto=1))
+            Peers(store).add(
+                Peer(name="amy", fingerprint="other-fp", address=old.address, port=old.port, proto=1)
+            )
     manifest = mock.Mock(id="p", permissions=[], uses_servers=("dev.dock.echo",), server=None)
     free_when_ensured = []
-    with mock.patch.object(Session, "start", return_value=FakeProc()), \
-            mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=port))), \
-            mock.patch.object(store, "server_granted", return_value=True), \
-            mock.patch.object(server, "ensure", side_effect=lambda *a, **k: free_when_ensured.append(_closed(port))):
+    with (
+        mock.patch.object(Session, "start", return_value=FakeProc()),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=port))),
+        mock.patch.object(store, "server_granted", return_value=True),
+        mock.patch.object(
+            server, "ensure", side_effect=lambda *a, **k: free_when_ensured.append(_closed(port))
+        ),
+    ):
         assert session.invoke_inputs(manifest, "go", {}) == {"exit_code": exit_code}
     assert session.forwards == {} and _closed(port)
     if said is None:
@@ -194,11 +234,13 @@ def test_a_plugin_whose_name_ends_in_llm_is_not_routed_as_the_llm(store):
     Routes(store).set("llm", "mini", "fp-mini")
     session, _ = llm_session(store)
     manifest = mock.Mock(id="p", permissions=[], uses_servers=("dev.example.llm",), server=None)
-    with mock.patch.object(Session, "start", return_value=FakeProc()), \
-            mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123))), \
-            mock.patch.object(store, "server_granted", return_value=True), \
-            mock.patch.object(server, "ensure") as ensure, \
-            mock.patch.object(forward, "ensure_forward") as fwd:
+    with (
+        mock.patch.object(Session, "start", return_value=FakeProc()),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123))),
+        mock.patch.object(store, "server_granted", return_value=True),
+        mock.patch.object(server, "ensure") as ensure,
+        mock.patch.object(forward, "ensure_forward") as fwd,
+    ):
         assert session.invoke_inputs(manifest, "go", {}) == {"exit_code": 0}
     fwd.assert_not_called()
     assert ensure.call_count == 2  # the dependency's own server, then the plugin's

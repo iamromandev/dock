@@ -31,7 +31,9 @@ def paths(store) -> list[Path]:
     path = store.home / "config.toml"
     data = store.config()
     if "paths" in data and not isinstance(data["paths"], dict):  # a [paths] table is the in/out folders
-        raise ManifestError(f"{path}: 'paths' is at the top level; catalog settings belong in a [catalog] table")
+        raise ManifestError(
+            f"{path}: 'paths' is at the top level; catalog settings belong in a [catalog] table"
+        )
     for key in data:
         if key != _NAME and difflib.get_close_matches(key.lower(), [_NAME], n=1, cutoff=0.75):
             raise ManifestError(f"{path}: [{key}] is not a known table; did you mean [catalog]?")
@@ -59,6 +61,7 @@ def paths(store) -> list[Path]:
 @dataclass(frozen=True)
 class Available:
     """A catalog plugin: its manifest and the folder it was read from."""
+
     manifest: Manifest
     folder: Path  # resolved real path
 
@@ -131,9 +134,13 @@ class Match:
     version: str
     installed: bool
     folder: Path | None  # catalog folder of a not-installed match; None when installed
-    catalog_version: str | None  # installed, and the catalog holds other version(s): "0.2.0" or "0.2.0, 0.3.0"
+    catalog_version: (
+        str | None
+    )  # installed, and the catalog holds other version(s): "0.2.0" or "0.2.0, 0.3.0"
     install: str | None  # not installed: the command that installs it
-    installed_version: str | None = None  # not installed here, but the plugin id is installed without this command
+    installed_version: str | None = (
+        None  # not installed here, but the plugin id is installed without this command
+    )
     manifest: Manifest | None = field(default=None, compare=False)  # set for not-installed matches
 
 
@@ -142,8 +149,12 @@ def _matches(words: list[str], name: str, summary: str, keywords) -> bool:
     return all(any(w in f for f in fields) for w in words)
 
 
-def search(store, words: list[str], warn: Callable[[str], None] | None = None,
-           available: list[Available] | None = None) -> list[Match]:
+def search(
+    store,
+    words: list[str],
+    warn: Callable[[str], None] | None = None,
+    available: list[Available] | None = None,
+) -> list[Match]:
     """Commands of installed and catalog plugins for which every word is in the name, summary or a keyword.
 
     `available` is a catalog already read by `load` (a caller that searches twice reads it once)."""
@@ -157,13 +168,18 @@ def search(store, words: list[str], warn: Callable[[str], None] | None = None,
 
     found: list[Match] = []
     for pid, entry in index.items():
-        other = sorted({a.manifest.version for a in by_id.get(pid, []) if a.manifest.version != entry["version"]})
+        other = sorted(
+            {a.manifest.version for a in by_id.get(pid, []) if a.manifest.version != entry["version"]}
+        )
         keywords = entry.get("keywords", {})
         for name, summary in entry["commands"].items():
             kws = tuple(keywords.get(name, []))
             if _matches(words, name, summary, kws):
-                found.append(Match(name, summary, kws, pid, entry["version"], True, None,
-                                   ", ".join(other) or None, None))
+                found.append(
+                    Match(
+                        name, summary, kws, pid, entry["version"], True, None, ", ".join(other) or None, None
+                    )
+                )
     for a in available:
         m = a.manifest
         entry = index.get(m.id)
@@ -172,8 +188,21 @@ def search(store, words: list[str], warn: Callable[[str], None] | None = None,
             if entry is not None and c.name in entry["commands"]:
                 continue  # listed once, from the installed copy
             if _matches(words, c.name, c.summary, c.keywords):
-                found.append(Match(c.name, c.summary, tuple(c.keywords), m.id, m.version, False, a.folder, None,
-                                   f"dock plugin install {target}", entry["version"] if entry else None, m))
+                found.append(
+                    Match(
+                        c.name,
+                        c.summary,
+                        tuple(c.keywords),
+                        m.id,
+                        m.version,
+                        False,
+                        a.folder,
+                        None,
+                        f"dock plugin install {target}",
+                        entry["version"] if entry else None,
+                        m,
+                    )
+                )
     return sorted(found, key=lambda x: (x.name, x.plugin, str(x.folder or "")))
 
 
@@ -181,15 +210,18 @@ def _install_target(a: Available, by_id: dict[str, list[Available]]) -> str:
     return a.manifest.id if len(by_id[a.manifest.id]) == 1 else str(a.folder)
 
 
-def hint(store, command: str, warn: Callable[[str], None] | None = None,
-         available: list[Available] | None = None) -> str | None:
+def hint(
+    store, command: str, warn: Callable[[str], None] | None = None, available: list[Available] | None = None
+) -> str | None:
     """The 'unknown command' message naming the catalog plugins that have `command`; None when none has it."""
     if available is None:
         available = load(store, warn)
     by_id: dict[str, list[Available]] = {}
     for a in available:
         by_id.setdefault(a.manifest.id, []).append(a)
-    owners = sorted((a for a in available if a.manifest.command(command)), key=lambda a: (a.manifest.id, str(a.folder)))
+    owners = sorted(
+        (a for a in available if a.manifest.command(command)), key=lambda a: (a.manifest.id, str(a.folder))
+    )
     if not owners:
         return None
     index = store.index()
@@ -197,8 +229,10 @@ def hint(store, command: str, warn: Callable[[str], None] | None = None,
         a = owners[0]
         install = f"dock plugin install {_install_target(a, by_id)}"
         if a.manifest.id in index:
-            return (f"unknown command '{command}'. {a.manifest.id} {a.manifest.version} in the catalog has it "
-                    f"(installed: {index[a.manifest.id]['version']}): {install}")
+            return (
+                f"unknown command '{command}'. {a.manifest.id} {a.manifest.version} in the catalog has it "
+                f"(installed: {index[a.manifest.id]['version']}): {install}"
+            )
         return f"unknown command '{command}'. {a.manifest.id} has it (not installed): {install}"
 
     def one(a: Available) -> str:
@@ -236,6 +270,7 @@ def parse_version(v: str) -> tuple[int, ...] | None:
 @dataclass(frozen=True)
 class Check:
     """What `plugin update` finds for one installed plugin id."""
+
     plugin_id: str
     status: str  # "update" | "current" | "skip" | "error"
     old: str
@@ -247,7 +282,9 @@ class Check:
 def check_updates(store, ids: list[str], warn: Callable[[str], None] | None = None) -> list[Check]:
     """Compare installed plugins (all, or `ids`) with the catalog; sorted by id, nothing is written."""
     if not paths(store):
-        raise ManifestError(f"no catalog folders configured ([catalog] paths in {store.home / 'config.toml'})")
+        raise ManifestError(
+            f"no catalog folders configured ([catalog] paths in {store.home / 'config.toml'})"
+        )
     warn = warn or _warner(store)
     index = store.index()
     named = bool(ids)
@@ -282,9 +319,17 @@ def check_updates(store, ids: list[str], warn: Callable[[str], None] | None = No
             result.append(Check(pid, "current", old))
         elif len(top) > 1:
             each = ", ".join(f"{a.folder}" for a in top)
-            result.append(Check(pid, "error", old, message=(
-                f"{pid} {top[0].manifest.version} is in several catalog folders; "
-                f"update by installing one by path: {each}")))
+            result.append(
+                Check(
+                    pid,
+                    "error",
+                    old,
+                    message=(
+                        f"{pid} {top[0].manifest.version} is in several catalog folders; "
+                        f"update by installing one by path: {each}"
+                    ),
+                )
+            )
         else:
             result.append(Check(pid, "update", old, top[0].manifest.version, top[0].folder))
     return result

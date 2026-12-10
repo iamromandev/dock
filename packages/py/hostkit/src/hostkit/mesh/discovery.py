@@ -44,8 +44,12 @@ def local_addresses() -> list[str]:
     """This machine's IPv4 addresses other than loopback (loopback when there is none)."""
     import ifaddr  # a dependency of zeroconf
 
-    found = [str(ip.ip) for adapter in ifaddr.get_adapters() for ip in adapter.ips
-             if ip.is_IPv4 and not str(ip.ip).startswith("127.")]
+    found = [
+        str(ip.ip)
+        for adapter in ifaddr.get_adapters()
+        for ip in adapter.ips
+        if ip.is_IPv4 and not str(ip.ip).startswith("127.")
+    ]
     return found or ["127.0.0.1"]
 
 
@@ -60,8 +64,14 @@ class ZeroconfBackend:
         from zeroconf import ServiceInfo
 
         label = _label(name)
-        info = ServiceInfo(SERVICE_TYPE, f"{label}.{SERVICE_TYPE}", port=port, properties=properties,
-                           addresses=[ipaddress.ip_address(a).packed for a in addresses], server=f"{label}.local.")
+        info = ServiceInfo(
+            SERVICE_TYPE,
+            f"{label}.{SERVICE_TYPE}",
+            port=port,
+            properties=properties,
+            addresses=[ipaddress.ip_address(a).packed for a in addresses],
+            server=f"{label}.local.",
+        )
         self._zc.register_service(info)
         self._infos[name] = info
 
@@ -94,24 +104,40 @@ class ZeroconfBackend:
             info = self._zc.get_service_info(SERVICE_TYPE, full, timeout=int(min(left, 1.0) * 1000))
             if info is None:
                 continue
-            props = {k.decode(errors="replace"): (v or b"").decode(errors="replace") for k, v in info.properties.items()}
-            found.append(Found(full.removesuffix("." + SERVICE_TYPE), info.parsed_addresses(), info.port or 0, props))
+            props = {
+                k.decode(errors="replace"): (v or b"").decode(errors="replace")
+                for k, v in info.properties.items()
+            }
+            found.append(
+                Found(full.removesuffix("." + SERVICE_TYPE), info.parsed_addresses(), info.port or 0, props)
+            )
         return found
 
     def close(self):
         self._zc.close()
 
 
-def announce(name: str, port: int, role: str, fingerprint: str, *, factory: Callable[[], object] = ZeroconfBackend,
-             addresses: list[str] | None = None) -> Callable[[], None]:
+def announce(
+    name: str,
+    port: int,
+    role: str,
+    fingerprint: str,
+    *,
+    factory: Callable[[], object] = ZeroconfBackend,
+    addresses: list[str] | None = None,
+) -> Callable[[], None]:
     """Announce this machine; returns a function that withdraws the announcement (safe to call twice)."""
     try:
         backend = factory()
     except Exception as e:  # zeroconf not importable, no network interface, socket errors
         raise DiscoveryError(f"cannot announce on the network ({type(e).__name__}: {e})") from e
     try:
-        backend.register(name, addresses or local_addresses(), port,
-                         {"proto": str(MESH_PROTO), "fp": fingerprint, "role": role})
+        backend.register(
+            name,
+            addresses or local_addresses(),
+            port,
+            {"proto": str(MESH_PROTO), "fp": fingerprint, "role": role},
+        )
     except Exception as e:
         backend.close()
         raise DiscoveryError(f"cannot announce on the network ({type(e).__name__}: {e})") from e
@@ -138,7 +164,9 @@ def _ipv4(addresses: list[str]) -> str | None:
     return None
 
 
-def browse(timeout: float = 2, *, factory: Callable[[], object] = ZeroconfBackend) -> list[tuple[str, str, int, str, str]]:
+def browse(
+    timeout: float = 2, *, factory: Callable[[], object] = ZeroconfBackend
+) -> list[tuple[str, str, int, str, str]]:
     """The machines announcing the mesh service: (name, address, port, fingerprint, role), at most MAX_FOUND.
     Entries without an IPv4 address, a port, a fingerprint or a role are left out. The fingerprint is a hint only
     (the first thing anyone on the LAN can forge): what authenticates a machine is the pairing code."""

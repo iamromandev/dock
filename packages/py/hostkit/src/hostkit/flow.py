@@ -159,8 +159,12 @@ def to_toml(f: Flow) -> str:
     """The flow as TOML text that load_toml reads back to an equal Flow."""
     out: list[str] = []
     if f.template is not None:
-        out += ["[template]", f"description = {_q(f.template['description'])}",
-                f"keywords = {_v(list(f.template['keywords']))}", ""]
+        out += [
+            "[template]",
+            f"description = {_q(f.template['description'])}",
+            f"keywords = {_v(list(f.template['keywords']))}",
+            "",
+        ]
     for name, p in f.params.items():
         out += [f"[params.{_q(name)}]", f"type = {_q(p['type'])}", f"required = {_v(p['required'])}", ""]
     for s in f.steps:
@@ -183,7 +187,9 @@ def _refs(value) -> list[str]:
 
 
 def _is_ref_valued(value) -> bool:
-    return any(isinstance(v, str) and (bool(REF.search(v)) or bool(_LOOKS_LIKE_REF.search(v))) for v in _items(value))
+    return any(
+        isinstance(v, str) and (bool(REF.search(v)) or bool(_LOOKS_LIKE_REF.search(v))) for v in _items(value)
+    )
 
 
 def _check_refs(n: int, key: str, value, flow: Flow) -> list[FlowError]:
@@ -200,7 +206,12 @@ def _check_refs(n: int, key: str, value, flow: Flow) -> list[FlowError]:
         elif ref.startswith("steps."):
             k = int(ref.split(".")[1])
             if not 1 <= k < n:
-                errs.append(FlowError(n, f"input '{key}': {{{ref}}} must refer to an earlier step (1 to {n - 1}), not step {k}"))
+                errs.append(
+                    FlowError(
+                        n,
+                        f"input '{key}': {{{ref}}} must refer to an earlier step (1 to {n - 1}), not step {k}",
+                    )
+                )
     return errs
 
 
@@ -226,7 +237,9 @@ def check(f: Flow, store, params: dict | None = None) -> list[FlowError]:
             if params is not None:
                 for ref in _refs(v):
                     if ref.startswith("params.") and ref[7:] in f.params and ref[7:] not in params:
-                        step_errs.append(FlowError(n, f"input '{k}': {{{ref}}} has no value; pass {ref[7:]}=..."))
+                        step_errs.append(
+                            FlowError(n, f"input '{k}': {{{ref}}} has no value; pass {ref[7:]}=...")
+                        )
         errs += step_errs
         if cmd.inputs is None:
             if s.inputs:
@@ -279,6 +292,7 @@ def _show_params(value, params: dict):
 def bind(f: Flow, params: dict) -> Flow:
     """A plain flow with the values in `params` put into the step inputs ({params.x} only) and those params and
     the [template] table dropped, so it runs without params. A value that is exactly one reference keeps its type."""
+
     def put(value):
         if isinstance(value, list):
             return [put(v) for v in value]
@@ -293,8 +307,9 @@ def bind(f: Flow, params: dict) -> Flow:
     return Flow({n: p for n, p in f.params.items() if n not in params}, steps)
 
 
-def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(),
-           params: dict | None = None) -> list[str]:
+def render(
+    f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(), params: dict | None = None
+) -> list[str]:
     """What the flow will do, one line per step, then what each plugin may do; safe to print.
 
     With `params`, {params.x} in the inputs is shown as its value; {work} and {steps...} stay as written.
@@ -303,8 +318,10 @@ def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(
     lines = []
     for n, s in enumerate(f.steps, 1):
         shown = {k: _show_params(v, params) for k, v in s.inputs.items()} if params else s.inputs
-        args = " ".join(f"{_s(k)}={_s(shlex.join(str(i) for i in v) if isinstance(v, list) else v)}"
-                        for k, v in shown.items())
+        args = " ".join(
+            f"{_s(k)}={_s(shlex.join(str(i) for i in v) if isinstance(v, list) else v)}"
+            for k, v in shown.items()
+        )
         lines.append(f"{n}. {_s(_what(s))}" + (f" {args}" if args else ""))
     lines += ["", "Permissions:"]
     for pid in dict.fromkeys(s.plugin for s in f.steps):
@@ -312,8 +329,10 @@ def render(f: Flow, store, not_installed: frozenset[str] | set[str] = frozenset(
             m = store.get(pid)
             grants = approve.grants(m, store.dirs)
             if m.server is not None and not store.server_granted(m):  # dock will not start it: say so here
-                grants = [f"{g} not approved, dock will not start it" if g.startswith("host:server (") else g
-                          for g in grants]
+                grants = [
+                    f"{g} not approved, dock will not start it" if g.startswith("host:server (") else g
+                    for g in grants
+                ]
         except ManifestError:
             lines.append(f"  {_s(pid)}: not installed")
             continue
@@ -396,8 +415,15 @@ def _failed(n: int, outputs: list[dict], reason: str, interrupted: bool = False)
     return FlowResult(False, n - 1, n, reason, outputs, interrupted)
 
 
-def run(f: Flow, params: dict, steps: StepRunner, work: Path, report: Callable[[str], None], store=None,
-        cancelled: Callable[[], bool] | None = None) -> FlowResult:
+def run(
+    f: Flow,
+    params: dict,
+    steps: StepRunner,
+    work: Path,
+    report: Callable[[str], None],
+    store=None,
+    cancelled: Callable[[], bool] | None = None,
+) -> FlowResult:
     """Run the steps strictly in order; stops at the first one that fails, is cancelled or raises PluginError or ManifestError.
 
     `store` supplies the commands' declared inputs: each step's filled inputs are checked against them before the

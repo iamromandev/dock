@@ -78,7 +78,9 @@ class UsesServers(unittest.TestCase):
         return Manifest.load(root)
 
     def test_valid_and_default(self):
-        self.assertEqual(self.load('uses_servers = ["dev.dock.a", "b.c"]').uses_servers, ("dev.dock.a", "b.c"))
+        self.assertEqual(
+            self.load('uses_servers = ["dev.dock.a", "b.c"]').uses_servers, ("dev.dock.a", "b.c")
+        )
         self.assertEqual(self.load("").uses_servers, ())
 
     def test_refused_forms_name_the_field(self):

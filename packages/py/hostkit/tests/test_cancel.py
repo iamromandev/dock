@@ -96,13 +96,17 @@ def test_cancel_before_the_plugin_runs_says_interrupted_and_leaves_no_plugin(run
         started.append(self)
 
     def step_then_cancel():
-        assert session.invoke_inputs(manifest, "noargs", None) == {"exit_code": 0}  # the previous step: the plugin runs
+        assert session.invoke_inputs(manifest, "noargs", None) == {
+            "exit_code": 0
+        }  # the previous step: the plugin runs
         session.cancel()  # lands after it ended, before the next step drains its inbox
 
     stages = {  # name -> (what is patched, what is called before the step)
         "between flow steps": ({}, step_then_cancel),
-        "while the image is prepared": ({(isolation, "prepare"): prepare_then_cancel,
-                                         (PluginProcess, "start"): start_nothing}, None),
+        "while the image is prepared": (
+            {(isolation, "prepare"): prepare_then_cancel, (PluginProcess, "start"): start_nothing},
+            None,
+        ),
         "during initialize": ({(PluginProcess, "request"): cancel_on_initialize}, None),
     }
     for stage, (patches, before) in stages.items():
@@ -117,11 +121,14 @@ def test_cancel_before_the_plugin_runs_says_interrupted_and_leaves_no_plugin(run
             running = len(session.procs)  # a plugin of an earlier step stays: only this step does not start
             assert session.invoke_inputs(manifest, "code", None) == {"exit_code": 130}, stage
         assert ("dev.dock.probe", "warn", "interrupted") in events, stage
-        assert len(session.procs) == running and started == [], stage  # nothing left half-started or started late
+        assert len(session.procs) == running and started == [], (
+            stage
+        )  # nothing left half-started or started late
 
 
 def cancel_when_stubborn_speaks(session, events, times):
     """Cancel `times` times (0.5 s apart) once the stubborn plugin has started."""
+
     def go():
         deadline = time.monotonic() + 60
         while not any(text == "stubborn started\n" for _, _, text in events) and time.monotonic() < deadline:

@@ -93,9 +93,9 @@ class Hub:
         # (process, kind, message); process is None for "cancel", whose message is its number (Session.cancel).
         # A SimpleQueue: put() is safe from any thread and from a signal handler.
         self.inbox: queue.SimpleQueue = queue.SimpleQueue()
-        self.floor = 0                           # cancels numbered up to this one are from before the operation: stale
-        self.replies: dict = {}                  # (process, id) -> reply that arrived while waiting on something else
-        self.waiting = False                     # the host is waiting on a plugin: a cancel request counts only then
+        self.floor = 0  # cancels numbered up to this one are from before the operation: stale
+        self.replies: dict = {}  # (process, id) -> reply that arrived while waiting on something else
+        self.waiting = False  # the host is waiting on a plugin: a cancel request counts only then
 
     def pump(self, timeout: float | None) -> bool:
         """Take one message from the inbox and act on it; False if none came within `timeout`."""
@@ -103,7 +103,9 @@ class Hub:
             proc, kind, msg = self.inbox.get(timeout=timeout)
         except queue.Empty:
             return False
-        if kind == "cancel":  # Session.cancel(), from any thread: the same as Ctrl-C while waiting, else nothing
+        if (
+            kind == "cancel"
+        ):  # Session.cancel(), from any thread: the same as Ctrl-C while waiting, else nothing
             if self.waiting and msg > self.floor:
                 raise Cancelled
             return True
@@ -118,8 +120,12 @@ class Hub:
         elif kind == "junk":
             proc._log.write(f"[non-protocol stdout] {msg}\n")
         elif "method" in msg:
-            proc._handle_incoming(msg)  # may itself wait (e.g. prompt_user, for the user): re-entrant by design
-        elif isinstance(msg.get("id"), bool) or not isinstance(msg.get("id"), int):  # our requests' ids are ints
+            proc._handle_incoming(
+                msg
+            )  # may itself wait (e.g. prompt_user, for the user): re-entrant by design
+        elif isinstance(msg.get("id"), bool) or not isinstance(
+            msg.get("id"), int
+        ):  # our requests' ids are ints
             proc._log.write("[reply with an id the host never sent]\n")
         else:
             proc.pending.discard(msg.get("id"))
@@ -133,28 +139,38 @@ class Hub:
 
 class PluginProcess:
     def __init__(
-        self, manifest: Manifest, log_path, handlers: dict[str, Callable[[dict], Any]],
-        launch: isolation.Launch, hub: Hub | None = None,
+        self,
+        manifest: Manifest,
+        log_path,
+        handlers: dict[str, Callable[[dict], Any]],
+        launch: isolation.Launch,
+        hub: Hub | None = None,
     ):
         self.manifest = manifest
-        self.launch = launch  # the `<runtime> run` command to spawn: decided by isolation.prepare, never defaulted here
+        self.launch = (
+            launch  # the `<runtime> run` command to spawn: decided by isolation.prepare, never defaulted here
+        )
         self._container_removed = False
         self.log_path = log_path
-        self.handlers = handlers  # plugin -> host methods (output, log, bar, table, panel, clear, prompt_user, form)
+        self.handlers = (
+            handlers  # plugin -> host methods (output, log, bar, table, panel, clear, prompt_user, form)
+        )
         self.hub = hub or Hub()
         self.exited = False
-        self.forgotten = False          # the session dropped it: its late messages are ignored
+        self.forgotten = False  # the session dropped it: its late messages are ignored
         self.pending: set[int] = set()  # ids of requests sent and not yet answered
-        self.on_reply: dict[int, Callable[[dict], None]] = {}  # request id -> who takes its reply instead of wait_for
+        self.on_reply: dict[
+            int, Callable[[dict], None]
+        ] = {}  # request id -> who takes its reply instead of wait_for
         self.on_gone: Callable[[PluginProcess], None] | None = None  # told once, when it exits or is stopped
         self._gone_told = False
-        self.name: str | None = None    # the name its initialize answered (the plugkit kit's bar id)
+        self.name: str | None = None  # the name its initialize answered (the plugkit kit's bar id)
         self._ids = itertools.count(1)
         # Everything for the plugin's stdin goes through this queue to one writer thread, so a plugin that stops
         # reading can block that thread only: the hub (cancel, shutdown, replies) just queues and carries on.
         self._out: collections.deque = collections.deque()  # lines
-        self._out_bytes = 0             # bytes queued
-        self._out_closed = False        # no more messages are accepted (stopped, or the pipe broke)
+        self._out_bytes = 0  # bytes queued
+        self._out_closed = False  # no more messages are accepted (stopped, or the pipe broke)
         self._out_cv = threading.Condition()
         self._writer: threading.Thread | None = None
         self.proc: subprocess.Popen | None = None
@@ -173,7 +189,8 @@ class PluginProcess:
         # decides how to tell the plugin (the `cancel` notification).
         group = (
             {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-            if sys.platform == "win32" else {"start_new_session": True}
+            if sys.platform == "win32"
+            else {"start_new_session": True}
         )
         try:
             self.proc = subprocess.Popen(
@@ -207,7 +224,7 @@ class PluginProcess:
                     self.hub.inbox.put((self, "msg", json.loads(line)))
                 except json.JSONDecodeError:
                     self.hub.inbox.put((self, "junk", line))
-        except (ValueError, OSError):
+        except ValueError, OSError:
             pass  # stdout was closed under us by stop()/kill()
         self.hub.inbox.put((self, "eof", None))
 
@@ -225,7 +242,7 @@ class PluginProcess:
             try:
                 self.proc.stdin.write(line)
                 self.proc.stdin.flush()
-            except (OSError, ValueError):  # the plugin is gone, or stdin was closed under us
+            except OSError, ValueError:  # the plugin is gone, or stdin was closed under us
                 with self._out_cv:
                     self._out_closed = True
                     self._out.clear()
@@ -250,7 +267,9 @@ class PluginProcess:
         if self._writer:
             self._writer.join(timeout=1)  # the child is gone: a blocked write fails at once
         pipes = []
-        if not (self._writer and self._writer.is_alive()):  # closing stdin under a blocked write would block us
+        if not (
+            self._writer and self._writer.is_alive()
+        ):  # closing stdin under a blocked write would block us
             pipes.append(self.proc.stdin)
         if not self._reader.is_alive():  # closing stdout under a blocked reader would block us
             pipes.append(self.proc.stdout)
@@ -285,7 +304,7 @@ class PluginProcess:
                         raise OSError("the plugin does not read its input")
                     self.proc.stdin.close()
                     self.proc.wait(timeout=timeout)
-                except (subprocess.TimeoutExpired, OSError):
+                except subprocess.TimeoutExpired, OSError:
                     self.proc.kill()
                     self.proc.wait()
         except BaseException:  # e.g. a second Ctrl-C: never leave the child running
@@ -353,7 +372,9 @@ class PluginProcess:
                     err = msg["error"] if isinstance(msg["error"], dict) else {}
                     code = err.get("code")
                     if isinstance(code, bool) or not isinstance(code, int):
-                        code = -32000  # PluginError.code reaches the caller as an error code: it must be a number
+                        code = (
+                            -32000
+                        )  # PluginError.code reaches the caller as an error code: it must be a number
                     raise PluginError(str(err.get("message", "plugin error")), code)
                 return msg.get("result")
             if self.exited:
@@ -381,10 +402,14 @@ class PluginProcess:
             except PluginError as e:  # an invalid UI message: dropped, the run goes on
                 self._log.write(f"[invalid {_printable(method)}] {_printable(str(e))}\n")
             except Exception as e:  # nothing a plugin sends may take the host down
-                self._log.write(f"[invalid {_printable(method)}] {type(e).__name__}\n")  # not {e}: a plugin shapes it
+                self._log.write(
+                    f"[invalid {_printable(method)}] {type(e).__name__}\n"
+                )  # not {e}: a plugin shapes it
             return
         if isinstance(msg_id, bool) or not isinstance(msg_id, (str, int)):
-            self._send({"id": None, "error": {"code": -32600, "message": "the id must be a string or an integer"}})
+            self._send(
+                {"id": None, "error": {"code": -32600, "message": "the id must be a string or an integer"}}
+            )
             return
         if handler is None:
             self._send({"id": msg_id, "error": {"code": -32601, "message": f"host has no '{method}'"}})

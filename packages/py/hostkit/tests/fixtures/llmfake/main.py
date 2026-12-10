@@ -50,8 +50,13 @@ def chat(msg_id, inputs):
         send({"method": "table", "params": {"id": "t", "title": "", "columns": ["a"], "rows": []}})
         send({"method": "log", "params": {"level": "info", "message": "asking"}})
     content = text.split(":", 1)[-1]
-    outputs = {"content": content, "done_reason": "stop", "prompt_tokens": 1, "answer_tokens": 1,
-               "format": inputs.get("format")}
+    outputs = {
+        "content": content,
+        "done_reason": "stop",
+        "prompt_tokens": 1,
+        "answer_tokens": 1,
+        "format": inputs.get("format"),
+    }
     if text.startswith("chatty:"):
         send({"method": "bar", "params": {"id": "llm", "label": "llm", "percent": 100, "done": True}})
     send({"id": msg_id, "result": {"exit_code": 0, "outputs": outputs}})

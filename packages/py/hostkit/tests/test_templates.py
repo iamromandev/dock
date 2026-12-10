@@ -16,8 +16,10 @@ from test_flow import FakeStore, make_store
 
 
 def body(desc, plugin="dev.dock.dm"):
-    return (f'[template]\ndescription = "{desc}"\n\n[[steps]]\nplugin = "{plugin}"\ncommand = "dm"\n'
-            'inputs = { url = "u" }\n')
+    return (
+        f'[template]\ndescription = "{desc}"\n\n[[steps]]\nplugin = "{plugin}"\ncommand = "dm"\n'
+        'inputs = { url = "u" }\n'
+    )
 
 
 class TemplateTests(unittest.TestCase):
@@ -86,8 +88,12 @@ class TemplateTests(unittest.TestCase):
         reel = templates.find(FakeStore(*manifests, home=self.tmp / "home"), "reel", self.warnings.append)
         self.assertEqual([s.plugin for s in reel.flow.steps][:2], ["dev.dock.music", "dev.dock.story"])
         self.assertEqual(reel.flow.steps[3].inputs["music"], "{steps.1.file}")
-        self.assertEqual(flow.check(reel.flow, FakeStore(*manifests, home=self.tmp / "home"), {"topic": "x"}), [])
-        self.assertEqual(templates.missing(reel, FakeStore(*manifests[1:], home=self.tmp / "home")), ["dev.dock.music"])
+        self.assertEqual(
+            flow.check(reel.flow, FakeStore(*manifests, home=self.tmp / "home"), {"topic": "x"}), []
+        )
+        self.assertEqual(
+            templates.missing(reel, FakeStore(*manifests[1:], home=self.tmp / "home")), ["dev.dock.music"]
+        )
 
     def test_find_does_not_warn_about_an_unrelated_broken_file(self):
         (self.user / "broken.toml").write_text("not [toml")

@@ -44,7 +44,9 @@ class Job:
     error: str | None = None
     kind: str = "command"
     pid: int | None = None  # the running child's pid, so a later runner can stop it after a crash
-    grants: list[str] | None = None  # a flow's approved plugins and permissions (flow.grants_summary), re-checked at run
+    grants: list[str] | None = (
+        None  # a flow's approved plugins and permissions (flow.grants_summary), re-checked at run
+    )
     lstart: str | None = None  # the child's start time (pidstart.fingerprint): a reused pid is never stopped
     label: str | None = None  # what to show instead of args (a flow job's args name its snapshot)
 
@@ -97,7 +99,9 @@ def _load(path: Path) -> Job:
             raise ValueError("bad folder")
     if job.pid is not None and type(job.pid) is not int:
         raise ValueError("bad pid")
-    if job.grants is not None and (not isinstance(job.grants, list) or not all(isinstance(g, str) for g in job.grants)):
+    if job.grants is not None and (
+        not isinstance(job.grants, list) or not all(isinstance(g, str) for g in job.grants)
+    ):
         raise ValueError("bad grants")
     for v in (job.lstart, job.label):
         if v is not None and not isinstance(v, str):
@@ -144,7 +148,7 @@ class Queue:
         ids = [i for p in self.jobs_dir.glob("*.json") if (i := _job_id(p)) is not None]
         try:
             counter = int((self.root / "next_id").read_text().strip())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             counter = 0
         return max(counter, max(ids, default=0) + 1)
 
@@ -158,21 +162,47 @@ class Queue:
         finally:
             os.close(fd)  # drops the flock
 
-    def _add(self, args: list[str], cwd: str, in_dir: str | None, out_dir: str | None, kind: str,
-             grants: list[str] | None, snapshot: str | None, label: str | None) -> Job:
+    def _add(
+        self,
+        args: list[str],
+        cwd: str,
+        in_dir: str | None,
+        out_dir: str | None,
+        kind: str,
+        grants: list[str] | None,
+        snapshot: str | None,
+        label: str | None,
+    ) -> Job:
         job_id = self._next_id()
         args = list(args)
         if snapshot is not None:  # written before the job: no runner ever sees the job without it
             self._write_file(self.snapshot_path(job_id), snapshot)
             args.append(str(self.snapshot_path(job_id)))
-        job = Job(job_id, args, cwd, in_dir, out_dir, kind=kind, grants=list(grants) if grants is not None else None,
-                  label=label)
+        job = Job(
+            job_id,
+            args,
+            cwd,
+            in_dir,
+            out_dir,
+            kind=kind,
+            grants=list(grants) if grants is not None else None,
+            label=label,
+        )
         self._write(job)
         self._write_file(self.root / "next_id", str(job.id + 1))
         return job
 
-    def add(self, args: list[str], cwd: str, in_dir: str | None, out_dir: str | None, kind: str = "command",
-            grants: list[str] | None = None, snapshot: str | None = None, label: str | None = None) -> Job:
+    def add(
+        self,
+        args: list[str],
+        cwd: str,
+        in_dir: str | None,
+        out_dir: str | None,
+        kind: str = "command",
+        grants: list[str] | None = None,
+        snapshot: str | None = None,
+        label: str | None = None,
+    ) -> Job:
         """A new queued job. With `snapshot` (a flow's text), that text is saved as the job's snapshot_path, 0600,
         and its path is appended to args, in the same locked step as the job itself."""
         with self._changing():
@@ -217,9 +247,11 @@ class Queue:
                 args = args[:-1]
                 try:
                     snapshot = self.snapshot_path(job.id).read_text(encoding="utf-8")
-                except (OSError, UnicodeError):
+                except OSError, UnicodeError:
                     snapshot = ""  # gone or unreadable: the new job's empty copy is refused when it is run
-            return self._add(args, job.cwd, job.in_dir, job.out_dir, job.kind, job.grants, snapshot, job.label)
+            return self._add(
+                args, job.cwd, job.in_dir, job.out_dir, job.kind, job.grants, snapshot, job.label
+            )
 
     def clear(self) -> int:
         """Delete done, failed and cancelled jobs, their logs and snapshots; how many."""
@@ -270,8 +302,13 @@ class Queue:
         reboot or crash the pid may belong to another process (none saved: never stopped)."""
         for j in self.jobs():
             if j.status == "running":
-                if (j.pid is not None and j.pid > 1 and j.lstart is not None and _alive(j.pid)
-                        and pidstart.fingerprint(j.pid) == j.lstart):
+                if (
+                    j.pid is not None
+                    and j.pid > 1
+                    and j.lstart is not None
+                    and _alive(j.pid)
+                    and pidstart.fingerprint(j.pid) == j.lstart
+                ):
                     _stop(j.pid, kill_after)
                 self.update(j.id, status="queued", started=None, pid=None, lstart=None)
 

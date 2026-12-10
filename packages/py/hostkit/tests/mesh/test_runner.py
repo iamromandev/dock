@@ -59,8 +59,16 @@ def test_a_detached_gateway_records_its_state_answers_a_paired_peer_and_stop_end
     # bug: state missing or world-readable, a detached process that does not serve, a second serve allowed, stop leaving it
     a_store, a = make_machine("a")
     _, b = make_machine("b")
-    Peers(a_store).add(Peer(name="bee", fingerprint=b.fingerprint, address="127.0.0.1", port=0, proto=1,
-                            cert_pem=b.cert_pem.decode()))
+    Peers(a_store).add(
+        Peer(
+            name="bee",
+            fingerprint=b.fingerprint,
+            address="127.0.0.1",
+            port=0,
+            proto=1,
+            cert_pem=b.cert_pem.decode(),
+        )
+    )
     port = _free_port()
     st = runner.serve(a_store, ["llm"], background=True, port=port, bind="127.0.0.1")
     try:
@@ -84,17 +92,28 @@ def test_status_ignores_a_state_file_whose_pid_is_not_the_gateway(store):
     # bug: stop signalling an unrelated process that reused the pid
     path = store.home / "mesh"
     path.mkdir(parents=True, exist_ok=True)
-    (path / "serve.json").write_text(json.dumps(
-        {"pid": os.getpid(), "lstart": "Thu Jan  1 00:00:00 1970", "port": 1, "servers": ["llm"], "started": 0}))
+    (path / "serve.json").write_text(
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "lstart": "Thu Jan  1 00:00:00 1970",
+                "port": 1,
+                "servers": ["llm"],
+                "started": 0,
+            }
+        )
+    )
     assert runner.status(store) is None
     assert runner.stop(store) is False
 
 
-
-@pytest.mark.parametrize("ports, clash", [
-    ({"dev.a.image": 7860, "dev.b.image": 7861}, ("dev.a.image", "dev.b.image")),
-    ({"dev.x.llm": 7862}, ("dev.x.llm", "llm")),
-])
+@pytest.mark.parametrize(
+    "ports, clash",
+    [
+        ({"dev.a.image": 7860, "dev.b.image": 7861}, ("dev.a.image", "dev.b.image")),
+        ({"dev.x.llm": 7862}, ("dev.x.llm", "llm")),
+    ],
+)
 def test_two_plugins_with_one_short_name_or_a_plugin_named_llm_are_refused_naming_both(store, ports, clash):
     # bug: the later plugin silently replacing the earlier (or Ollama) under the same name
     with pytest.raises(MeshError) as caught:
@@ -133,8 +152,10 @@ def test_the_gateway_log_is_rotated_to_one_old_file_past_its_cap(tmp_path):
 
 def _spawn(home, port, llm_port, out, pre=""):
     """The detached gateway's entry point on `home`, with Ollama's port replaced by `llm_port`."""
-    code = ("import sys,time;from hostkit.mesh import runner;"
-            f"runner.LLM_PORT={llm_port};{pre}sys.exit(runner._main([{str(home)!r},'{port}','127.0.0.1','llm']))")
+    code = (
+        "import sys,time;from hostkit.mesh import runner;"
+        f"runner.LLM_PORT={llm_port};{pre}sys.exit(runner._main([{str(home)!r},'{port}','127.0.0.1','llm']))"
+    )
     return subprocess.Popen([sys.executable, "-c", code], stdout=out.open("w"), stderr=subprocess.STDOUT)
 
 
@@ -148,8 +169,16 @@ def _wait(predicate, seconds=10.0):
 def _paired(make_machine):
     a_store, a = make_machine("a")
     _, b = make_machine("b")
-    Peers(a_store).add(Peer(name="bee", fingerprint=b.fingerprint, address="127.0.0.1", port=0, proto=1,
-                            cert_pem=b.cert_pem.decode()))
+    Peers(a_store).add(
+        Peer(
+            name="bee",
+            fingerprint=b.fingerprint,
+            address="127.0.0.1",
+            port=0,
+            proto=1,
+            cert_pem=b.cert_pem.decode(),
+        )
+    )
     return a_store, a, b
 
 
@@ -162,7 +191,9 @@ def _open(b, a, port, server):
 
 
 @pytest.mark.parametrize("hold", ["pipe", "start"])
-def test_stop_ends_a_gateway_with_an_open_pipe_or_a_start_in_flight_without_a_kill(make_machine, tmp_path, hold):
+def test_stop_ends_a_gateway_with_an_open_pipe_or_a_start_in_flight_without_a_kill(
+    make_machine, tmp_path, hold
+):
     # bug: close waiting for open pipes, or the loop waiting for an ensure thread, so stop ends in SIGKILL after 5 s
     a_store, a, b = _paired(make_machine)
     listener = socket.socket()
@@ -228,8 +259,17 @@ def test_a_state_file_left_by_a_dead_gateway_is_ignored_and_replaced(make_machin
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     state = a_store.home / "mesh" / "serve.json"
-    state.write_text(json.dumps({"pid": dead.pid, "lstart": "Thu Jan  1 00:00:00 1970", "port": 1, "servers": ["llm"],
-                                 "started": 0}))
+    state.write_text(
+        json.dumps(
+            {
+                "pid": dead.pid,
+                "lstart": "Thu Jan  1 00:00:00 1970",
+                "port": 1,
+                "servers": ["llm"],
+                "started": 0,
+            }
+        )
+    )
     st = runner.serve(a_store, ["llm"], background=True, port=_free_port(), bind="127.0.0.1")
     try:
         assert st is not None and st.pid != dead.pid
@@ -241,9 +281,11 @@ def test_a_state_file_left_by_a_dead_gateway_is_ignored_and_replaced(make_machin
 def test_stop_kills_a_gateway_that_ignores_sigterm(store, monkeypatch):
     # bug: the SIGKILL fallback missing, leaving a gateway that cannot be stopped
     monkeypatch.setattr(runner, "STOP_WAIT", 0.5)
-    code = ("import signal,sys,time;from pathlib import Path;from hostkit.mesh import runner;from hostkit.store import Store;"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
-            f"runner._write_state(Store(Path({str(store.home)!r}), notice=lambda m: None), 1, ['llm']);time.sleep(60)")
+    code = (
+        "import signal,sys,time;from pathlib import Path;from hostkit.mesh import runner;from hostkit.store import Store;"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+        f"runner._write_state(Store(Path({str(store.home)!r}), notice=lambda m: None), 1, ['llm']);time.sleep(60)"
+    )
     proc = subprocess.Popen([sys.executable, "-c", code])
     try:
         assert _wait(lambda: runner.status(store) is not None)

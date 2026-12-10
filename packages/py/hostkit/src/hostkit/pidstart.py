@@ -12,9 +12,15 @@ def fingerprint(pid: int) -> str | None:
     if ps is None:
         return None
     try:
-        done = subprocess.run([ps, "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
-                              env={"PATH": "/bin:/usr/bin", "LC_ALL": "C"}, check=False)
-    except (OSError, subprocess.SubprocessError):
+        done = subprocess.run(
+            [ps, "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={"PATH": "/bin:/usr/bin", "LC_ALL": "C"},
+            check=False,
+        )
+    except OSError, subprocess.SubprocessError:
         return None
     text = done.stdout.strip()
     return text if done.returncode == 0 and text else None

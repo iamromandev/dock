@@ -136,7 +136,9 @@ class InvokeInputs(unittest.TestCase):
             return self.result
 
     def session_with(self, result):
-        session = Session(Store(Path(tempfile.mkdtemp(prefix="dock-seams-inputs-"))), lambda _id: RecordingUI("p", []))
+        session = Session(
+            Store(Path(tempfile.mkdtemp(prefix="dock-seams-inputs-"))), lambda _id: RecordingUI("p", [])
+        )
         manifest = mock.Mock(id="p", permissions=[], uses_servers=())
         proc = self.FakeProc(result)
         session.commands["p"] = proc
@@ -158,7 +160,9 @@ class InvokeInputs(unittest.TestCase):
 
             with mock.patch.object(session.hub, "pump", side_effect=pump):
                 result = session.invoke_inputs(manifest, "go", {})
-            self.assertEqual((result, proc.sent), ({"exit_code": 130}, []))  # cancelled, and no request was sent
+            self.assertEqual(
+                (result, proc.sent), ({"exit_code": 130}, [])
+            )  # cancelled, and no request was sent
 
     def session_to_start(self, **manifest_kw):
         """A session with no running plugin, whose start() hands out a fake one."""
@@ -187,7 +191,9 @@ class InvokeInputs(unittest.TestCase):
         session, manifest = self.session_to_start()
         record = {"id": "p", "pid": 42, "lstart": "Mon Jan  1 00:00:00 2026"}
 
-        def started(store, m, notice, cancelled, on_start=None):  # ensure tells the session the moment it is recorded
+        def started(
+            store, m, notice, cancelled, on_start=None
+        ):  # ensure tells the session the moment it is recorded
             on_start(record)
             return record
 
@@ -205,10 +211,11 @@ class InvokeInputs(unittest.TestCase):
         self.start.assert_not_called()
         self.assertIn(("p", "warn", "dock: no server"), session.events)
 
-
     def with_deps(self, deps, **manifest_kw):
         session, manifest = self.session_to_start(uses_servers=("d1", "d2"), **manifest_kw)
-        session.store = mock.Mock(home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-"))))  # no routes
+        session.store = mock.Mock(
+            home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-")))
+        )  # no routes
         session.store.get.side_effect = lambda pid: deps[pid]
         return session, manifest
 
@@ -224,16 +231,29 @@ class InvokeInputs(unittest.TestCase):
     def test_missing_or_ungranted_dependency_is_exit_1_and_the_plugin_is_not_started(self):
         # bug: the plugin starts although a server it needs is not installed or not approved
         from hostkit.manifest import ManifestError
+
         cases = (
-            ("missing", ManifestError("d1 is not installed"), True, "needs d1; install it with: dock plugin install d1"),
+            (
+                "missing",
+                ManifestError("d1 is not installed"),
+                True,
+                "needs d1; install it with: dock plugin install d1",
+            ),
             ("broken", ManifestError("d1: bad manifest"), True, "d1: bad manifest"),
             ("no server", mock.Mock(server=None), True, "d1 has no server"),
-            ("ungranted", mock.Mock(server=object()), False, "d1's server is not approved; reinstall it: dock plugin install d1"),
+            (
+                "ungranted",
+                mock.Mock(server=object()),
+                False,
+                "d1's server is not approved; reinstall it: dock plugin install d1",
+            ),
         )
         for name, dep, granted, message in cases:
             with self.subTest(name):
                 session, manifest = self.session_to_start(uses_servers=("d1",))
-                session.store = mock.Mock(home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-"))))
+                session.store = mock.Mock(
+                    home=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-home-")))
+                )
                 session.store.server_granted.return_value = granted
                 session.store.index.return_value = {} if name == "missing" else {"d1": {}}
                 if isinstance(dep, Exception):
@@ -251,14 +271,18 @@ class InvokeInputs(unittest.TestCase):
         # bug: dock silently skipped starting a plugin's own unapproved server and the plugin's error pointed elsewhere
         for granted, warned in ((False, True), (True, False)):
             with self.subTest(granted=granted):
-                session, manifest = self.session_to_start(uses_servers=(), id="dev.dock.music", server=object())
+                session, manifest = self.session_to_start(
+                    uses_servers=(), id="dev.dock.music", server=object()
+                )
                 session.store = mock.Mock()
                 session.store.server_granted.return_value = granted
                 with mock.patch.object(server, "ensure"):
                     result = session.invoke_inputs(manifest, "go", {})
                 self.assertEqual(result, {"exit_code": 0})  # it may use a server elsewhere (an env URL)
-                message = ("dev.dock.music's server is not approved, so dock did not start it; "
-                           "to approve it: dock plugin install dev.dock.music")
+                message = (
+                    "dev.dock.music's server is not approved, so dock did not start it; "
+                    "to approve it: dock plugin install dev.dock.music"
+                )
                 self.assertEqual(("p", "warn", message) in session.events, warned)
 
     def test_a_reused_live_process_still_gets_its_servers_ensured(self):
@@ -274,7 +298,9 @@ class InvokeInputs(unittest.TestCase):
 
     def test_a_dependency_server_error_is_exit_1_and_the_plugin_is_not_started(self):
         # bug: the plugin runs although a server it calls failed to start
-        session, manifest = self.with_deps({"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())})
+        session, manifest = self.with_deps(
+            {"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())}
+        )
         with mock.patch.object(server, "ensure", side_effect=server.ServerError("no d1 server")) as ensure:
             result = session.invoke_inputs(manifest, "go", {})
         self.assertEqual(result, {"exit_code": 1})
@@ -298,7 +324,9 @@ class InvokeInputs(unittest.TestCase):
 
     def test_interrupt_during_a_dependency_ensure_stops_before_the_plugin_starts(self):
         # bug: Ctrl-C while a dep server starts still launches the plugin
-        session, manifest = self.with_deps({"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())})
+        session, manifest = self.with_deps(
+            {"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())}
+        )
         with mock.patch.object(server, "ensure", side_effect=KeyboardInterrupt):
             result = session.invoke_inputs(manifest, "go", {})
         self.assertEqual(result, {"exit_code": 130})
@@ -310,7 +338,9 @@ class InvokeBracketsTheUI(unittest.TestCase):
 
     def run_invoke(self, outcome):
         events = []
-        session = Session(Store(Path(tempfile.mkdtemp(prefix="dock-seams-ui-"))), lambda _id: RecordingUI("p", events))
+        session = Session(
+            Store(Path(tempfile.mkdtemp(prefix="dock-seams-ui-"))), lambda _id: RecordingUI("p", events)
+        )
 
         def fake_invoke(*args):
             events.append(("plugin", "invoke", None))

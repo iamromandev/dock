@@ -33,9 +33,17 @@ class Host:
 
         def run():
             try:
-                self._out.append(pair.host_pairing(
-                    store, identity, port=0, bind="127.0.0.1", show=lambda c, exp: self.shown.append((c, exp)),
-                    on_listen=listening, **kw))
+                self._out.append(
+                    pair.host_pairing(
+                        store,
+                        identity,
+                        port=0,
+                        bind="127.0.0.1",
+                        show=lambda c, exp: self.shown.append((c, exp)),
+                        on_listen=listening,
+                        **kw,
+                    )
+                )
             except BaseException as e:
                 self._out.append(e)
             finally:
@@ -187,10 +195,14 @@ def test_a_relay_with_its_own_cert_cannot_pair_even_with_the_right_code(make_mac
         joiner_side, _ = tlsctx.server_handshake(tlsctx.server_ctx(mid), down, None)
         host_side, _ = tlsctx.client_handshake(tlsctx.client_ctx(mid), up_sock, None)
         try:
-            for src, dst in [(joiner_side, host_side), (host_side, joiner_side), (joiner_side, host_side),
-                             (host_side, joiner_side)]:
+            for src, dst in [
+                (joiner_side, host_side),
+                (host_side, joiner_side),
+                (joiner_side, host_side),
+                (host_side, joiner_side),
+            ]:
                 wire.write_header(dst, wire.read_header(src))
-        except (MeshError, OSError):
+        except MeshError, OSError:
             pass
         finally:
             joiner_side.close()
@@ -216,11 +228,17 @@ def _raw_join(port, identity, code, last):
     with tls:
         cert_der = ssl.PEM_cert_to_DER_cert(identity.cert_pem.decode())
         spake = SPAKE2_B(code.encode(), idA=pair.LABEL, idB=pair.LABEL)
-        wire.write_header(tls, {"t": "spake", "msg": spake.start().hex(), "cert": base64.b64encode(cert_der).decode()})
+        wire.write_header(
+            tls, {"t": "spake", "msg": spake.start().hex(), "cert": base64.b64encode(cert_der).decode()}
+        )
         key = spake.finish(bytes.fromhex(wire.read_header(tls)["msg"]))
-        wire.write_header(tls, {"t": "confirm", "mac": pair._confirm(key, b"join", fp_host, identity.fingerprint)})
+        wire.write_header(
+            tls, {"t": "confirm", "mac": pair._confirm(key, b"join", fp_host, identity.fingerprint)}
+        )
         wire.read_header(tls)
-        wire.write_header(tls, {"t": "hello", "name": "rawbox", "proto": wire.MESH_PROTO, "port": wire.DEFAULT_PORT})
+        wire.write_header(
+            tls, {"t": "hello", "name": "rawbox", "proto": wire.MESH_PROTO, "port": wire.DEFAULT_PORT}
+        )
         wire.read_header(tls)
         last(tls)
 
@@ -234,7 +252,7 @@ def _dribble(port, identity, stop):
             while not stop.is_set():
                 tls.sendall(b"\x00")
                 time.sleep(0.1)
-    except (MeshError, OSError):
+    except MeshError, OSError:
         pass
 
 
@@ -269,7 +287,11 @@ def test_a_dribbling_stranger_cannot_hold_the_window_open(make_machine, monkeypa
 def test_the_real_joiner_pairs_while_a_stranger_dribbles(make_machine, monkeypatch, dribbler):
     # bug: one connection at a time lets a stranger block the real joiner
     monkeypatch.setattr(pair, "CONN_TIMEOUT", 2.0)
-    (hs, hid), (js, jid), (_, sid) = make_machine("hostbox"), make_machine("joinbox"), make_machine("stranger")
+    (hs, hid), (js, jid), (_, sid) = (
+        make_machine("hostbox"),
+        make_machine("joinbox"),
+        make_machine("stranger"),
+    )
     host = Host(hs, hid, timeout=10)
     dribbler(host.port, sid)
     pair.join(js, jid, CODE, "127.0.0.1", host.port)
@@ -288,11 +310,18 @@ def _oversized(tls):
     tls.sendall(struct.pack(">H", wire.MAX_HEADER + 1))
 
 
-@pytest.mark.parametrize("noise", [_garbage, _wrong_frame, _oversized, lambda tls: None],
-                         ids=["garbage", "wrong-frame", "oversized-frame", "early-close"])
+@pytest.mark.parametrize(
+    "noise",
+    [_garbage, _wrong_frame, _oversized, lambda tls: None],
+    ids=["garbage", "wrong-frame", "oversized-frame", "early-close"],
+)
 def test_a_strangers_noise_costs_no_try_and_the_real_joiner_still_pairs(make_machine, noise):
     # bug: noise counted as a wrong code (one stranger ends the pairing), or an error that stops the host
-    (hs, hid), (js, jid), (_, sid) = make_machine("hostbox"), make_machine("joinbox"), make_machine("stranger")
+    (hs, hid), (js, jid), (_, sid) = (
+        make_machine("hostbox"),
+        make_machine("joinbox"),
+        make_machine("stranger"),
+    )
     host = Host(hs, hid, max_tries=1)
     tls, _ = _tls(host.port, sid)
     noise(tls)
@@ -352,7 +381,9 @@ def test_the_joiners_reason_is_sanitised_before_it_reaches_the_user(make_machine
     # bug: a remote string with an escape sequence is printed raw
     (hs, hid), (_, rid) = make_machine("hostbox"), make_machine("rawbox")
     host = Host(hs, hid)
-    _raw_join(host.port, rid, CODE, lambda tls: wire.write_header(tls, {"t": "error", "reason": "bad\x1b[2Jtext"}))
+    _raw_join(
+        host.port, rid, CODE, lambda tls: wire.write_header(tls, {"t": "error", "reason": "bad\x1b[2Jtext"})
+    )
     with pytest.raises(MeshError) as caught:
         host.result()
     assert "\x1b" not in str(caught.value) and "bad" in str(caught.value)
@@ -364,4 +395,6 @@ def test_a_machine_name_that_is_not_usable_is_refused_before_listening(make_mach
 
     hs, hid = make_machine("hostbox")
     with pytest.raises(MeshError, match="machine name"):
-        pair.host_pairing(hs, dataclasses.replace(hid, name="x" * 100), port=0, bind="127.0.0.1", code=CODE, timeout=1)
+        pair.host_pairing(
+            hs, dataclasses.replace(hid, name="x" * 100), port=0, bind="127.0.0.1", code=CODE, timeout=1
+        )

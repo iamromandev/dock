@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hostkit import uimsg
 from hostkit.mesh import discovery, identity, pair, runner, tlsctx, wire
 from hostkit.mesh.peers import Peer, Peers
-from hostkit.mesh.routes import Routes
+from hostkit.mesh.routes import AutoRoutes, Routes
 from hostkit.mesh.wire import DEFAULT_PORT, MeshError
 
 USAGE = """\
@@ -25,6 +25,7 @@ usage: dock mesh pair [--port 7900]
        dock mesh peers
        dock mesh forget <peer>
        dock mesh use <server> <peer>
+       dock mesh use <server> --auto
        dock mesh use <server> --local
        dock mesh routes
 """
@@ -75,9 +76,10 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
              browse: Callable[[], list] = discovery.browse, announce: Callable = discovery.announce,
              probe: Callable[[Peer], bool] | None = None, ask_code: Callable[[], str] = _ask_code,
              servers: Callable[[Peer], list[str] | None] | None = None, serve: Callable = runner.serve,
-             stop: Callable = runner.stop) -> int:
+             stop: Callable = runner.stop, info: Callable[[Peer], dict | None] | None = None) -> int:
     """`code`, `bind`, `browse`, `announce`, `probe`, `ask_code`, `servers`, `serve` and `stop` replace the generated
-    code, the pairing interface, mDNS, the online check, the code prompt, the `list` op, the gateway and its stop (tests)."""
+    code, the pairing interface, mDNS, the online check, the code prompt, the `list` op, the gateway and its stop (tests);
+    `info` replaces the `info` op (a peer's details, None when it cannot answer)."""
     sub, rest = (args[0] if args else ""), args[1:]
     try:
         if sub == "pair":
@@ -90,7 +92,7 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             if parsed is not None:
                 return _join(store, *parsed, browse, ask_code)
         elif sub == "peers" and rest == []:
-            return _peers(store, probe, servers)
+            return _peers(store, probe, servers, info)
         elif sub == "serve":
             parsed_serve = _serve_args(rest)
             if parsed_serve is not None:
@@ -101,6 +103,8 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             return _forget(store, rest[0])
         elif sub == "use" and len(rest) == 2 and rest[1] == "--local":
             return _unuse(store, rest[0])
+        elif sub == "use" and len(rest) == 2 and rest[1] == "--auto" and not rest[0].startswith("-"):
+            return _use_auto(store, rest[0])
         elif sub == "use" and len(rest) == 2 and not rest[0].startswith("-") and not rest[1].startswith("-"):
             return _use(store, rest[0], rest[1])
         elif sub == "routes" and rest == []:
@@ -250,7 +254,59 @@ def _list_servers(me: identity.Identity, p: Peer) -> list[str] | None:
     return [n for n in names if isinstance(n, str)]
 
 
-def _peers(store, probe: Callable[[Peer], bool] | None, servers: Callable[[Peer], list[str] | None] | None) -> int:
+def _ask_info(me: identity.Identity, p: Peer) -> dict | None:
+    """A peer's `info` reply, or None when it cannot be asked or does not know the op (an older dock)."""
+    try:
+        with socket.create_connection((p.address, p.port), PROBE_SECONDS) as sock:
+            sock.settimeout(PROBE_SECONDS)
+            tls, _ = tlsctx.client_handshake(tlsctx.client_ctx(me), sock, p.fingerprint)
+            with tls:
+                wire.write_header(tls, {"op": "info"})
+                reply = wire.read_header(tls)
+    except (MeshError, OSError):
+        return None
+    return reply if reply.get("ok") is True else None
+
+
+def _show(value, unit: str = "") -> str:
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, str)):
+        return "?"
+    return uimsg.sanitize(f"{value}{unit}")
+
+
+def _detail_line(info: dict) -> str:
+    """One line of what a peer reported: GPU, memory, cpus, system, dock version and its servers' state."""
+    gpu = info.get("gpu") if isinstance(info.get("gpu"), dict) else {}
+    mem = info.get("memory_mb") if isinstance(info.get("memory_mb"), dict) else {}
+    kind = gpu.get("kind")
+    if kind == "none":
+        gpu_text = "no gpu"
+    elif kind is None:
+        gpu_text = "gpu ?"
+    else:
+        gpu_text = " ".join([_show(kind), _show(gpu.get("name")), _show(gpu.get("memory_mb"), " MB")])
+    parts = [gpu_text, f"mem {_show(mem.get('available'))}/{_show(mem.get('total'), ' MB')}",
+             f"{_show(info.get('cpus'))} cpus", f"{_show(info.get('os'))} {_show(info.get('arch'))}",
+             f"dock {_show(info.get('dock'))}"]
+    states = []
+    served = info.get("servers") if isinstance(info.get("servers"), dict) else {}
+    for name, st in served.items():
+        st = st if isinstance(st, dict) else {}
+        n = st.get("sessions")
+        if st.get("running") is not True:
+            state = "stopped"
+        elif isinstance(n, int) and n > 0:
+            state = f"{n} session{'s' if n != 1 else ''}"
+        else:
+            state = "idle"
+        states.append(f"{uimsg.sanitize(str(name))} {state}")
+    if states:
+        parts.append(", ".join(states))
+    return " · ".join(parts)
+
+
+def _peers(store, probe: Callable[[Peer], bool] | None, servers: Callable[[Peer], list[str] | None] | None,
+           info: Callable[[Peer], dict | None] | None = None) -> int:
     peers = Peers(store).list()
     if not peers:
         print("no machines paired: run 'dock mesh pair' on one and 'dock mesh join <code>' on the other")
@@ -264,20 +320,33 @@ def _peers(store, probe: Callable[[Peer], bool] | None, servers: Callable[[Peer]
         def servers(p: Peer) -> list[str] | None:
             return _list_servers(me, p)
 
-    def look(p: Peer) -> tuple[bool, list[str] | None]:
-        up = probe(p)
-        return up, (servers(p) if up else None)
+    if info is None:
+        def info(p: Peer) -> dict | None:
+            return _ask_info(me, p)
+
+    def look(p: Peer) -> tuple[bool, list[str] | None, dict | None]:
+        if not probe(p):
+            return False, None, None
+        details = info(p)
+        if details is not None and isinstance(details.get("servers"), dict):
+            return True, sorted(str(n) for n in details["servers"]), details
+        return True, servers(p), None  # an older dock: the list op still works
 
     with ThreadPoolExecutor(max_workers=min(len(peers), 8)) as pool:
         seen = list(pool.map(look, peers))
     rows = [("NAME", "FINGERPRINT", "ADDRESS", "ONLINE", "SERVERS")]
-    for p, (up, shared) in zip(peers, seen, strict=True):
+    details_of: dict[str, str] = {}
+    for p, (up, shared, details) in zip(peers, seen, strict=True):
+        if up:
+            details_of[p.name] = _detail_line(details) if details is not None else "details unknown"
         rows.append((uimsg.sanitize(p.name), uimsg.sanitize(p.fingerprint), uimsg.sanitize(f"{p.address}:{p.port}"),
                      "yes" if up else "no",
                      uimsg.sanitize(",".join(shared)) if shared else "-"))
     widths = [max(len(r[i]) for r in rows) for i in range(4)]
-    for r in rows:
+    for i, r in enumerate(rows):
         print("  ".join(c.ljust(w) for c, w in zip(r[:4], widths, strict=True)) + "  " + r[4])
+        if i and (line := details_of.get(peers[i - 1].name)):
+            print("    " + line)
     return 0
 
 
@@ -299,11 +368,27 @@ def _forget_routes(store, peer: Peer) -> list[str]:
     return Routes(store).forget_peer(peer.name)
 
 
-def _use(store, server: str, peer: str) -> int:
+def _check_known(store, server: str) -> None:
     known = runner.shareable(store)  # the plugin must be installed here too: dock reads its port from it
     if server not in known:
         raise MeshError(f"'{uimsg.sanitize(server)}' is not an installed plugin with a server "
                         f"(known: {', '.join(sorted(known))}); the plugin has to be installed on both machines")
+
+
+def _use_auto(store, server: str) -> int:
+    _check_known(store, server)
+    if not Peers(store).list():
+        raise MeshError("no machines paired (see 'dock mesh peers'): pair one first, then run this again")
+    AutoRoutes(store).set(server)
+    print(f"{server} now runs on the best online peer, picked on every run (idle first, then GPU, then free "
+          "memory); each plugin asks once per peer before it uses it, and a run fails (it never falls back to "
+          "this machine) when no peer can run it")
+    print(f"back to this machine: dock mesh use {server} --local")
+    return 0
+
+
+def _use(store, server: str, peer: str) -> int:
+    _check_known(store, server)
     paired = Peers(store).get(peer)
     if paired is None:
         raise MeshError(f"no peer called '{uimsg.sanitize(peer)}' (see 'dock mesh peers')")
@@ -316,17 +401,27 @@ def _use(store, server: str, peer: str) -> int:
 
 def _unuse(store, server: str) -> int:
     peer = Routes(store).unset(server)
-    if peer is None:
+    was_auto = AutoRoutes(store).unset(server)
+    if peer is None and not was_auto:
         print(f"{uimsg.sanitize(server)} had no route; it runs on this machine")
+    elif peer is None:
+        print(f"{uimsg.sanitize(server)} runs here again (it was routed automatically)")
     else:
         print(f"{uimsg.sanitize(server)} runs here again (it was on {uimsg.sanitize(peer)})")
     return 0
 
 
+AUTO_IGNORED = " (auto route ignored while a fixed one is set)"
+
+
 def _routes(store) -> int:
-    routes = Routes(store).all()
+    fixed = Routes(store).all()
+    auto = AutoRoutes(store).all()
+    # the same priority as routed(): a fixed route wins; an auto entry beside it (an older dock set it) is only noted
+    routes = {**dict.fromkeys(auto, "auto"), **{s: p + AUTO_IGNORED if s in auto else p for s, p in fixed.items()}}
     if not routes:
-        print("no routes: every server runs on this machine; to use a peer's: dock mesh use <server> <peer>")
+        print("no routes: every server runs on this machine; to use a peer's: dock mesh use <server> <peer>, "
+              "or the best one on every run: dock mesh use <server> --auto")
         return 0
     rows = [("SERVER", "PEER"), *((uimsg.sanitize(s), uimsg.sanitize(p)) for s, p in sorted(routes.items()))]
     width = max(len(r[0]) for r in rows)

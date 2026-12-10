@@ -31,7 +31,9 @@ def _found(name="alpha", addresses=("10.0.0.5",), port=7900, **props):
 def test_announce_registers_the_service_with_proto_fp_and_role_and_the_closer_withdraws_it():
     # bug: a missing TXT key leaves browsers unable to tell hosts from joiners; a closer that skips unregister leaves a ghost
     backend = FakeBackend()
-    close = discovery.announce("alpha", 7900, "pairing", "SHA256:abc", factory=lambda: backend, addresses=["10.0.0.5"])
+    close = discovery.announce(
+        "alpha", 7900, "pairing", "SHA256:abc", factory=lambda: backend, addresses=["10.0.0.5"]
+    )
     name, addresses, port, props = backend.registered[0]
     assert (name, addresses, port) == ("alpha", ["10.0.0.5"], 7900)
     assert props == {"proto": str(MESH_PROTO), "fp": "SHA256:abc", "role": "pairing"}
@@ -42,16 +44,22 @@ def test_announce_registers_the_service_with_proto_fp_and_role_and_the_closer_wi
 
 def test_browse_returns_name_address_port_fingerprint_and_role():
     # bug: tuple fields in the wrong order feed the wrong address to the pairing
-    backend = FakeBackend([_found(), _found("beta", ("fe80::1", "10.0.0.6"), 7901, role="serving", fp="SHA256:def")])
+    backend = FakeBackend(
+        [_found(), _found("beta", ("fe80::1", "10.0.0.6"), 7901, role="serving", fp="SHA256:def")]
+    )
     got = discovery.browse(0.5, factory=lambda: backend)
-    assert got == [("alpha", "10.0.0.5", 7900, "SHA256:abc", "pairing"),
-                   ("beta", "10.0.0.6", 7901, "SHA256:def", "serving")]
+    assert got == [
+        ("alpha", "10.0.0.5", 7900, "SHA256:abc", "pairing"),
+        ("beta", "10.0.0.6", 7901, "SHA256:def", "serving"),
+    ]
     assert ("browse", 0.5) in backend.events and backend.events[-1] == ("close",)
 
 
 def test_browse_skips_entries_it_cannot_use():
     # bug: one malformed announcement from a stranger crashes `dock mesh join`
-    backend = FakeBackend([_found(fp=""), _found(role=""), _found(addresses=()), _found(port=0), _found("good")])
+    backend = FakeBackend(
+        [_found(fp=""), _found(role=""), _found(addresses=()), _found(port=0), _found("good")]
+    )
     assert [f[0] for f in discovery.browse(factory=lambda: backend)] == ["good"]
 
 

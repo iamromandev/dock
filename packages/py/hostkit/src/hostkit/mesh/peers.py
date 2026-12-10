@@ -21,15 +21,23 @@ class Peer:
     port: int
     proto: int
     added: float = dataclasses.field(default_factory=time.time)
-    cert_pem: str = ""  # the peer's cert, so the gateway can accept its client cert; the pin is still the fingerprint
+    cert_pem: str = (
+        ""  # the peer's cert, so the gateway can accept its client cert; the pin is still the fingerprint
+    )
 
 
 _FIELDS = {f.name for f in dataclasses.fields(Peer)}
 
 
 def check_name(name: object) -> str:
-    if not isinstance(name, str) or not name or len(name) > MAX_NAME or not name.isprintable() or name != name.strip():
-        shown = uimsg.sanitize(str(name))[:MAX_NAME + 1]  # what a remote machine sent is not trusted text
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > MAX_NAME
+        or not name.isprintable()
+        or name != name.strip()
+    ):
+        shown = uimsg.sanitize(str(name))[: MAX_NAME + 1]  # what a remote machine sent is not trusted text
         raise MeshError(f"'{shown}' is not a usable machine name (1-{MAX_NAME} printable characters)")
     return name
 
@@ -68,7 +76,9 @@ class Peers:
             if any(p.name == peer.name for p in peers):
                 raise MeshError(f"a peer called '{peer.name}' already exists")
             if any(p.fingerprint == peer.fingerprint for p in peers):
-                raise MeshError(f"this machine is already paired (as '{next(p.name for p in peers if p.fingerprint == peer.fingerprint)}')")
+                raise MeshError(
+                    f"this machine is already paired (as '{next(p.name for p in peers if p.fingerprint == peer.fingerprint)}')"
+                )
             self._save([*peers, peer])
 
     def remove(self, name: str) -> Peer | None:

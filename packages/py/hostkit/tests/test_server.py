@@ -44,7 +44,7 @@ def group_empty(pgid: int) -> bool:
     """No process in the group (EPERM is what macOS says for a group of zombies only)."""
     try:
         os.killpg(pgid, 0)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError, PermissionError:
         return True
     return False
 
@@ -79,10 +79,12 @@ class ServerCase(unittest.TestCase):
             try:
                 for e in json.loads(reg.read_text()).values():
                     os.killpg(e["pgid"], signal.SIGKILL)
-            except (ValueError, OSError, KeyError):
+            except ValueError, OSError, KeyError:
                 pass
 
-    def folder(self, mode="ok", cmd="bin/py", args=None, timeout=30, port=None, pid=PID, version="0.1.0", env=()):
+    def folder(
+        self, mode="ok", cmd="bin/py", args=None, timeout=30, port=None, pid=PID, version="0.1.0", env=()
+    ):
         """A plugin folder whose [server] runs the fixture in `mode`."""
         src = self.tmp / "src" / pid
         (src / "bin").mkdir(parents=True, exist_ok=True)
@@ -92,7 +94,7 @@ class ServerCase(unittest.TestCase):
         args = args if args is not None else [str(SERVE), str(port or self.port), mode]
         (src / "plugin.toml").write_text(
             f'id = "{pid}"\nversion = "{version}"\napi_version = "2"\n\n[run]\ncontainer = {{ cmd = "x" }}\n\n'
-            f'[capabilities]\nenv = {toml_list(env)}\n\n'
+            f"[capabilities]\nenv = {toml_list(env)}\n\n"
             f'[[commands]]\nname = "go"\n\n[server]\ncmd = "{cmd}"\nargs = {toml_list(args)}\n'
             f"port = {port or self.port}\nstart_timeout = {timeout}\n"
         )
@@ -112,7 +114,9 @@ class ServerCase(unittest.TestCase):
 
         def spy(*a, **kw):
             proc = real(*a, **kw)
-            if os.path.basename(a[0][0]) != "ps":  # the identity check of a recorded server also goes through Popen
+            if (
+                os.path.basename(a[0][0]) != "ps"
+            ):  # the identity check of a recorded server also goes through Popen
                 procs.append(proc)
                 self.addCleanup(self.kill_group, proc)
             return proc
@@ -147,7 +151,9 @@ class Start(ServerCase):
         seen = []
         record = self.ensure(m, on_start=seen.append)
         (entry,) = server.running(self.store)
-        self.assertEqual((record, seen), (entry, [entry]))  # what it returns is the record that identifies the server
+        self.assertEqual(
+            (record, seen), (entry, [entry])
+        )  # what it returns is the record that identifies the server
         self.assertEqual(server.identity(record), (PID, entry["pid"], entry["lstart"]))
         self.assertTrue(server.healthy(self.port, "/health"))
         log = self.store.logs_dir / f"{PID}-server.log"
@@ -219,7 +225,9 @@ class Failures(ServerCase):
         seen = []
         with self.assertRaises(KeyboardInterrupt):
             self.ensure(m, cancelled=lambda: True, on_start=seen.append)
-        self.assertEqual([r["pid"] for r in seen], [procs[0].pid])  # the owner heard of it before the wait was cut
+        self.assertEqual(
+            [r["pid"] for r in seen], [procs[0].pid]
+        )  # the owner heard of it before the wait was cut
         self.assertTrue(dead(procs[0].pid))
         self.assertEqual(server.running(self.store), [])
 
@@ -230,15 +238,19 @@ class Failures(ServerCase):
         with self.assertRaises(server.ServerError) as cm:
             self.ensure(m)
         log = self.store.logs_dir / f"{PID}-server.log"
-        self.assertEqual(str(cm.exception),
-                         f"dock: port {self.port} is in use but the radio server does not answer; see {log}")
+        self.assertEqual(
+            str(cm.exception),
+            f"dock: port {self.port} is in use but the radio server does not answer; see {log}",
+        )
 
     def test_cmd_not_found(self):
         # bug: a raw FileNotFoundError reaches the user
         m = self.plugin(cmd="no-such-program-dock")
         with self.assertRaises(server.ServerError) as cm:
             self.ensure(m)
-        self.assertEqual(str(cm.exception), "dock: cannot start the radio server: no-such-program-dock not found")
+        self.assertEqual(
+            str(cm.exception), "dock: cannot start the radio server: no-such-program-dock not found"
+        )
 
 
 class Healthy(ServerCase):
@@ -262,7 +274,9 @@ class Registry(ServerCase):
         # bug: stop leaves the process or the record behind, or claims to stop an id it never started
         self.ensure(self.plugin())
         (entry,) = server.running(self.store)
-        self.assertEqual((entry["port"], set(entry)), (self.port, {"id", "pid", "pgid", "port", "started", "lstart"}))
+        self.assertEqual(
+            (entry["port"], set(entry)), (self.port, {"id", "pid", "pgid", "port", "started", "lstart"})
+        )
         self.assertEqual(entry["id"], PID)
         self.assertEqual(oct((self.store.home / "servers.json").stat().st_mode & 0o777), "0o600")
         self.assertTrue(server.stop(self.store, PID))
@@ -290,7 +304,9 @@ class Group(ServerCase):
         m = self.plugin(mode="stubborn")
         self.ensure(m)
         (entry,) = server.running(self.store)
-        child = int(re.search(r"child=(\d+)", (self.store.logs_dir / f"{PID}-server.log").read_text()).group(1))
+        child = int(
+            re.search(r"child=(\d+)", (self.store.logs_dir / f"{PID}-server.log").read_text()).group(1)
+        )
         self.assertTrue(server.stop(self.store, PID, grace=0.5))
         self.assertTrue(group_empty(entry["pgid"]))
         end = time.monotonic() + 5
@@ -300,7 +316,10 @@ class Group(ServerCase):
 
     def test_a_record_failure_leaves_no_process_and_says_so(self):
         # bug: a failure between Popen and the try leaks the server
-        for exc, expected in ((OSError("disk full"), server.ServerError), (KeyboardInterrupt(), KeyboardInterrupt)):
+        for exc, expected in (
+            (OSError("disk full"), server.ServerError),
+            (KeyboardInterrupt(), KeyboardInterrupt),
+        ):
             with self.subTest(type(exc).__name__):
                 procs = self.spy_popen()
                 m = self.plugin()
@@ -323,19 +342,29 @@ class Group(ServerCase):
         # bug: a reused pid or pgid gets SIGTERM from `dock` because the number matches
         other = subprocess.Popen(["sleep", "30"], start_new_session=True)
         self.addCleanup(self.kill_group, other)
-        good = {"pid": other.pid, "pgid": other.pid, "port": 1, "started": 0, "lstart": server._fingerprint(other.pid)}
+        good = {
+            "pid": other.pid,
+            "pgid": other.pid,
+            "port": 1,
+            "started": 0,
+            "lstart": server._fingerprint(other.pid),
+        }
         reg = self.store.home / "servers.json"
-        for name, entry in (("fingerprint", {**good, "lstart": "Mon Jan  1 00:00:00 2001"}),
-                            ("no fingerprint", {k: v for k, v in good.items() if k != "lstart"}),
-                            ("pgid", {**good, "pgid": other.pid + 7}),
-                            ("pgid 1", {**good, "pgid": 1})):
+        for name, entry in (
+            ("fingerprint", {**good, "lstart": "Mon Jan  1 00:00:00 2001"}),
+            ("no fingerprint", {k: v for k, v in good.items() if k != "lstart"}),
+            ("pgid", {**good, "pgid": other.pid + 7}),
+            ("pgid 1", {**good, "pgid": 1}),
+        ):
             with self.subTest(name), mock.patch.object(server.os, "killpg") as killpg:
                 reg.write_text(json.dumps({PID: entry}))
                 self.assertFalse(server.stop(self.store, PID))
                 self.assertEqual(server.running(self.store), [])
                 killpg.assert_not_called()
         reg.write_text(json.dumps({PID: good}))
-        self.assertEqual([e["id"] for e in server.running(self.store)], [PID])  # the same record, matching: alive
+        self.assertEqual(
+            [e["id"] for e in server.running(self.store)], [PID]
+        )  # the same record, matching: alive
         self.assertIsNone(other.poll())
 
 
@@ -358,17 +387,23 @@ class Concurrency(ServerCase):
         for p in procs:
             self.addCleanup(self.kill_group, p)
         stop_reading = threading.Event()
-        reader = threading.Thread(target=lambda: [server.running(self.store) for _ in iter(stop_reading.is_set, True)])
+        reader = threading.Thread(
+            target=lambda: [server.running(self.store) for _ in iter(stop_reading.is_set, True)]
+        )
         reader.start()
-        threads = [threading.Thread(target=server._record, args=(self.store, f"dev.t.p{i}", p, 2000 + i))
-                   for i, p in enumerate(procs)]
+        threads = [
+            threading.Thread(target=server._record, args=(self.store, f"dev.t.p{i}", p, 2000 + i))
+            for i, p in enumerate(procs)
+        ]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         stop_reading.set()
         reader.join(30)
-        self.assertEqual(sorted(e["id"] for e in server.running(self.store)), [f"dev.t.p{i}" for i in range(6)])
+        self.assertEqual(
+            sorted(e["id"] for e in server.running(self.store)), [f"dev.t.p{i}" for i in range(6)]
+        )
 
     def test_reading_never_writes(self):
         # bug: a plain read rewrites the file outside the lock
@@ -383,14 +418,23 @@ class Environment(ServerCase):
     def test_the_server_gets_an_allowlist_and_its_port(self):
         # bug: every secret in dock's environment reaches a host program
         m = self.plugin(env=["DOCK_PLUGIN_ONLY", "NOT_DOCK"])
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "LC_ALL": "C", "SECRET_TOKEN": "x",
-               "DOCK_PLUGIN_ONLY": "1", "DOCK_OTHER": "2", "NOT_DOCK": "3"}
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.tmp),
+            "LC_ALL": "C",
+            "SECRET_TOKEN": "x",
+            "DOCK_PLUGIN_ONLY": "1",
+            "DOCK_OTHER": "2",
+            "NOT_DOCK": "3",
+        }
         with mock.patch.dict(os.environ, env, clear=True):
             self.ensure(m)
         line = (self.store.logs_dir / f"{PID}-server.log").read_text()
         seen = json.loads(re.search(r"env=(\{.*\})", line).group(1))
-        self.assertEqual({k: seen.get(k) for k in env if k in seen},
-                         {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "LC_ALL": "C", "DOCK_PLUGIN_ONLY": "1"})
+        self.assertEqual(
+            {k: seen.get(k) for k in env if k in seen},
+            {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "LC_ALL": "C", "DOCK_PLUGIN_ONLY": "1"},
+        )
         self.assertEqual(seen["DOCK_SERVER_PORT"], str(self.port))
         for name in ("SECRET_TOKEN", "DOCK_OTHER", "NOT_DOCK"):
             self.assertNotIn(name, seen)
@@ -400,7 +444,10 @@ class Hardening(ServerCase):
     def test_a_relative_which_result_is_not_found(self):
         # bug: a relative PATH entry makes dock run something under the current folder
         m = self.plugin(cmd="dockpy")
-        with mock.patch.object(server.shutil, "which", return_value="rel/dockpy"), self.assertRaises(server.ServerError) as cm:
+        with (
+            mock.patch.object(server.shutil, "which", return_value="rel/dockpy"),
+            self.assertRaises(server.ServerError) as cm,
+        ):
             self.ensure(m)
         self.assertIn("dockpy not found", str(cm.exception))
 
@@ -434,7 +481,10 @@ class Grant(ServerCase):
         (line,) = [g for g in approve.added(base, None) if g.startswith("host:server")]
         self.assertEqual(line, "host:server (bin/py a 'b c' on port 2001)")
         self.assertEqual(approve.added(base, base), [])
-        for name, kw in (("args", {"args": ["a", "x"], "port": 2001}), ("port", {"args": ["a", "b c"], "port": 2002})):
+        for name, kw in (
+            ("args", {"args": ["a", "x"], "port": 2001}),
+            ("port", {"args": ["a", "b c"], "port": 2002}),
+        ):
             with self.subTest(name):
                 new = self.plugin(pid=f"dev.t.g{name}", **kw)
                 self.assertEqual(len(approve.added(new, base)), 1)
@@ -476,8 +526,11 @@ class Listing(ServerCase):
         (line,) = server.list_lines(self.store, now=entry["started"] + 192)
         self.assertEqual(line.split(), [PID, str(self.port), str(entry["pid"]), "3m12s", "ok"])
         other = free_port()
-        mute = subprocess.Popen([sys.executable, str(SERVE), str(other), "never"], stdout=subprocess.DEVNULL,
-                                start_new_session=True)  # recorded as dock's, but it answers 404
+        mute = subprocess.Popen(
+            [sys.executable, str(SERVE), str(other), "never"],
+            stdout=subprocess.DEVNULL,
+            start_new_session=True,
+        )  # recorded as dock's, but it answers 404
         self.addCleanup(self.kill_group, mute)
         server._record(self.store, "dev.t.mute", mute, other)
         end = time.monotonic() + 10
@@ -490,8 +543,10 @@ class Listing(ServerCase):
 
     def test_uptime_is_seconds_minutes_or_hours(self):
         # bug: a unit is dropped or a minute shows as 60s
-        self.assertEqual([server.uptime(s) for s in (0, 59, 60, 192, 3600, 3725)],
-                         ["0s", "59s", "1m00s", "3m12s", "1h00m", "1h02m"])
+        self.assertEqual(
+            [server.uptime(s) for s in (0, 59, 60, 192, 3600, 3725)],
+            ["0s", "59s", "1m00s", "3m12s", "1h00m", "1h02m"],
+        )
 
     def test_stop_many_stops_only_the_ids_given(self):
         # bug: stopping the shell's servers also stops one an earlier dock run started
@@ -504,7 +559,9 @@ class Listing(ServerCase):
         self.assertFalse(dead(pids[PID]))
         self.assertEqual(len(server.running(self.store)), 2)
         right = {PID: next((e["pid"], e["lstart"]) for e in server.running(self.store) if e["id"] == PID)}
-        self.assertEqual(server.stop_many(self.store, [PID, "dev.t.unknown"], grace=1.0, expected=right), [PID])
+        self.assertEqual(
+            server.stop_many(self.store, [PID, "dev.t.unknown"], grace=1.0, expected=right), [PID]
+        )
         self.assertTrue(dead(pids[PID]))
         self.assertEqual([e["id"] for e in server.running(self.store)], ["dev.t.theirs"])
         self.assertFalse(dead(pids["dev.t.theirs"]))
@@ -521,7 +578,9 @@ class Listing(ServerCase):
         worker.start()
         time.sleep(0.4)
         t_list = time.monotonic()
-        self.assertEqual(server.running(self.store), [])  # the records went first; the lock is free while they wait
+        self.assertEqual(
+            server.running(self.store), []
+        )  # the records went first; the lock is free while they wait
         self.assertLess(time.monotonic() - t_list, 0.3)
         worker.join(10)
         self.assertLess(time.monotonic() - t, 2.6)  # grace and a little, not 3 x grace

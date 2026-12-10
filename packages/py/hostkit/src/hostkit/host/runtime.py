@@ -14,7 +14,7 @@ from hostkit import isolation
 from hostkit.host.errors import HostError
 from hostkit.manifest import ManifestError
 
-LABEL = "dev.dock.host"            # value: the app's name
+LABEL = "dev.dock.host"  # value: the app's name
 LABEL_FOLDER = "dev.dock.host.folder"
 LABEL_PORT = "dev.dock.host.port"
 PREFIX = "dock-host-"
@@ -51,7 +51,9 @@ class SubprocessRunner:
 
     def run(self, args: list[str]) -> Result:
         try:
-            r = subprocess.run([self.path, *args], capture_output=True, text=True, timeout=CALL_TIMEOUT, check=False)
+            r = subprocess.run(
+                [self.path, *args], capture_output=True, text=True, timeout=CALL_TIMEOUT, check=False
+            )
         except (OSError, subprocess.TimeoutExpired) as e:
             raise HostError(f"container runtime '{self.path}' failed: {e}") from e
         return Result(r.returncode, r.stdout + r.stderr)
@@ -73,17 +75,39 @@ def container_name(name: str) -> str:
     return f"{PREFIX}{name}"
 
 
-def run_argv(name: str, folder: Path, port: int, tag: str, env: Mapping[str, str], container_port: int = 8000,
-             user: str | None = USER, command: list[str] | None = None) -> list[str]:
+def run_argv(
+    name: str,
+    folder: Path,
+    port: int,
+    tag: str,
+    env: Mapping[str, str],
+    container_port: int = 8000,
+    user: str | None = USER,
+    command: list[str] | None = None,
+) -> list[str]:
     """`run` arguments (without the runtime): detached, published on loopback only, no capabilities, read-only
     filesystem, no restart policy, and only the env values given. `user` None keeps the image's USER."""
     return [
-        "run", "-d", "--name", container_name(name),
-        "--label", f"{LABEL}={name}", "--label", f"{LABEL_FOLDER}={folder}", "--label", f"{LABEL_PORT}={port}",
-        "-p", f"127.0.0.1:{port}:{container_port}",
+        "run",
+        "-d",
+        "--name",
+        container_name(name),
+        "--label",
+        f"{LABEL}={name}",
+        "--label",
+        f"{LABEL_FOLDER}={folder}",
+        "--label",
+        f"{LABEL_PORT}={port}",
+        "-p",
+        f"127.0.0.1:{port}:{container_port}",
         *(["--user", user] if user else []),
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
         *[x for k, v in env.items() for x in ("-e", f"{k}={v}")],
         tag,
         *(command or []),

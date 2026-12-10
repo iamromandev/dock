@@ -24,7 +24,9 @@ SNI = "dock-mesh"  # the name is never checked; the pin is
 
 
 def _base(purpose: ssl.Purpose, identity: ident.Identity) -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if purpose == ssl.Purpose.CLIENT_AUTH else ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(
+        ssl.PROTOCOL_TLS_SERVER if purpose == ssl.Purpose.CLIENT_AUTH else ssl.PROTOCOL_TLS_CLIENT
+    )
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(identity.cert_path, identity.key_path)
     return ctx
@@ -112,5 +114,5 @@ def probe(identity: ident.Identity, address: str, port: int, expected: str, time
                 except TimeoutError:
                     pass  # an accepting server that waits for us to speak
             return True
-    except (MeshError, OSError):  # ssl.SSLError is an OSError
+    except MeshError, OSError:  # ssl.SSLError is an OSError
         return False

@@ -10,7 +10,9 @@ from hostkit.notice import default_notice
 
 ORDER = ("network", "fs:write:cwd", "fs:read:in")
 
-Grant = tuple[str, str]  # ("perm", permission) or ("env", NAME): tagged, so one kind never stands in for the other
+Grant = tuple[
+    str, str
+]  # ("perm", permission) or ("env", NAME): tagged, so one kind never stands in for the other
 
 
 def _tagged(m: Manifest) -> list[Grant]:
@@ -30,7 +32,7 @@ def _folder(path) -> str:
     home = os.path.expanduser("~").rstrip(os.sep)
     text = str(path)
     if home and (text == home or text.startswith(home + os.sep)):  # a home of "/" or "" would hide every path
-        text = "~" + text[len(home):]
+        text = "~" + text[len(home) :]
     return text if text.isprintable() else text.encode("unicode_escape").decode("ascii")
 
 
@@ -39,8 +41,9 @@ def _show(grant: Grant, dirs=None, writes: bool = False) -> str:
 
     `writes` says the plugin also has fs:write:cwd: its in folder is then mounted read-write when it is the out folder."""
     kind, value = grant
-    if (grant == ("perm", "fs:write:cwd") and dirs is not None
-            and dirs.out_source != "current folder"):  # name the folder only when --out / [paths] moved it
+    if (
+        grant == ("perm", "fs:write:cwd") and dirs is not None and dirs.out_source != "current folder"
+    ):  # name the folder only when --out / [paths] moved it
         return f"{value} → {_folder(dirs.out_dir)}"
     if grant == ("perm", "fs:read:in") and dirs is not None:
         folder = dirs.in_dir if dirs.in_dir is not None else dirs.out_dir
@@ -98,15 +101,20 @@ def server_line(m: Manifest) -> str:
 
 
 class Approver:
-    def __init__(self, yes: bool, interactive: bool, ask: Callable[[str], str | None],
-                 notice: Callable[[str], None] | None = None):
+    def __init__(
+        self,
+        yes: bool,
+        interactive: bool,
+        ask: Callable[[str], str | None],
+        notice: Callable[[str], None] | None = None,
+    ):
         self.yes = yes
         self.interactive = interactive  # whether there is a terminal to ask on: the caller decides
         self.ask = ask
         self.notice = notice or default_notice
 
     def decide(self, line: str, question: str) -> str:
-        """"yes", "no" (declined) or "refused" (no terminal to ask on). Ctrl-C propagates."""
+        """ "yes", "no" (declined) or "refused" (no terminal to ask on). Ctrl-C propagates."""
         if self.yes:
             self.notice(line)
             return "yes"
@@ -123,24 +131,29 @@ class Approver:
         """Whether the user allows the plugin's [server]. --yes never does: it takes a terminal and a typed yes."""
         line = server_line(m)
         if not self.interactive:
-            self.notice(f"dock: {m.id} is installed without {line}; rerun interactively to approve host:server")
+            self.notice(
+                f"dock: {m.id} is installed without {line}; rerun interactively to approve host:server"
+            )
             return False
         answer = self.ask(f"Allow {line}? [y/N] ")
         return answer is not None and answer.strip().lower() in ("y", "yes")
 
     def route(self, plugin_id: str, server: str, peer: str) -> str:
-        """"yes", "no" or "refused" (no terminal) for a plugin using a server on a paired machine. Like `server`,
+        """ "yes", "no" or "refused" (no terminal) for a plugin using a server on a paired machine. Like `server`,
         --yes never allows it: it takes a terminal and a typed yes."""
         if not self.interactive:
             return "refused"
-        answer = self.ask(f"Allow {plugin_id} to use the {server} server on {peer}? This covers only that server. While a "
-                          "routed run is active, local processes and containers with network access can reach that "
-                          "peer server through a local port. [y/N] ")
+        answer = self.ask(
+            f"Allow {plugin_id} to use the {server} server on {peer}? This covers only that server. While a "
+            "routed run is active, local processes and containers with network access can reach that "
+            "peer server through a local port. [y/N] "
+        )
         return "yes" if answer is not None and answer.strip().lower() in ("y", "yes") else "no"
 
     def host_build(self, folder: str) -> str:
-        """"yes", "no" or "refused" (no terminal and no --yes) for the first build of a folder by `dock host`.
+        """ "yes", "no" or "refused" (no terminal and no --yes) for the first build of a folder by `dock host`.
         Unlike a mesh route, --yes answers it."""
         return self.decide(
             f"building {folder} runs its dependency installs (and its Dockerfile) with network access",
-            f"Build and host {folder}? Its dependency installs (and its Dockerfile) run with network access. [y/N] ")
+            f"Build and host {folder}? Its dependency installs (and its Dockerfile) run with network access. [y/N] ",
+        )

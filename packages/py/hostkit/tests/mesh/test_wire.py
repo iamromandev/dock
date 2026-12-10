@@ -27,13 +27,16 @@ def test_a_header_over_the_limit_is_refused_on_write(pair):
         wire.write_header(pair[0], {"x": "a" * wire.MAX_HEADER})
 
 
-@pytest.mark.parametrize("raw", [
-    struct.pack(">H", 5000) + b"x" * 10,   # announces more than the limit
-    struct.pack(">H", 0),                  # empty
-    struct.pack(">H", 3) + b"abc",         # not JSON
-    struct.pack(">H", 2) + b"[]",          # JSON but not an object
-    struct.pack(">H", 10) + b"{}",         # connection ends before the announced length
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        struct.pack(">H", 5000) + b"x" * 10,  # announces more than the limit
+        struct.pack(">H", 0),  # empty
+        struct.pack(">H", 3) + b"abc",  # not JSON
+        struct.pack(">H", 2) + b"[]",  # JSON but not an object
+        struct.pack(">H", 10) + b"{}",  # connection ends before the announced length
+    ],
+)
 def test_a_bad_frame_is_refused_on_read(pair, raw):
     # bug: trusting the length or the JSON type lets a stranger crash or stall the reader
     pair[0].sendall(raw)

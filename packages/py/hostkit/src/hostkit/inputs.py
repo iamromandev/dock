@@ -42,7 +42,9 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
     for item in raw:
         name = item.get("name") if isinstance(item, dict) else None
         if not isinstance(name, str) or not name:
-            raise ValueError(f"command '{command}': input '{name if name else '?'}': 'name' must be a non-empty string")
+            raise ValueError(
+                f"command '{command}': input '{name if name else '?'}': 'name' must be a non-empty string"
+            )
 
         def fail(reason: str) -> ValueError:
             return ValueError(f"command '{command}': input '{name}': {reason}")
@@ -70,8 +72,12 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
                 raise fail("bool inputs cannot be required")
         default = item.get("default")
         if "default" in item:
-            ok = {"list": False, "string": isinstance(default, str), "bool": isinstance(default, bool),
-                  "int": isinstance(default, int) and not isinstance(default, bool)}[typ]
+            ok = {
+                "list": False,
+                "string": isinstance(default, str),
+                "bool": isinstance(default, bool),
+                "int": isinstance(default, int) and not isinstance(default, bool),
+            }[typ]
             if not ok:
                 raise fail(f"default must be {typ}")
             if required:
@@ -89,7 +95,9 @@ def specs_from_toml(command: str, raw: list) -> list[InputSpec]:
                 raise fail("a list input cannot have a flag or short")
             list_name = name
         elif flag is None and list_name is not None:
-            raise ValueError(f"command '{command}': input '{list_name}': a list input must be the last positional")
+            raise ValueError(
+                f"command '{command}': input '{list_name}': a list input must be the last positional"
+            )
         for f in (flag, short):
             if f is not None:
                 if f in flags:
@@ -163,7 +171,7 @@ def parse_args(specs: list[InputSpec], args: list[str]) -> dict:
         for spec, v in zip(single, pos):
             values[spec.name] = _convert(spec, v)
         if len(pos) > len(single):
-            values[rest.name] = pos[len(single):]
+            values[rest.name] = pos[len(single) :]
     else:
         if len(pos) > len(positionals):
             raise UsageError(f"unexpected argument '{pos[len(positionals)]}'")

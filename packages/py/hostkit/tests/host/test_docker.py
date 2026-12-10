@@ -27,11 +27,15 @@ def _sweep() -> None:
     """Remove every container, image and volume the tests of this file made (their names start with dt-)."""
     r = dockenv.run_runtime("ps", "-a", "--filter", "name=dock-host-dt-", "--format", "{{.Names}}")
     for c in r.stdout.split():
-        vols = dockenv.run_runtime("inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", c).stdout.split()
+        vols = dockenv.run_runtime(
+            "inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", c
+        ).stdout.split()
         dockenv.run_runtime("rm", "-fv", c)
         for v in vols:
             dockenv.run_runtime("volume", "rm", "-f", v)
-    r = dockenv.run_runtime("image", "ls", "--filter", "reference=dock-host/dt-*", "--format", "{{.Repository}}:{{.Tag}}")
+    r = dockenv.run_runtime(
+        "image", "ls", "--filter", "reference=dock-host/dt-*", "--format", "{{.Repository}}:{{.Tag}}"
+    )
     for tag in r.stdout.split():
         dockenv.run_runtime("image", "rm", "-f", tag)
 
@@ -45,7 +49,14 @@ def sweep():
 
 def drop_images(name: str) -> None:
     """Remove every image of the app, whatever its tag."""
-    r = dockenv.run_runtime("image", "ls", "--filter", f"reference={build.repository(name)}", "--format", "{{.Repository}}:{{.Tag}}")
+    r = dockenv.run_runtime(
+        "image",
+        "ls",
+        "--filter",
+        f"reference={build.repository(name)}",
+        "--format",
+        "{{.Repository}}:{{.Tag}}",
+    )
     for tag in r.stdout.split():
         dockenv.run_runtime("image", "rm", "-f", tag)
 
@@ -125,12 +136,15 @@ def test_list_logs_and_stop(runner, flask_app, capfd):
         apps.stop(runner, name)
 
 
-def test_a_folder_dockerfile_is_built_and_answers_on_its_exposed_port_published_to_the_chosen_one(runner, tmp_path):
+def test_a_folder_dockerfile_is_built_and_answers_on_its_exposed_port_published_to_the_chosen_one(
+    runner, tmp_path
+):
     # bug: the folder's Dockerfile is replaced, the port 5000 is not mapped to --port, or USER nobody is overridden
     name = f"dt-df-{os.getpid()}"
     (tmp_path / "Dockerfile").write_text(
         "FROM python:3.15.2-slim\nUSER nobody\nEXPOSE 5000\n"
-        'CMD ["python", "-m", "http.server", "5000", "--bind", "0.0.0.0", "--directory", "/tmp"]\n')
+        'CMD ["python", "-m", "http.server", "5000", "--bind", "0.0.0.0", "--directory", "/tmp"]\n'
+    )
     try:
         said = []
         _, url = apps.start(runner, name, tmp_path, port=9001, wait=30, say=said.append)
@@ -145,7 +159,9 @@ def test_a_folder_dockerfile_is_built_and_answers_on_its_exposed_port_published_
 def test_the_second_start_uses_the_cached_image_and_rebuild_builds_again(runner, tmp_path):
     # bug: every start pays for a build, or --rebuild is ignored
     name = f"dt-cache-{os.getpid()}"
-    (tmp_path / "Dockerfile").write_text('FROM python:3.15.2-slim\nCMD ["python", "-m", "http.server", "8000"]\n')
+    (tmp_path / "Dockerfile").write_text(
+        'FROM python:3.15.2-slim\nCMD ["python", "-m", "http.server", "8000"]\n'
+    )
     try:
         first, second, third = [], [], []
         apps.start(runner, name, tmp_path, wait=30, say=first.append)
@@ -153,7 +169,7 @@ def test_the_second_start_uses_the_cached_image_and_rebuild_builds_again(runner,
         apps.start(runner, name, tmp_path, wait=30, replace=True, say=second.append)
         elapsed = time.monotonic() - t0
         print(f"cached start to running: {elapsed:.2f}s")
-        assert elapsed < 30   # only a sanity bound: a cached start skips the build, but a busy machine is slow
+        assert elapsed < 30  # only a sanity bound: a cached start skips the build, but a busy machine is slow
         assert "using cached image; --rebuild forces a build" in second
         assert "using cached image; --rebuild forces a build" not in first
         apps.start(runner, name, tmp_path, wait=30, replace=True, rebuild=True, say=third.append)
@@ -205,7 +221,8 @@ def test_a_crashed_app_is_listed_as_exited_n_and_is_not_restarted(runner, tmp_pa
     # bug: a crash shows as running, or a restart policy brings it back
     name = f"dt-crash-{os.getpid()}"
     (tmp_path / "Dockerfile").write_text(
-        'FROM python:3.15.2-slim\nCMD ["python", "-c", "import time; time.sleep(3); raise SystemExit(3)"]\n')
+        'FROM python:3.15.2-slim\nCMD ["python", "-c", "import time; time.sleep(3); raise SystemExit(3)"]\n'
+    )
     try:
         apps.start(runner, name, tmp_path, wait=1)
         deadline = time.monotonic() + 20
@@ -221,7 +238,9 @@ def test_a_crashed_app_is_listed_as_exited_n_and_is_not_restarted(runner, tmp_pa
         drop_images(name)
 
 
-def test_a_declined_replace_keeps_the_old_app_and_a_root_dockerfile_is_refused_unless_allowed(runner, tmp_path):
+def test_a_declined_replace_keeps_the_old_app_and_a_root_dockerfile_is_refused_unless_allowed(
+    runner, tmp_path
+):
     # bug: --replace kills the running app before consent; USER root runs silently; VOLUME is left behind on stop
     name = f"dt-order-{os.getpid()}"
     (tmp_path / "Dockerfile").write_text(SERVER)
@@ -235,7 +254,9 @@ def test_a_declined_replace_keeps_the_old_app_and_a_root_dockerfile_is_refused_u
         with pytest.raises(HostError, match="declined"):
             apps.start(runner, name, tmp_path, wait=30, replace=True, confirm=decline)
         assert "Directory listing" in get(url)
-        (tmp_path / "Dockerfile").write_text(SERVER.replace("FROM python:3.15.2-slim", "FROM python:3.15.2-slim\nUSER root\nVOLUME /data"))
+        (tmp_path / "Dockerfile").write_text(
+            SERVER.replace("FROM python:3.15.2-slim", "FROM python:3.15.2-slim\nUSER root\nVOLUME /data")
+        )
         with pytest.raises(HostError, match="--allow-root"):
             apps.start(runner, name, tmp_path, wait=30, replace=True)
         assert "Directory listing" in get(url)
@@ -243,7 +264,9 @@ def test_a_declined_replace_keeps_the_old_app_and_a_root_dockerfile_is_refused_u
         apps.start(runner, name, tmp_path, wait=30, replace=True, allow_root=True, say=said.append)
         assert dockenv.run_runtime("exec", f"dock-host-{name}", "id", "-u").stdout.strip() == "0"
         assert any("/data" in x for x in said)
-        volumes = dockenv.run_runtime("inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", f"dock-host-{name}").stdout.split()
+        volumes = dockenv.run_runtime(
+            "inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", f"dock-host-{name}"
+        ).stdout.split()
         apps.stop(runner, name)
         assert all(dockenv.run_runtime("volume", "inspect", v).returncode != 0 for v in volumes) and volumes
     finally:
