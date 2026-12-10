@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import dockenv
 from hostkit import process, server
 from hostkit.lifecycle import Session
+from hostkit.mesh import pull
 from hostkit.store import Store
 
 
@@ -192,7 +193,7 @@ class InvokeInputs(unittest.TestCase):
         record = {"id": "p", "pid": 42, "lstart": "Mon Jan  1 00:00:00 2026"}
 
         def started(
-            store, m, notice, cancelled, on_start=None
+            store, m, notice, cancelled, on_start=None, prefetch=None
         ):  # ensure tells the session the moment it is recorded
             on_start(record)
             return record
@@ -223,10 +224,18 @@ class InvokeInputs(unittest.TestCase):
         # bug: a plugin starts before the servers it calls, or they start in the wrong order
         d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
         session, manifest = self.with_deps({"d1": d1, "d2": d2})
-        with mock.patch.object(server, "ensure") as ensure:
+        with mock.patch.object(server, "ensure") as ensure, mock.patch.object(pull, "prefetch") as prefetch:
             result = session.invoke_inputs(manifest, "go", {})
+            # bug: a server start without the weight copy (a dependency's or the plugin's own)
+            for c in ensure.call_args_list:
+                c.kwargs["prefetch"](c.args[1])
         self.assertEqual(result, {"exit_code": 0})
         self.assertEqual([c.args[1] for c in ensure.call_args_list], [d1, d2, manifest])
+        self.assertEqual([c.args[1] for c in prefetch.call_args_list], [d1, d2, manifest])
+        for c in prefetch.call_args_list:
+            self.assertIs(c.args[0], session.store)
+            self.assertEqual(c.args[3](), session.store.weights_timeout())
+            self.assertIs(c.kwargs["cancelled"](), session.cancelled)
 
     def test_missing_or_ungranted_dependency_is_exit_1_and_the_plugin_is_not_started(self):
         # bug: the plugin starts although a server it needs is not installed or not approved
@@ -314,7 +323,7 @@ class InvokeInputs(unittest.TestCase):
         session, manifest = self.with_deps({"d1": d1, "d2": d2})
         record = {"id": "d1", "pid": 7, "lstart": "Mon Jan  1 00:00:00 2026"}
 
-        def started(store, m, notice, cancelled, on_start=None):
+        def started(store, m, notice, cancelled, on_start=None, prefetch=None):
             if m is d1:
                 on_start(record)
 

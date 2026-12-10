@@ -29,6 +29,10 @@ ocr <file> [--format md|txt] [-o name]
 - 40 megapixels and 10,000 pixels per side per image (the server's limits). A cold server needs about 12 s to load the
   model, then about 30 s per page.
 
+## Weights from a paired machine
+
+The model files (about 6.7 GB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull ocr`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`.
+
 ## Security
 
 The Markdown the server returns is untrusted model output: it is only written to the file, never executed or rendered.

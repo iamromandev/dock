@@ -1,0 +1,149 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "_sparse_base_impl.py",
+   "size": 221755,
+   "git_sha1": "3291637638c1366b7b6cd20fd53b6efafcea8a65"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "config.json",
+   "size": 5525,
+   "git_sha1": "a1ea89c4c965d5c5bd5c77b21b928aa710aa7af6"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "configuration_deepseek_v2.py",
+   "size": 10720,
+   "git_sha1": "1c28cf39e8b821ec2623d3762f08ffd77050e8f8"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "conversation.py",
+   "size": 9253,
+   "git_sha1": "65c295e81cd804080ec238b31d1922f33e1f9405"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "dash_attention.py",
+   "size": 71465,
+   "git_sha1": "891d2ff7b5f9dc282cf702f34d7d2cfd69528011"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "deepencoder.py",
+   "size": 37939,
+   "git_sha1": "6b10ea1b896cffb8e6cfb4d799d4b11479d519b8"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "generation_config.json",
+   "size": 111,
+   "git_sha1": "6f7f9313195af78c979fc889accc234edb6e0d3c"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "model-00001-of-00002.safetensors",
+   "size": 4998430312,
+   "sha256": "4c40b740f209fd7682040d4ebf19409208acde5c401ccd2dde426d0f41542f18"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "model-00002-of-00002.safetensors",
+   "size": 1689875264,
+   "sha256": "9490b82fa47f89e5110eb5577f8ab1b6694c12121905dbc086ddb10207a4ba0c"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "model.safetensors.index.json",
+   "size": 254054,
+   "git_sha1": "bc164961600a572ed4ff5215eee526d9fe706774"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "modeling_deepseekv2.py",
+   "size": 25572,
+   "git_sha1": "6cf69a31cbfb09f8d9d54fba51af21ebffc695dc"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "modeling_unlimitedocr.py",
+   "size": 55724,
+   "git_sha1": "2a717b55c0509995978d0a1e78802a997c26660e"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "packing_patch.py",
+   "size": 8110,
+   "git_sha1": "f01b4bd31cffe43135a8b86d5436f04d3a69146b"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "sparse_gather_e2e_triton.py",
+   "size": 18058,
+   "git_sha1": "021575ce952bbded01bbfa99eb95641d271cad7d"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "sparse_gather_triton.py",
+   "size": 23860,
+   "git_sha1": "6621872e78cd318e4bb55aa70c1c8813973c78e7"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "special_tokens_map.json",
+   "size": 549,
+   "git_sha1": "ae2383ca05f494aa736e72e6a874332cd2f1c67e"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "tokenizer.json",
+   "size": 9980278,
+   "git_sha1": "d5909a7c1e63a78be90fe2bde6c8464e6e9e8540"
+  },
+  {
+   "kind": "hf",
+   "repo": "baidu/Unlimited-OCR-2",
+   "revision": "cb16b920ec2249c4b280f3aa67942e00b5099122",
+   "path": "tokenizer_config.json",
+   "size": 166632,
+   "git_sha1": "e97c1bb98fa1de585d85259b77e4785bf1c195a2"
+  }
+ ]
+}

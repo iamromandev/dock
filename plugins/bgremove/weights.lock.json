@@ -1,0 +1,37 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "kind": "hf",
+   "repo": "ZhengPeng7/BiRefNet_lite",
+   "revision": "aa62cd87eafb9cc43056d08ef3615a14628b831d",
+   "path": "BiRefNet_config.py",
+   "size": 298,
+   "git_sha1": "37c8ac58bec2f52dac34204978a7b61b69e3da76"
+  },
+  {
+   "kind": "hf",
+   "repo": "ZhengPeng7/BiRefNet_lite",
+   "revision": "aa62cd87eafb9cc43056d08ef3615a14628b831d",
+   "path": "birefnet.py",
+   "size": 92134,
+   "git_sha1": "fc9d83875236591d89dc9f5faf3951d3c55441e5"
+  },
+  {
+   "kind": "hf",
+   "repo": "ZhengPeng7/BiRefNet_lite",
+   "revision": "aa62cd87eafb9cc43056d08ef3615a14628b831d",
+   "path": "config.json",
+   "size": 410,
+   "git_sha1": "65faefc95631b8ab29e7134903fabd6a57bf7cb4"
+  },
+  {
+   "kind": "hf",
+   "repo": "ZhengPeng7/BiRefNet_lite",
+   "revision": "aa62cd87eafb9cc43056d08ef3615a14628b831d",
+   "path": "model.safetensors",
+   "size": 177634392,
+   "sha256": "4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815"
+  }
+ ]
+}

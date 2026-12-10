@@ -14,6 +14,7 @@ import pytest
 from hostkit.manifest import ManifestError
 from hostkit.mesh import runner, tlsctx, wire
 from hostkit.mesh.peers import Peer, Peers
+from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import MeshError
 
 
@@ -41,6 +42,11 @@ def test_serve_refuses_empty_unknown_and_server_less_names(store, servers):
     with pytest.raises(MeshError):
         runner.serve(fake, servers)
     assert runner.status(store) is None
+    if (
+        not servers
+    ):  # ... except with no name at all while weight sharing is on (the gateway then only shares weights)
+        ShareSettings(store).set_weights(True)
+        assert runner.validate(fake, []) == {}
 
 
 def test_shareable_names_are_llm_and_the_last_part_of_a_plugin_id(store):

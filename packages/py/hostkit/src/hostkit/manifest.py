@@ -3,6 +3,8 @@ without running any plugin code."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import shlex
 import tomllib
@@ -162,6 +164,232 @@ def _server_spec(path: Path, root: Path, spec) -> ServerSpec:
     return ServerSpec(cmd, tuple(args), port, health, timeout)
 
 
+_WEIGHTS_KEYS = ("hf", "roots", "files")
+_HF_REPO = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+")
+_ROOT_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+LOCK_NAME = "weights.lock.json"
+MAX_WEIGHT_SIZE = 2**40
+
+
+@dataclass(frozen=True)
+class HfRepo:
+    repo: str
+    revision: str
+    include: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Root:
+    name: str
+    env: str | None
+    default: str
+
+
+@dataclass(frozen=True)
+class WeightFile:
+    root: str
+    path: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class LockEntry:
+    kind: str  # "hf" or "file"
+    repo_or_root: str
+    revision: str | None
+    path: str
+    size: int
+    sha256: str | None = None
+    git_sha1: str | None = None
+
+
+@dataclass(frozen=True)
+class WeightsSpec:
+    """[weights]: the model files a plugin's server needs, and the lock that lists every one with its hash."""
+
+    hf: tuple[HfRepo, ...]
+    roots: tuple[Root, ...]
+    files: tuple[WeightFile, ...]
+    lock: tuple[LockEntry, ...] = ()
+    lock_digest: str = ""
+
+
+def _weights_path(where: str, path) -> str:
+    if (
+        not isinstance(path, str)
+        or not path
+        or path.startswith("/")
+        or "\\" in path
+        or ".." in path.split("/")
+        or "" in path.split("/")
+        or "." in path.split("/")
+        or "\0" in path
+    ):
+        raise ManifestError(f"{where} 'path' must be a relative path without '..' or backslashes: {path!r}")
+    return path
+
+
+def _hex(where: str, name: str, value, pattern: re.Pattern, digits: int) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ManifestError(f"{where} '{name}' must be {digits} lowercase hex characters")
+    return value
+
+
+def _weights_table(path: Path, table, env: list[str]) -> WeightsSpec:
+    """[weights] without its lock; `env` is [capabilities].env."""
+    where = f"{path}: [weights]"
+    if not isinstance(table, dict):
+        raise ManifestError(f"{where} must be a table")
+    for key in table:
+        if key not in _WEIGHTS_KEYS:
+            raise ManifestError(f"{where} {key!r}: unknown key (known: {', '.join(_WEIGHTS_KEYS)})")
+    hf, roots, files = [], [], []
+    for key in ("hf", "files"):
+        if not isinstance(table.get(key, []), list):
+            raise ManifestError(f"{where} '{key}' must be a list")
+    for i, item in enumerate(table.get("hf", [])):
+        w = f"{where} hf[{i}]"
+        if not isinstance(item, dict):
+            raise ManifestError(f"{w} must be a table")
+        for key in item:
+            if key not in ("repo", "revision", "include"):
+                raise ManifestError(f"{w} {key!r}: unknown key (known: repo, revision, include)")
+        repo = item.get("repo")
+        if not isinstance(repo, str) or not _HF_REPO.fullmatch(repo):
+            raise ManifestError(f"{w} 'repo' must look like org/name: {repo!r}")
+        revision = _hex(w, "revision", item.get("revision"), _HEX40, 40)
+        include = item.get("include", [])
+        if not isinstance(include, list) or not all(isinstance(p, str) and p for p in include):
+            raise ManifestError(f"{w} 'include' must be a list of non-empty strings")
+        for other in hf:
+            if other.repo == repo:
+                same = "repeats" if other.revision == revision else "declares two revisions of"
+                raise ManifestError(f"{w} {same} {repo} (hf[{hf.index(other)}]); one revision per repo")
+        hf.append(HfRepo(repo, revision, tuple(include)))
+    raw_roots = table.get("roots", {})
+    if not isinstance(raw_roots, dict):
+        raise ManifestError(f"{where} 'roots' must be a table")
+    for name, spec in raw_roots.items():
+        w = f"{where} roots.{name}"
+        if not _ROOT_NAME.fullmatch(name):
+            raise ManifestError(f"{w}: root names are lowercase letters, digits, '_' and '-'")
+        if not isinstance(spec, dict):
+            raise ManifestError(f"{w} must be a table")
+        for key in spec:
+            if key not in ("env", "default"):
+                raise ManifestError(f"{w} {key!r}: unknown key (known: env, default)")
+        var = spec.get("env")
+        if var is not None and (not isinstance(var, str) or not var.startswith("DOCK_") or var not in env):
+            raise ManifestError(f"{w} 'env' must start with DOCK_ and be listed in [capabilities].env")
+        default = spec.get("default")
+        if not isinstance(default, str) or not default.startswith("~/.cache/") or ".." in default.split("/"):
+            raise ManifestError(f"{w} 'default' must be a path under ~/.cache/")
+        roots.append(Root(name, var, default))
+    for i, item in enumerate(table.get("files", [])):
+        w = f"{where} files[{i}]"
+        if not isinstance(item, dict):
+            raise ManifestError(f"{w} must be a table")
+        for key in item:
+            if key not in ("root", "path", "sha256", "size"):
+                raise ManifestError(f"{w} {key!r}: unknown key (known: root, path, sha256, size)")
+        root = item.get("root")
+        if not isinstance(root, str) or root not in raw_roots:
+            raise ManifestError(f"{w} 'root' must be a declared root: {root!r}")
+        if "sha256" not in item:
+            raise ManifestError(f"{w} needs a 'sha256'")
+        sha = _hex(w, "sha256", item["sha256"], _HEX64, 64)
+        size = _int_in(w, "size", item.get("size"), 0, MAX_WEIGHT_SIZE)
+        rel = _weights_path(w, item.get("path"))
+        if any(f.root == root and f.path == rel for f in files):
+            raise ManifestError(f"{w} repeats {rel} (root {root!r})")
+        files.append(WeightFile(root, rel, sha, size))
+    return WeightsSpec(tuple(hf), tuple(roots), tuple(files))
+
+
+def _lock_entry(where: str, raw) -> LockEntry:
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where} must be an object")
+    kind = raw.get("kind")
+    if kind not in ("hf", "file"):
+        raise ManifestError(f"{where} 'kind' must be hf or file")
+    owner = raw.get("repo" if kind == "hf" else "root")
+    if not isinstance(owner, str) or not owner:
+        raise ManifestError(f"{where} needs a '{'repo' if kind == 'hf' else 'root'}'")
+    revision = _hex(where, "revision", raw.get("revision"), _HEX40, 40) if kind == "hf" else None
+    size = _int_in(where, "size", raw.get("size"), 0, MAX_WEIGHT_SIZE)
+    sha = raw.get("sha256")
+    sha1 = raw.get("git_sha1")
+    if (sha is None) == (sha1 is None) or (kind == "file" and sha is None):
+        raise ManifestError(f"{where} needs exactly one of 'sha256' or 'git_sha1' (files: 'sha256')")
+    if sha is not None:
+        _hex(where, "sha256", sha, _HEX64, 64)
+    if sha1 is not None:
+        _hex(where, "git_sha1", sha1, _HEX40, 40)
+    return LockEntry(kind, owner, revision, _weights_path(where, raw.get("path")), size, sha, sha1)
+
+
+def _load_lock(path: Path, root: Path, spec: WeightsSpec) -> WeightsSpec:
+    """Attach the entries of weights.lock.json, checked against what [weights] declares."""
+    where = f"{path}: [weights] {LOCK_NAME}"
+    lock_path = root / LOCK_NAME
+    if not lock_path.is_file():
+        if spec.hf:
+            raise ManifestError(f"{where}: missing, [weights].hf needs it (python -m hostkit.weights lock)")
+        entries = sorted(
+            (LockEntry("file", f.root, None, f.path, f.size, f.sha256) for f in spec.files),
+            key=lambda e: (e.repo_or_root, e.path),
+        )
+        plain = [
+            {"kind": e.kind, "root": e.repo_or_root, "path": e.path, "size": e.size, "sha256": e.sha256}
+            for e in entries
+        ]
+        canonical = json.dumps(plain, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        return WeightsSpec(spec.hf, spec.roots, spec.files, tuple(entries), digest)
+    try:
+        data = lock_path.read_bytes()
+    except OSError as e:
+        raise ManifestError(f"{where}: cannot read: {e}") from e
+    return _parse_lock(where, data, spec)
+
+
+def _parse_lock(where: str, data: bytes, spec: WeightsSpec) -> WeightsSpec:
+    """The lock file's bytes checked against what [weights] declares."""
+    try:
+        doc = json.loads(data)
+    except ValueError as e:
+        raise ManifestError(f"{where}: {e}") from e
+    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("entries"), list):
+        raise ManifestError(f"{where} must be an object with version 1 and an 'entries' list")
+    entries = [_lock_entry(f"{where} entries[{i}]", raw) for i, raw in enumerate(doc["entries"])]
+    seen = set()
+    declared = {(h.repo, h.revision) for h in spec.hf}
+    for e in entries:
+        key = (e.kind, e.repo_or_root, e.path)
+        if key in seen:
+            raise ManifestError(f"{where}: {e.path} is listed twice")
+        seen.add(key)
+        if e.kind == "hf" and (e.repo_or_root, e.revision) not in declared:
+            raise ManifestError(f"{where}: {e.repo_or_root}@{e.revision} is not declared in [weights].hf")
+    have = {(e.repo_or_root, e.path): e for e in entries if e.kind == "file"}
+    if len(have) != sum(e.kind == "file" for e in entries) or {k for k in have} != {
+        (f.root, f.path) for f in spec.files
+    }:
+        raise ManifestError(f"{where}: its file entries must be exactly the [weights].files entries")
+    for f in spec.files:
+        e = have[(f.root, f.path)]
+        if (e.sha256, e.size) != (f.sha256, f.size):
+            raise ManifestError(f"{where}: {f.path} differs from [weights].files")
+    return WeightsSpec(spec.hf, spec.roots, spec.files, tuple(entries), hashlib.sha256(data).hexdigest())
+
+
+def _weights_spec(path: Path, root: Path, table, env: list[str]) -> WeightsSpec:
+    return _load_lock(path, root, _weights_table(path, table, env))
+
+
 def _uses_servers(path: Path, own_id: str, ids) -> tuple[str, ...]:
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         raise ManifestError(f"{path}: uses_servers must be a list of plugin ids")
@@ -193,6 +421,7 @@ class Manifest:
     uses_servers: tuple[
         str, ...
     ] = ()  # ids of plugins whose granted servers dock starts before this one runs
+    weights: WeightsSpec | None = None  # [weights] and its lock: model files a peer may copy over
 
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
@@ -304,6 +533,8 @@ class Manifest:
         server = _server_spec(path, root, data["server"]) if "server" in data else None
         uses_servers = _uses_servers(path, data["id"], data.get("uses_servers", []))
 
+        weights = _weights_spec(path, root, data["weights"], env) if "weights" in data else None
+
         return cls(
             id=data["id"],
             version=str(data["version"]),
@@ -317,6 +548,7 @@ class Manifest:
             kit=kit,
             server=server,
             uses_servers=uses_servers,
+            weights=weights,
         )
 
     def command(self, name: str) -> Command | None:

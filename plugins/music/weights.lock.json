@@ -1,0 +1,69 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "config.json",
+   "size": 7866,
+   "git_sha1": "9664ce3a7ca28d1084f10413971b54481198589a"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "generation_config.json",
+   "size": 224,
+   "git_sha1": "45e996eaadd56e1cdaab46cb5e97d295541d40a3"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "model.safetensors",
+   "size": 2364427288,
+   "sha256": "1bdc99d43eb6c775967df24b65b0a9f847c0907e95664698d93b5a1c35f5090d"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "preprocessor_config.json",
+   "size": 275,
+   "git_sha1": "296a202be3a7ff052df56d1639995608e4f075f0"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "special_tokens_map.json",
+   "size": 2201,
+   "git_sha1": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "spiece.model",
+   "size": 791656,
+   "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "tokenizer.json",
+   "size": 2422095,
+   "git_sha1": "698d7a6a181bc68bbeb97703edc841c911e39a0c"
+  },
+  {
+   "kind": "hf",
+   "repo": "facebook/musicgen-small",
+   "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+   "path": "tokenizer_config.json",
+   "size": 2366,
+   "git_sha1": "7e32cb31870e521addd427d5f5198e43e03a0473"
+  }
+ ]
+}

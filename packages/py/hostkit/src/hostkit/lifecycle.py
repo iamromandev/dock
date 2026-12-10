@@ -16,7 +16,7 @@ from hostkit import API_VERSION, __version__, approve, isolation, server
 from hostkit.broker import LLM_ID, LlmBroker
 from hostkit.inputs import parse_for
 from hostkit.manifest import Manifest, ManifestError
-from hostkit.mesh import forward
+from hostkit.mesh import forward, pull
 from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.routes import Routes, routed, server_name
 from hostkit.mesh.wire import MeshError
@@ -165,6 +165,12 @@ class Session:
     def _is_paired(self, peer: Peer) -> bool:
         now = Peers(self.store).get(peer.name)
         return now is not None and now.fingerprint == peer.fingerprint
+
+    def _prefetch(self, ui: UI) -> Callable[[Manifest], None]:
+        """What `server.ensure` runs before it starts a server: copy missing weights from a paired machine."""
+        return lambda m: pull.prefetch(
+            self.store, m, ui.warn, self.store.weights_timeout, cancelled=lambda: self.cancelled
+        )
 
     def _prune_forwards(self) -> None:
         """Stop the forwarders whose route is gone, points at another peer, or whose peer is not the paired one any more."""
@@ -456,7 +462,14 @@ class Session:
                             f"{shown}'s server is not approved; reinstall it: dock plugin install {shown}"
                         )
                         return {"exit_code": 1}
-                    server.ensure(self.store, dep, ui.warn, lambda: self.cancelled, on_start=on_start)
+                    server.ensure(
+                        self.store,
+                        dep,
+                        ui.warn,
+                        lambda: self.cancelled,
+                        on_start=on_start,
+                        prefetch=self._prefetch(ui),
+                    )
                 if manifest.server is not None and not self.store.server_granted(manifest):
                     shown = sanitize(
                         manifest.id
@@ -465,7 +478,14 @@ class Session:
                         f"{shown}'s server is not approved, so dock did not start it; "
                         f"to approve it: dock plugin install {shown}"
                     )
-                server.ensure(self.store, manifest, ui.warn, lambda: self.cancelled, on_start=on_start)
+                server.ensure(
+                    self.store,
+                    manifest,
+                    ui.warn,
+                    lambda: self.cancelled,
+                    on_start=on_start,
+                    prefetch=self._prefetch(ui),
+                )
             except (server.ServerError, MeshError) as e:
                 ui.warn(str(e))
                 return {"exit_code": 1}

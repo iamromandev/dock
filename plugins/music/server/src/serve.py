@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = ("musicgen-small",)
 REPO = "facebook/musicgen-small"
+REVISION = "4c8334b02c6ec4e8664a91979669a501ec497792"  # pins the weights; plugin.toml [weights] lists the same commit
 MAX_SECONDS = 90
 PASS_SECONDS = 30  # the longest window MusicGen is asked for in one pass
 OVERLAP = 10  # seconds of the audio so far that a later pass continues from
@@ -57,8 +58,8 @@ def _load():
         from transformers import AutoProcessor, MusicgenForConditionalGeneration
 
         device = "mps" if torch.backends.mps.is_available() else "cpu"
-        _state["processor"] = AutoProcessor.from_pretrained(REPO)
-        _state["model"] = MusicgenForConditionalGeneration.from_pretrained(REPO).to(device)  # ty: ignore[invalid-argument-type]
+        _state["processor"] = AutoProcessor.from_pretrained(REPO, revision=REVISION)
+        _state["model"] = MusicgenForConditionalGeneration.from_pretrained(REPO, revision=REVISION).to(device)  # ty: ignore[invalid-argument-type]
         _state["device"] = device
     return _state
 

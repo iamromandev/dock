@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 MODEL = "whisper-large-v3-turbo"
 REPO = "mlx-community/whisper-large-v3-turbo"
+REVISION = "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb"  # pins the weights; plugin.toml [weights] lists the same commit
 RATE = 16000  # Hz
 MAX_BODY = 23_040_000  # bytes: 12 minutes of int16 mono at RATE
 MAX_ERROR = 500  # characters of an error message
@@ -45,12 +46,27 @@ def _clear_cache():
     mx.clear_cache()
 
 
+_snapshot_path: str | None = None  # the pinned snapshot folder, looked up once (only ever set under _gpu)
+
+
 def _whisper(audio, language):
     """Run whisper on float32 mono audio at RATE Hz. The seam tests replace."""
+    global _snapshot_path
     import mlx_whisper  # imported here so tests run without mlx
 
+    if _snapshot_path is None:
+        from huggingface_hub import snapshot_download
+
+        # the pinned snapshot, only the files plugin.toml [weights] lists (none is downloaded when they are cached)
+        _snapshot_path = snapshot_download(
+            REPO, revision=REVISION, allow_patterns=["config.json", "weights.safetensors"]
+        )
     return mlx_whisper.transcribe(
-        audio, path_or_hf_repo=REPO, language=language, condition_on_previous_text=False, verbose=None
+        audio,
+        path_or_hf_repo=_snapshot_path,
+        language=language,
+        condition_on_previous_text=False,
+        verbose=None,
     )
 
 

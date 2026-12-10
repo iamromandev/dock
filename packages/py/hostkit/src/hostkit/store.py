@@ -6,7 +6,8 @@ data/<id>/                each plugin's private data dir
 logs/<id>.log             each plugin's stderr
 history                   shell input history
 config.toml               optional; [container] runtime names the container runtime (else docker, then podman),
-                          [shell] idle_timeout sets the idle stop (seconds)
+                          [shell] idle_timeout sets the idle stop (seconds), [mesh] weights_timeout bounds the
+                          copy of plugin weights from a peer before a server starts (seconds, 0 = off)
 """
 
 from __future__ import annotations
@@ -324,6 +325,14 @@ class Store:
                 self._warned_idle_timeout = True
                 self.notice(f"dock: invalid [shell] idle_timeout {value!r}; using 300")
             return 300
+        return value
+
+    def weights_timeout(self) -> int:
+        """Seconds the automatic weight copy may take before a server starts; 0 = off. Default 600."""
+        value = self.config().get("mesh", {}).get("weights_timeout", 600)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 86400:
+            self.notice(f"dock: invalid [mesh] weights_timeout {value!r}; using 600")
+            return 600
         return value
 
     # per-plugin paths ----------------------------------------------------

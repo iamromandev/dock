@@ -82,6 +82,27 @@ def test_health(server):
     assert call(server, "GET", "/health") == (200, {"ok": True, "model": "whisper-large-v3-turbo"})
 
 
+def test_snapshot_path_is_looked_up_once_and_reused_by_every_request(monkeypatch):
+    # bug: snapshot_download (a network-capable call) on every transcription
+    import types
+
+    looked, used = [], []
+
+    def snapshot_download(repo, revision, allow_patterns):
+        looked.append((repo, revision, tuple(allow_patterns)))
+        return "/cache/snap"
+
+    hub = types.SimpleNamespace(snapshot_download=snapshot_download)
+    mlx = types.SimpleNamespace(transcribe=lambda audio, path_or_hf_repo, **kw: used.append(path_or_hf_repo) or {})
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setitem(sys.modules, "mlx_whisper", mlx)
+    monkeypatch.setattr(serve, "_snapshot_path", None, raising=False)
+    serve._whisper(None, None)
+    serve._whisper(None, "en")
+    assert looked == [(serve.REPO, serve.REVISION, ("config.json", "weights.safetensors"))]
+    assert used == ["/cache/snap", "/cache/snap"]
+
+
 def test_main_binds_loopback_on_env_port(monkeypatch):
     seen = []
 

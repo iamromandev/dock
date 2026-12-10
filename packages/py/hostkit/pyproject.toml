@@ -10,7 +10,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["coverage==7.17.5", "pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86"]
+dev = [
+    "coverage==7.17.5",
+    "huggingface-hub==2.6.0",
+    "pytest==9.1.1",
+    "ruff==0.17.0",
+    "ty==0.0.86",
+]
 
 [build-system]
 requires = ["hatchling"]

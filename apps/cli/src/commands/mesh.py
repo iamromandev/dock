@@ -1,4 +1,5 @@
-"""dock mesh pair|join|peers|forget|serve|stop|use|routes: pair machines on the LAN, share model servers, run them on a peer."""
+"""dock mesh pair|join|peers|forget|serve|stop|use|routes|share|pull: pair machines on the LAN, share model servers and
+weights, run servers on a peer."""
 
 from __future__ import annotations
 
@@ -10,9 +11,12 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from hostkit import uimsg
+from hostkit.manifest import ManifestError
 from hostkit.mesh import discovery, identity, pair, runner, tlsctx, wire
+from hostkit.mesh import pull as weight_pull
 from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.routes import AutoRoutes, Routes
+from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import DEFAULT_PORT, MeshError
 
 USAGE = """\
@@ -28,6 +32,8 @@ usage: dock mesh pair [--port 7900]
        dock mesh use <server> --auto
        dock mesh use <server> --local
        dock mesh routes
+       dock mesh share weights on|off|status
+       dock mesh pull <plugin>
 """
 
 BIND = "0.0.0.0"  # the pairing window listens on the LAN; it closes at the first success, 5 wrong codes or 2 minutes
@@ -76,10 +82,12 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
              browse: Callable[[], list] = discovery.browse, announce: Callable = discovery.announce,
              probe: Callable[[Peer], bool] | None = None, ask_code: Callable[[], str] = _ask_code,
              servers: Callable[[Peer], list[str] | None] | None = None, serve: Callable = runner.serve,
-             stop: Callable = runner.stop, info: Callable[[Peer], dict | None] | None = None) -> int:
+             stop: Callable = runner.stop, info: Callable[[Peer], dict | None] | None = None,
+             pull: Callable = weight_pull.pull, tty: bool | None = None) -> int:
     """`code`, `bind`, `browse`, `announce`, `probe`, `ask_code`, `servers`, `serve` and `stop` replace the generated
     code, the pairing interface, mDNS, the online check, the code prompt, the `list` op, the gateway and its stop (tests);
-    `info` replaces the `info` op (a peer's details, None when it cannot answer)."""
+    `info` replaces the `info` op (a peer's details, None when it cannot answer); `pull` replaces the weight copy and
+    `tty` (default: whether stderr is a terminal) decides whether its progress line is shown."""
     sub, rest = (args[0] if args else ""), args[1:]
     try:
         if sub == "pair":
@@ -95,7 +103,7 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             return _peers(store, probe, servers, info)
         elif sub == "serve":
             parsed_serve = _serve_args(rest)
-            if parsed_serve is not None:
+            if parsed_serve is not None and (parsed_serve[0] or ShareSettings(store).weights()):
                 return _serve(store, *parsed_serve, serve)
         elif sub == "stop" and rest == []:
             return _stop(store, stop)
@@ -109,6 +117,10 @@ def cmd_mesh(store, args: list[str], *, code: str | None = None, bind: str | Non
             return _use(store, rest[0], rest[1])
         elif sub == "routes" and rest == []:
             return _routes(store)
+        elif sub == "share" and len(rest) == 2 and rest[0] == "weights" and rest[1] in ("on", "off", "status"):
+            return _share_weights(store, rest[1])
+        elif sub == "pull" and len(rest) == 1 and not rest[0].startswith("-"):
+            return _pull(store, rest[0], pull, sys.stderr.isatty() if tty is None else tty)
     except (MeshError, OSError) as e:
         _err(f"dock: mesh: {uimsg.sanitize(str(e))}")
         return 1
@@ -212,18 +224,18 @@ def _serve_args(rest: list[str]) -> tuple[list[str], bool, int] | None:
             return None
         else:
             names.append(item)
-    return (names, background, port) if names else None
+    return names, background, port
 
 
 def _serve(store, names: list[str], background: bool, port: int, serve: Callable) -> int:
-    shown = ", ".join(uimsg.sanitize(n) for n in names)
+    shown = ", ".join(uimsg.sanitize(n) for n in names) or "model weights only"
     if not background:
         print(f"sharing {shown} on port {port}; Ctrl-C stops", file=sys.stderr)
         print(f"note: {SHARING_NOTE}", file=sys.stderr)
         serve(store, names, background=False, port=port)
         return 0
     st = serve(store, names, background=True, port=port)
-    print(f"sharing {', '.join(st.servers)} on port {st.port} in the background (pid {st.pid}); "
+    print(f"sharing {', '.join(st.servers) or 'model weights only'} on port {st.port} in the background (pid {st.pid}); "
           "stop with: dock mesh stop")
     print(f"note: {SHARING_NOTE}")
     return 0
@@ -428,3 +440,58 @@ def _routes(store) -> int:
     for server, peer in rows:
         print(f"{server.ljust(width)}  {peer}")
     return 0
+
+
+def _share_weights(store, action: str) -> int:
+    settings = ShareSettings(store)
+    if action == "status":
+        print(f"weight sharing: {'on' if settings.weights() else 'off'}")
+        return 0
+    settings.set_weights(action == "on")
+    print(f"weight sharing: {action}")
+    if action == "on":
+        print("paired machines can copy the model weights of your installed plugins (each file is checked against the "
+              "plugin's lock); this only works while the gateway runs: dock mesh serve [<server>...] --background")
+    return 0
+
+
+def _megabytes(n: int) -> str:
+    return f"{n / 1e6:.1f} MB"
+
+
+def _pull(store, name: str, pull: Callable, tty: bool) -> int:
+    try:
+        manifest = store.get(name) if name in store.index() else store.resolve(name)[0]
+    except ManifestError as e:
+        _err(f"dock: mesh: {uimsg.sanitize(str(e))}")
+        return 1
+    short = uimsg.sanitize(manifest.id.rsplit(".", 1)[-1])
+    if manifest.weights is None:
+        print(f"{short}: declares no weights")
+        return 1
+    shown = [0]  # length of the progress line on the terminal (0: none)
+
+    def progress(done: int, total: int, path: str) -> None:
+        if tty:
+            line = f"{short}: {done / 1e6:.1f} / {total / 1e6:.1f} MB  {uimsg.sanitize(path)}"
+            print("\r" + line.ljust(shown[0]), end="", file=sys.stderr, flush=True)  # cover a longer line before it
+            shown[0] = len(line)
+
+    try:
+        res = pull(store, manifest.id, progress=progress)
+    finally:
+        if shown[0]:
+            print("\r" + " " * shown[0] + "\r", end="", file=sys.stderr, flush=True)
+    if res.already:
+        print(f"{short}: already present")
+    elif res.copied:
+        count = len(res.copied)
+        print(f"{short}: {count} file{'s' if count != 1 else ''}, {_megabytes(res.bytes)} from "
+              f"{uimsg.sanitize(res.peer or '?')} ({res.seconds:.1f} s)")
+    elif res.skipped:  # a peer answered but nothing could be copied: not the same as nobody sharing
+        print(f"{short}: nothing could be copied")
+    else:
+        print(f"{short}: no sharing peer has these weights; they will download from the internet on first use")
+    for path, reason in res.skipped:
+        print(f"skipped {uimsg.sanitize(path)}: {uimsg.sanitize(reason)}")
+    return 0 if res.missing_after == 0 else 1

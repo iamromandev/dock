@@ -51,6 +51,10 @@ A server you start by hand on another port (`DOCK_NARRATE_PORT`) is not seen by 
 
 Permissions: `network`, `fs:read:in`, `fs:write:cwd`.
 
+## Weights from a paired machine
+
+The model files (about 355 MB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull narrate`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`. If you already have another revision of this model cached, the pinned one downloads once, unless a paired machine has it: then the automatic copy fills it in.
+
 ## Develop
 
 `make narrate-test`, `make narrate-check-ci` (tests use a local stand-in server; no Docker, GPU or model needed). The server has its own tests: `uv run --project plugins/narrate/server pytest`.
