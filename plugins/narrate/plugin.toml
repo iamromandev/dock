@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7861
 start_timeout = 300
 
+[weights]
+hf = [{ repo = "mlx-community/Kokoro-82M-bf16", revision = "a71e4d38b236d968966a2002c4c895dbd12b1c3c", include = ["config.json", "*.safetensors"] }]
+
 [[commands]]
 name = "narrate"
 summary = "Read a text or Markdown file aloud into a WAV file in the current folder (speech, audio, narration): narrate <file> [--lang en|es|fr|it|pt|hi|zh] [--voice af_heart|af_bella|am_michael|am_fenrir, or the voices of the language] [--speed 0.5-2.0] [-o name.wav]"

@@ -367,6 +367,9 @@ dock mesh use <server> --auto     run <server> on the best online peer, picked o
 dock mesh use <server> --local    run it here again
 dock mesh routes                  list the routes (server and peer, or `auto`)
 dock mesh forget <peer>           unpair, and drop that peer's routes and consents
+dock mesh share weights on|off|status
+                                  let paired machines copy your plugins' model weights (default off)
+dock mesh pull <plugin>           copy a plugin's missing model weights from a paired machine (command name or id)
 ```
 
 **Routing.** `dock mesh use <server> <peer>` sets one route per server name (a plugin's short name, or `llm`),
@@ -405,6 +408,49 @@ that calls `llm.chat` is asked in its own name, and checked on every chat. `--ye
 (a queued job, a pipe) a first use fails with a message saying so: run it once as a one-shot `dock <command>` to be
 asked. The live `dock shell` and `dock server` do not ask either. While a routed run is active, any local process and
 any container with network access can reach that peer's server through the forwarder's port.
+
+### Sharing model weights
+
+A plugin that lists its model files in `[weights]` of its `plugin.toml` (and ships a generated `weights.lock.json` with
+the size and hash of every file) can get them from a paired machine on your LAN instead of the internet.
+
+- `dock mesh share weights on` lets paired machines copy the weights of your installed plugins; `off` stops it at the
+  next request, `status` shows the setting. It is **off by default**, stored in `~/.dock/mesh/share.json` (mode 0600).
+  Sharing only works while the gateway runs: `dock mesh serve --background` (with no server name it shares weights only).
+- `dock mesh pull <plugin>` (command name or plugin id, e.g. `bgremove`) asks every paired peer which of the plugin's
+  files it has, picks the one that has them all (else the most, then the fastest), and copies what is missing, with a
+  progress line on a terminal. It prints `bgremove: 5 files, 170.3 MB from studio (4.2 s)`, `bgremove: already present`
+  (nothing is asked of any peer), or `bgremove: no sharing peer has these weights; they will download from the internet
+  on first use`, then one `skipped <path>: <reason>` line per file it could not copy (when peers answered but nothing
+  could be copied it says `bgremove: nothing could be copied` first). A file a peer refuses (`not available`) is
+  skipped and the peer's other files are still taken; any other failure moves on to the next peer. Exit 0 when nothing
+  is missing afterwards, else 1.
+- Every file is checked against the plugin's lock (size, then sha256, or the git blob sha1 for small Hugging Face files)
+  while it is written to a temporary file, and moved into place only when it matches: a corrupt or cut-off copy leaves
+  nothing behind (`hash mismatch`). A peer is only asked for "file number N of the lock", never for a name or a path,
+  and the size it announces must equal the lock's.
+- The sharing side sends a file only when it was hashed against the lock (done in the background when the gateway
+  starts), still has the size and modification time it had then, and lies inside the plugin's weights folder; both
+  machines need the plugin installed with the same `weights.lock.json` (otherwise: `different weights`). A peer on an
+  older dock answers `unknown op` and is skipped.
+- Right after `dock mesh serve` starts, the background check may still be running, so a pull may see fewer files for a
+  short time (the peer offers only what it has checked so far); pull again a little later. The check does not run
+  while sharing is off, and starts on the first request after you turn it on.
+- A sharing machine serves at most 4 weight copies at once (2 per peer; more are answered `busy` and the puller tries
+  the next peer) and ends a copy that averages under 64 KiB/s after its first 30 seconds. A lock with more than 12000
+  files cannot be shared (the lock tool warns, a pull reports `too many files to share`).
+- Hugging Face files go to `~/.cache/huggingface/hub` (the folder dock's servers read; `HF_HOME` is ignored), in the
+  layout `from_pretrained(..., revision=<pinned revision>)` finds. Other files go to the folder the plugin declares
+  (for example `DOCK_LIPSYNC_CACHE`, default `~/.cache/dock/lipsync`).
+- Before a plugin's server starts, dock also copies missing files from a sharing peer by itself (`[mesh] weights_timeout`
+  in `~/.dock/config.toml`, seconds, default 600, `0` turns it off). It says nothing when you have no paired machine,
+  and "no paired machine had them" at most once per run.
+- Plugins pin the exact model revision their files were locked at. If you already cached another revision of a model
+  (an older dock, or a newer `main`), the pinned one is not in your cache yet: it downloads once, unless a paired
+  machine shares it, in which case the automatic copy (or `dock mesh pull <plugin>`) fetches it from there instead.
+- Large Hugging Face files that a recent `huggingface_hub` stores in the shared `hub/blobs` folder are found and shared
+  too; any other link leaving the model's own folder is ignored.
+- A paired machine that can copy your weights can read those files: turn sharing on only for models you are free to share.
 
 **Security.**
 - A paired machine gets **full access to everything it is shared**; for `llm` that is the whole Ollama API, pull and

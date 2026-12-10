@@ -370,6 +370,7 @@ def ensure(
     notice: Callable[[str], None],
     cancelled: Callable[[], bool],
     on_start: Callable[[dict], None] | None = None,
+    prefetch: Callable[[Manifest], None] | None = None,
 ) -> dict | None:
     """Make sure the plugin's approved [server] answers; returns its record ({id, pid, pgid, port, started, lstart})
     when it was started now, else None. `on_start(record)` is called as soon as the record is written, before the
@@ -383,6 +384,12 @@ def ensure(
     if healthy(spec.port, spec.health):
         return None
     name = m.id.rsplit(".", 1)[-1]
+    if prefetch is not None:  # only when a start is needed; it must not raise (see mesh.pull.prefetch)
+        prefetch(m)
+        if cancelled():  # Ctrl-C during the copy: do not start anything
+            raise KeyboardInterrupt
+        if healthy(spec.port, spec.health):  # another dock started it during the copy
+            return None
     try:
         return _start(store, m, name, notice, cancelled, on_start)
     except OSError as e:

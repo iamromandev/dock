@@ -8,6 +8,7 @@ import struct
 import sys
 import threading
 import types
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ import serve
 
 HOST = "host.docker.internal:7861"
 FAKE_PCM = struct.pack("<4h", 0, 1000, -1000, 32767)
+SNAPSHOT = Path("/cache/hub/models--mlx-community--Kokoro-82M-bf16/snapshots/rev")
 
 
 @pytest.fixture
@@ -345,9 +347,11 @@ def fake_loader(monkeypatch):
     """Replace mlx_audio's load_model with a counting fake and reset the model cache."""
     model, loads = _FakeModel(), []
 
-    def load_model(repo):
-        loads.append(repo)
+    def load_model(path):
+        loads.append(path)
         return model
+
+    monkeypatch.setattr(serve, "_snapshot", lambda: SNAPSHOT)
 
     utils = types.SimpleNamespace(load_model=load_model)
     for name, mod in (("mlx_audio", types.ModuleType("mlx_audio")), ("mlx_audio.tts", types.ModuleType("mlx_audio.tts")), ("mlx_audio.tts.utils", utils)):
@@ -361,9 +365,25 @@ def test_speak_loads_model_once_and_encodes_clipped_int16(fake_loader):
     r = {"text": "Hi.", "voice": "am_fenrir", "speed": 1.5, "model": "kokoro"}
     first = serve.speak(r)
     assert serve.speak(r) == first
-    assert loads == ["mlx-community/Kokoro-82M-bf16"]
+    assert loads == [SNAPSHOT]  # the pinned local snapshot, not the repo id
     assert model.calls[0] == ("Hi.", "am_fenrir", 1.5, "a")
     assert struct.unpack("<4h", first) == (0, 16383, -32767, 32767)
+
+
+def test_snapshot_is_the_pinned_folder_of_the_hf_hub_cache(tmp_path, monkeypatch):
+    # bug: a path mlx-audio cannot name the model from (not a `hub/models--org--name/snapshots/<rev>` folder), or an
+    # unpinned snapshot
+    from huggingface_hub import constants
+
+    hub = tmp_path / "hub"
+    snap = hub / "models--mlx-community--Kokoro-82M-bf16" / "snapshots" / serve.REVISION
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(hub))
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
+    path = serve._snapshot()
+    assert isinstance(path, Path) and path == snap
+    assert path.parts[-4:] == ("hub", "models--mlx-community--Kokoro-82M-bf16", "snapshots", serve.REVISION)
 
 
 R = {"text": "Hi.", "voice": "af_heart", "speed": 1.0, "model": "kokoro"}

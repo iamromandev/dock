@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7860
 start_timeout = 600
 
+[weights]
+hf = [{ repo = "filipstrand/Z-Image-Turbo-mflux-4bit", revision = "b3a8f31115a11f2f9e2fa0bfbc8d78dcc3e6568b", include = ["*.safetensors", "*.json", "*.txt", "*.jinja"] }]
+
 [[commands]]
 name = "image"
 summary = "Generate an image (picture, photo, drawing, art) from a text prompt into the current folder: image <prompt> [-o name.png] [--width N] [--height N] (256-2048, rounded to 16) [--steps N] [--seed N] [--model z-image-turbo]"

@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7865
 start_timeout = 600
 
+[weights]
+hf = [{ repo = "facebook/musicgen-small", revision = "4c8334b02c6ec4e8664a91979669a501ec497792", include = ["*.safetensors", "*.json", "spiece.model"] }]
+
 [[commands]]
 name = "music"
 summary = "Generate instrumental music (background music, soundtrack) from a text prompt into a WAV file in the current folder: music <prompt> [--seconds 1-90] [--seed N] [-o name.wav]"

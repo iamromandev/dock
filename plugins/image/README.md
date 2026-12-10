@@ -48,6 +48,10 @@ dock do "create image for me" --yes
 
 A PNG appears in the folder.
 
+## Weights from a paired machine
+
+The model files (about 5.9 GB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull image`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`. If you already have another revision of this model cached, the pinned one downloads once, unless a paired machine has it: then the automatic copy fills it in.
+
 ## Tests
 
 ```sh

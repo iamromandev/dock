@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7862
 start_timeout = 600
 
+[weights]
+hf = [{ repo = "mlx-community/whisper-large-v3-turbo", revision = "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb", include = ["config.json", "weights.safetensors"] }]
+
 [[commands]]
 name = "transcribe"
 summary = "Transcribe speech in an audio or video file into text and subtitle files in the current folder (speech to text, captions, whisper): transcribe <file> [--format txt,srt,vtt] [--language en] [-o name]"

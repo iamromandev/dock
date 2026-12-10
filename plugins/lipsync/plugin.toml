@@ -9,13 +9,27 @@ container = { cmd = "python3", args = ["/plugin/main.py"] }
 
 [capabilities]
 permissions = ["network", "fs:read:in", "fs:write:cwd"]
-env = ["DOCK_LIPSYNC_URL"]
+env = ["DOCK_LIPSYNC_URL", "DOCK_LIPSYNC_CACHE"]
 
 [server]
 cmd = "uv"
 args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7869
 start_timeout = 1800
+
+# Only the files the server stores as downloaded. The converted ones (unet, face-parse, 2dfan4) are not listed: their
+# bytes differ from the pinned download hash and each carries a `.sha256` sidecar the server checks on start.
+[weights]
+roots = { lipsync = { env = "DOCK_LIPSYNC_CACHE", default = "~/.cache/dock/lipsync" } }
+files = [
+  { root = "lipsync", path = "musetalk/musetalk.json", sha256 = "5b6923aee04d71692e0e9846c471e0a4ea07a4f686d39545e472bd4ba17e1b47", size = 748 },
+  { root = "lipsync", path = "sd-vae/config.json", sha256 = "92d3dfb746fca211a2c9e019e285f8597412211728dce3c5bcf4eda0f2d62e7e", size = 547 },
+  { root = "lipsync", path = "sd-vae/diffusion_pytorch_model.safetensors", sha256 = "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815", size = 334643276 },
+  { root = "lipsync", path = "whisper/config.json", sha256 = "ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98", size = 1983 },
+  { root = "lipsync", path = "whisper/preprocessor_config.json", sha256 = "9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666", size = 184990 },
+  { root = "lipsync", path = "whisper/model.safetensors", sha256 = "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395", size = 151061672 },
+  { root = "lipsync", path = "yunet.onnx", sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4", size = 232589 },
+]
 
 [[commands]]
 name = "lipsync"

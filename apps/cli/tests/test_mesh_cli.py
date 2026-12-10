@@ -118,6 +118,95 @@ def _check_ask_info(tmp_path):
         old.close()
 
 
+def _weights_plugin(tmp_path, name, weights):
+    """A plugin folder `dev.dock.<name>` with a command of that name; `weights` adds a [weights] with one file."""
+    import hashlib
+
+    folder = tmp_path / f"plugin-{name}"
+    folder.mkdir()
+    toml = (f'id = "dev.dock.{name}"\nversion = "1.0.0"\napi_version = "2"\ndescription = "x"\n\n'
+            '[run]\ncontainer = { cmd = "python3", args = ["/plugin/main.py"] }\n\n'
+            f'[[commands]]\nname = "{name}"\n')
+    sha = hashlib.sha256(b"x").hexdigest()
+    if weights:
+        toml += ('\n[weights]\nroots = { c = { default = "~/.cache/dock/cli-test" } }\n'
+                 f'files = [{{ root = "c", path = "m.bin", sha256 = "{sha}", size = 1 }}]\n')
+        (folder / "weights.lock.json").write_text(json.dumps({"version": 1, "entries": [
+            {"kind": "file", "root": "c", "path": "m.bin", "size": 1, "sha256": sha}]}))
+    (folder / "plugin.toml").write_text(toml)
+    (folder / "Dockerfile").write_text("FROM scratch\n")
+    return folder
+
+
+def _check_weights(store, tmp_path, capsys):
+    # bug: share setting not stored or not printed, pull exit codes or messages off, a progress line on a pipe, a plugin without
+    # weights pulled, a bad `share` command line accepted, serve with no name refused while sharing on or allowed while off
+    from hostkit.mesh.pull import Result
+
+    store.install(_weights_plugin(tmp_path, "bgremove", True))
+    store.install(_weights_plugin(tmp_path, "plain", False))
+    capsys.readouterr()
+    assert cmd_mesh(store, ["share", "weights", "status"]) == 0 and capsys.readouterr().out == "weight sharing: off\n"
+    assert cmd_mesh(store, ["share", "weights", "on"]) == 0
+    assert "weight sharing: on" in capsys.readouterr().out
+    assert cmd_mesh(store, ["share", "weights", "status"]) == 0 and capsys.readouterr().out == "weight sharing: on\n"
+    served = []
+    assert cmd_mesh(store, ["serve"], serve=lambda s, names, **kw: served.append(names)) == 0 and served == [[]]
+    assert cmd_mesh(store, ["share", "weights", "off"]) == 0 and capsys.readouterr().out == "weight sharing: off\n"
+    assert cmd_mesh(store, ["serve"], serve=lambda *a, **k: None) == 2  # no name and sharing off: the usage
+    capsys.readouterr()
+    for args in (["share"], ["share", "weights"], ["share", "weights", "maybe"], ["share", "models", "on"], ["pull"],
+                 ["pull", "a", "b"]):
+        assert cmd_mesh(store, args) == 2, args
+    capsys.readouterr()
+
+    def fake(result, ticks=(), seen=None):
+        def pull(st, plugin_id, *, progress=None, **kw):
+            if seen is not None:
+                seen.append(plugin_id)
+            for tick in ticks:
+                progress(*tick)
+            return result
+        return pull
+
+    mb = 1_200_000
+    done = Result("dev.dock.bgremove", peer="studio", copied=["a.bin", "b.json"], bytes=mb, seconds=0.5)
+    seen = []
+    tick = [(600_000, mb, "a-longer.bin"), (mb, mb, "b")]
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=fake(done, tick, seen), tty=True) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "bgremove: 2 files, 1.2 MB from studio (0.5 s)\n" and seen == ["dev.dock.bgremove"]
+    first = "bgremove: 0.6 / 1.2 MB  a-longer.bin"
+    # a shorter line is padded to the one before it, so no tail of the old text stays on the terminal
+    assert "\r" + first in captured.err and "\r" + "bgremove: 1.2 / 1.2 MB  b".ljust(len(first)) in captured.err
+    assert cmd_mesh(store, ["pull", "dev.dock.bgremove"], pull=fake(done, tick), tty=False) == 0  # an id works too
+    captured = capsys.readouterr()
+    assert captured.out == "bgremove: 2 files, 1.2 MB from studio (0.5 s)\n" and "\r" not in captured.err
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=fake(Result("x", already=True))) == 0
+    assert capsys.readouterr().out == "bgremove: already present\n"
+    nobody = Result("x", missing_after=3)
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=fake(nobody)) == 1
+    assert capsys.readouterr().out == ("bgremove: no sharing peer has these weights; they will download from the "
+                                       "internet on first use\n")
+    # peers answered but every copy failed: not "nobody has it"
+    failed = Result("x", missing_after=3, skipped=[("a.bin", "hash mismatch"), ("studio", "too many files to share")])
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=fake(failed)) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "bgremove: nothing could be copied", "skipped a.bin: hash mismatch", "skipped studio: too many files to share"]
+    part = Result("x", peer="studio", copied=["a"], bytes=mb, seconds=1.0, missing_after=1,
+                  skipped=[("b.bin", "hash mismatch")])
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=fake(part)) == 1
+    assert capsys.readouterr().out.splitlines()[1:] == ["skipped b.bin: hash mismatch"]
+    assert cmd_mesh(store, ["pull", "plain"], pull=fake(done)) == 1
+    assert capsys.readouterr().out == "plain: declares no weights\n"
+    assert cmd_mesh(store, ["pull", "ghost"], pull=fake(done)) == 1 and "ghost" in capsys.readouterr().err
+
+    def refuses(*a, **k):
+        raise mesh.MeshError("no machines paired")
+    assert cmd_mesh(store, ["pull", "bgremove"], pull=refuses) == 1
+    assert "dock: mesh: no machines paired" in capsys.readouterr().err
+
+
 def _check_peer_details(store, capsys):
     # bug: details printed for an offline peer, an old peer (no `info` op) dropped or crashing the table, or raw peer text unsanitized
     peers = Peers(store)
@@ -152,7 +241,7 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
     assert main(["help"]) == 0
     out = capsys.readouterr().out
     for text in ("mesh pair [--port 7900]", "mesh join [--address", "mesh peers", "mesh forget <peer>",
-                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh use <server> <peer>", "mesh use <server> --local", "mesh use <server> --auto", "mesh routes",
+                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh share weights on|off|status", "mesh pull <plugin>", "mesh use <server> <peer>", "mesh use <server> --local", "mesh use <server> --auto", "mesh routes",
                  "full access to what is shared",
                  "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop",
                  "host <folder>", "--rebuild", "--allow-root", "--yes", "host list", "host logs <name>", "host stop <name>"):
@@ -268,6 +357,7 @@ def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_ca
     assert cmd_mesh(stores[0], ["stop"], stop=lambda _s: False) == 1
     assert "not running" in capsys.readouterr().err
     _check_ask_info(tmp_path)  # the real `info` over TLS, and an older dock answering "unknown op"
+    _check_weights(stores[1], tmp_path, capsys)
 
 
 @pytest.mark.parametrize("text, expected", [

@@ -34,6 +34,10 @@ does not exist yet. Generation takes about 3 s per second of music on a base M1 
 
 - `DOCK_MUSIC_URL`: server address (default `http://host.docker.internal:7865`).
 
+## Weights from a paired machine
+
+The model files (about 2.4 GB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull music`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`. If you already have another revision of this model cached, the pinned one downloads once, unless a paired machine has it: then the automatic copy fills it in.
+
 ## Tests
 
 ```sh

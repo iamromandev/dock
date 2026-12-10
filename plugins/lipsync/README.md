@@ -58,6 +58,10 @@ The plugin streams: it decodes one chunk, posts it, encodes the answer, and only
 
 On a cancel or a failure (server down or failing, ffmpeg fails, the video ends early) the decoder and encoder are killed, and the `.part` file and the temp folder are removed; nothing is left in the output folder. An unreachable server error names `DOCK_LIPSYNC_URL`.
 
+## Weights from a paired machine
+
+Part of the weights (the VAE, Whisper and face-detection files, about 490 MB; the unet, face-parsing and 2D-FAN files are converted on the first start, so each machine builds them itself) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull lipsync`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. The files go to `DOCK_LIPSYNC_CACHE` (default `~/.cache/dock/lipsync`) and are checked against `weights.lock.json`.
+
 ## Tests
 
 `uv run pytest` in this folder runs the tests with real ffmpeg and a stand-in server (skipped without ffmpeg and ffprobe). In `server/`, `uv run pytest` runs the HTTP and weight tests with a fake engine; the gated model test needs the real weights (see `server/README.md`).

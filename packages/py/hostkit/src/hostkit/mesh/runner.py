@@ -31,6 +31,7 @@ from hostkit.mesh import identity as ident
 from hostkit.mesh.gateway import ENSURE_SECONDS, Gateway
 from hostkit.mesh.peers import Peers
 from hostkit.mesh.routes import LLM, server_name  # LLM: Ollama, which is not a plugin's [server]
+from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import DEFAULT_PORT, MeshError
 
 LLM_PORT = 11434
@@ -79,6 +80,8 @@ def shareable(store) -> dict[str, tuple[int, str | None]]:
 
 def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
     if not servers:
+        if ShareSettings(store).weights():  # a gateway that only shares model weights
+            return {}
         raise MeshError("name at least one server to share")
     known = shareable(store)
     bad = [s for s in servers if s not in known]
@@ -214,6 +217,7 @@ async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
             resolve=_resolver(store, plan),
             emit=emit,
             ensure_seconds=_ensure_seconds(store, plan),
+            store=store,
         )
         await gw.start()
         _write_state(store, gw.port, list(plan))
@@ -221,7 +225,7 @@ async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        emit(f"mesh: sharing {', '.join(plan)} on port {gw.port}")
+        emit(f"mesh: sharing {', '.join(plan) or 'model weights only'} on port {gw.port}")
         try:
             await stop.wait()
         finally:

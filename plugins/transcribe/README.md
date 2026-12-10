@@ -49,6 +49,10 @@ Permissions: `network`, `fs:read:in`, `fs:write:cwd`.
 
 `make transcribe-test`, `make transcribe-check-ci` (tests use a local stand-in server and fake ffmpeg/ffprobe; no Docker, GPU, model or ffmpeg needed). A few tests run the command in the test process (`rpc.invoke`) to reach seams a subprocess cannot: the answer timeout (`client.TIMEOUT`), the connect (`socket.socket.connect`) and `Outputs.publish` (a cancel right after the files are linked). The server has its own tests: `uv run --project plugins/transcribe/server pytest`.
 
+## Weights from a paired machine
+
+The model files (about 1.6 GB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull transcribe`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`. If you already have another revision of this model cached, the pinned one downloads once, unless a paired machine has it: then the automatic copy fills it in.
+
 ## Layout
 
 `src/main.py` is the command table and `rpc.run`. The logic is in `src/` groups: `files/media.py` (ffprobe, the ffmpeg decoder), `windows.py` (windows, silence gate), `seams.py` (splice), `render.py` (times, txt/srt/vtt), `client.py` (the Whisper POST and its answer), `run.py` (input checks and the command). The plugin kit (`plugkit`) is not in this folder: dock adds it when it installs the plugin, and dev tools use `packages/py/plugkit` (see [docs/PLUGINS.md](../../docs/PLUGINS.md)).

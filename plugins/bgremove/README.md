@@ -57,6 +57,10 @@ On a cancel or a failure (the server is down, it is busy, an image is unreadable
 - The server keeps working on a request after the client hangs up (a cancel); the next request waits for it.
 - `--blur` always needs a value.
 
+## Weights from a paired machine
+
+The model files (about 170 MB, the pinned revision) can come from another machine you paired with `dock mesh pair`, instead of the internet: run `dock mesh pull bgremove`, or let dock do it before the server starts (`[mesh] weights_timeout` in `config.toml`, seconds, `0` turns it off). The other machine must have turned sharing on with `dock mesh share weights on` and be running `dock mesh serve`. Every file is checked against `weights.lock.json`.
+
 ## Tests
 
 `uv run pytest` in this folder runs the tests against a stand-in server. In `server/`, `uv run pytest` runs the HTTP tests with a fake engine; `BGREMOVE_MODEL=1 uv run pytest tests/test_engine.py` also runs the real BiRefNet_lite model.

@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7863
 start_timeout = 600
 
+[weights]
+hf = [{ repo = "baidu/Unlimited-OCR-2", revision = "cb16b920ec2249c4b280f3aa67942e00b5099122", include = ["*.safetensors", "*.json", "*.py"] }]
+
 [[commands]]
 name = "ocr"
 summary = "Read the text of an image (PNG, JPEG, WEBP, TIFF) or a scanned PDF into a Markdown or plain text file in the current folder (ocr, scan, text from image): ocr <file> [--format md] [-o name]"

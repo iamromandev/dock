@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MODELS = ("z-image-turbo",)
 DEFAULT_MODEL = MODELS[0]
 REPO = "filipstrand/Z-Image-Turbo-mflux-4bit"  # pre-quantized, not gated
+REVISION = "b3a8f31115a11f2f9e2fa0bfbc8d78dcc3e6568b"  # pins the weights; plugin.toml [weights] lists the same commit
 DEFAULT_STEPS = 9
 MIN_SIZE, MAX_SIZE, SIZE_MULTIPLE = 256, 2048, 16
 MIN_STEPS, MAX_STEPS = 1, 50
@@ -32,10 +33,15 @@ _gpu = threading.Lock()  # one generation at a time: the GPU and the model cache
 
 def _load(name):
     if name not in _models:
+        from huggingface_hub import snapshot_download
         from mflux.models.common.config import ModelConfig  # imported here so tests run without mflux
         from mflux.models.z_image.variants.z_image import ZImage
 
-        _models[name] = ZImage(model_config=ModelConfig.z_image_turbo(), model_path=REPO)
+        # the pinned snapshot, only the files plugin.toml [weights] lists (none is downloaded when they are cached)
+        path = snapshot_download(
+            REPO, revision=REVISION, allow_patterns=["*.safetensors", "*.json", "*.txt", "*.jinja"]
+        )
+        _models[name] = ZImage(model_config=ModelConfig.z_image_turbo(), model_path=path)
     return _models[name]
 
 

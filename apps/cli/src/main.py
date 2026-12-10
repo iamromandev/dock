@@ -81,6 +81,13 @@ built-in:
                             once per plugin and peer; never falls back to this machine
   mesh use <server> --local run it here again
   mesh routes               list the routes
+  mesh share weights on|off|status
+                            let paired machines copy the model weights of your installed plugins (default
+                            off); each file is checked against the plugin's weights.lock.json; needs the
+                            gateway running (dock mesh serve; with no server name it shares weights only)
+  mesh pull <plugin>        copy a plugin's missing model weights from a paired machine that shares them
+                            instead of the internet (command name or plugin id); exits 0 when nothing is
+                            missing afterwards, else 1
   host <folder> [--name <name>] [--port <port>] [--app mod:obj] [--cmd <command>] [--env K=V]... [--replace]
                 [--rebuild] [--allow-root] [--yes]
                             run your own Python web API (FastAPI, Starlette, Flask, Django; a pyproject.toml,

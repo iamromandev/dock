@@ -17,6 +17,9 @@ args = ["run", "--project", "server", "python", "server/src/serve.py"]
 port = 7868
 start_timeout = 900
 
+[weights]
+hf = [{ repo = "ZhengPeng7/BiRefNet_lite", revision = "aa62cd87eafb9cc43056d08ef3615a14628b831d", include = ["*.safetensors", "*.json", "BiRefNet_config.py", "birefnet.py"] }]
+
 [[commands]]
 name = "bgremove"
 summary = "Remove the background of a PNG, JPG or WebP image, writing <name>.nobg.png with a transparent background in the current folder, or with --bg COLOR (#rgb, #rrggbb or a CSS name) or --bg IMAGE (a file in the in folder) a new background, or with --blur N (1 to 100; always needs a number; not with --bg) a blurred one, keeping the input format (cut out the subject, remove background, transparent PNG, replace background): bgremove <image> [--bg COLOR|IMAGE] [--blur N] [-o name]"

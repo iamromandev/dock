@@ -1,0 +1,54 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "musetalk/musetalk.json",
+   "size": 748,
+   "sha256": "5b6923aee04d71692e0e9846c471e0a4ea07a4f686d39545e472bd4ba17e1b47"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "sd-vae/config.json",
+   "size": 547,
+   "sha256": "92d3dfb746fca211a2c9e019e285f8597412211728dce3c5bcf4eda0f2d62e7e"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "sd-vae/diffusion_pytorch_model.safetensors",
+   "size": 334643276,
+   "sha256": "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "whisper/config.json",
+   "size": 1983,
+   "sha256": "ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "whisper/model.safetensors",
+   "size": 151061672,
+   "sha256": "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "whisper/preprocessor_config.json",
+   "size": 184990,
+   "sha256": "9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666"
+  },
+  {
+   "kind": "file",
+   "root": "lipsync",
+   "path": "yunet.onnx",
+   "size": 232589,
+   "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+  }
+ ]
+}

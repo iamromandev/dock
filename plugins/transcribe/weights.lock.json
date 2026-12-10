@@ -1,0 +1,21 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "kind": "hf",
+   "repo": "mlx-community/whisper-large-v3-turbo",
+   "revision": "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb",
+   "path": "config.json",
+   "size": 268,
+   "git_sha1": "6ac9a52a28f70a2e5681c250a470eca6e9c8cc3e"
+  },
+  {
+   "kind": "hf",
+   "repo": "mlx-community/whisper-large-v3-turbo",
+   "revision": "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb",
+   "path": "weights.safetensors",
+   "size": 1613977612,
+   "sha256": "951ed3fc1203e6a62467abb2144a96ce7eafca8fa77e3704fdb8635ff3e7f8a6"
+  }
+ ]
+}

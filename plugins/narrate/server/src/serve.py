@@ -12,10 +12,12 @@ import sys
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 MODELS = ("kokoro",)
 DEFAULT_MODEL = MODELS[0]
 REPO = "mlx-community/Kokoro-82M-bf16"  # not gated
+REVISION = "a71e4d38b236d968966a2002c4c895dbd12b1c3c"  # pins the weights; plugin.toml [weights] lists the same commit
 VOICES = ("af_heart", "af_bella", "am_michael", "am_fenrir")
 DEFAULT_LANG = "en"
 LANGS = {"en": "a", "es": "e", "fr": "f", "it": "i", "pt": "p", "hi": "h", "ja": "j", "zh": "z"}  # to Kokoro codes
@@ -50,12 +52,20 @@ def _clear_cache():
     mx.clear_cache()
 
 
+def _snapshot() -> Path:
+    """The pinned snapshot in the Hugging Face cache, only the files plugin.toml [weights] lists (none is downloaded
+    when they are cached). A Path, so mlx-audio names the model from the cache folder (`hub/models--...--Kokoro-...`)."""
+    from huggingface_hub import snapshot_download
+
+    return Path(snapshot_download(REPO, revision=REVISION, allow_patterns=["config.json", "*.safetensors"]))
+
+
 def _load():
     global _model
     if _model is None:
         from mlx_audio.tts.utils import load_model  # imported here so tests run without mlx
 
-        _model = load_model(REPO)  # ty: ignore[invalid-argument-type]  # the str repo id is accepted at runtime
+        _model = load_model(_snapshot())
     return _model
 
 
