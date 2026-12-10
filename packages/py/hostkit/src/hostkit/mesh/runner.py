@@ -70,7 +70,9 @@ def shareable(store) -> dict[str, tuple[int, str | None]]:
             if short is None or short in out:
                 short = short or LLM
                 other = out[short][1] or "the built-in llm (Ollama)"
-                raise MeshError(f"{pid} and {other} would both be shared as '{short}': uninstall or rename one of them")
+                raise MeshError(
+                    f"{pid} and {other} would both be shared as '{short}': uninstall or rename one of them"
+                )
             out[short] = (m.server.port, pid)
     return out
 
@@ -81,8 +83,10 @@ def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
     known = shareable(store)
     bad = [s for s in servers if s not in known]
     if bad:
-        raise MeshError(f"cannot share {', '.join(repr(b) for b in bad)}: not an installed plugin with a server "
-                        f"(shareable: {', '.join(sorted(known))})")
+        raise MeshError(
+            f"cannot share {', '.join(repr(b) for b in bad)}: not an installed plugin with a server "
+            f"(shareable: {', '.join(sorted(known))})"
+        )
     return {s: known[s] for s in dict.fromkeys(servers)}
 
 
@@ -95,7 +99,7 @@ def status(store) -> Status | None:
         st = Status(pid, int(data["port"]), [str(s) for s in data["servers"]], float(data["started"]))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         with contextlib.suppress(OSError):
             path.unlink()
         return None
@@ -108,7 +112,13 @@ def status(store) -> Status | None:
 
 def _write_state(store, port: int, servers: list[str]) -> None:
     me = os.getpid()
-    state = {"pid": me, "lstart": pidstart.fingerprint(me), "port": port, "servers": servers, "started": time.time()}
+    state = {
+        "pid": me,
+        "lstart": pidstart.fingerprint(me),
+        "port": port,
+        "servers": servers,
+        "started": time.time(),
+    }
     ident.write_atomic(_state_path(store), json.dumps(state).encode("utf-8"), 0o600)
 
 
@@ -117,7 +127,7 @@ def _remove_own_state(store) -> None:
     try:
         if int(json.loads(_state_path(store).read_text(encoding="utf-8"))["pid"]) == os.getpid():
             _state_path(store).unlink()
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         pass
 
 
@@ -151,6 +161,7 @@ def _rotate_log(path: Path, fd: int, cap: int) -> None:
 
 def _resolver(store, plan: dict[str, tuple[int, str | None]]):
     """The port of a shared name as the installed manifest has it now (None: gone, or no [server] any more)."""
+
     def resolve(name: str) -> int | None:
         pid = plan[name][1]
         if pid is None:
@@ -178,6 +189,7 @@ def _ensurer(store, plan: dict[str, tuple[int, str | None]]):
     """Starts a shared plugin server that is down. server.ensure only starts a server the user approved when
     installing the plugin (it returns without doing anything otherwise), asks nothing, and the connection is then
     answered "not running"."""
+
     def ensure(name: str) -> None:
         pid = plan[name][1]
         if pid is not None:
@@ -188,11 +200,21 @@ def _ensurer(store, plan: dict[str, tuple[int, str | None]]):
 
 async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
     plan = validate(store, servers)
-    lock = _lock(store)  # held while the gateway lives: a second one is refused here, before it binds or writes anything
+    lock = _lock(
+        store
+    )  # held while the gateway lives: a second one is refused here, before it binds or writes anything
     try:
-        gw = Gateway(ident.load_or_create(store), Peers(store), {n: p for n, (p, _) in plan.items()}, port=port,
-                     bind=bind, ensure=_ensurer(store, plan), resolve=_resolver(store, plan), emit=emit,
-                     ensure_seconds=_ensure_seconds(store, plan))
+        gw = Gateway(
+            ident.load_or_create(store),
+            Peers(store),
+            {n: p for n, (p, _) in plan.items()},
+            port=port,
+            bind=bind,
+            ensure=_ensurer(store, plan),
+            resolve=_resolver(store, plan),
+            emit=emit,
+            ensure_seconds=_ensure_seconds(store, plan),
+        )
         await gw.start()
         _write_state(store, gw.port, list(plan))
         stop = asyncio.Event()
@@ -209,14 +231,16 @@ async def _run(store, servers: list[str], port: int, bind: str, emit) -> None:
         os.close(lock)
 
 
-def serve(store, servers: list[str], background: bool = False, port: int = DEFAULT_PORT,
-          bind: str = "0.0.0.0") -> Status | None:
+def serve(
+    store, servers: list[str], background: bool = False, port: int = DEFAULT_PORT, bind: str = "0.0.0.0"
+) -> Status | None:
     """Share these servers. Foreground: runs until Ctrl-C or SIGTERM and returns None. Background: starts a detached
     gateway, waits until it listens, and returns its Status. MeshError when a name is wrong or one is already running."""
     validate(store, servers)
     if status(store) is not None:
         raise MeshError("the mesh gateway is already running: stop it first with 'dock mesh stop'")
     if not background:
+
         def emit(line: str) -> None:
             print(f"{time.strftime('%H:%M:%S')} {line}", file=sys.stderr, flush=True)
 
@@ -228,7 +252,12 @@ def serve(store, servers: list[str], background: bool = False, port: int = DEFAU
     try:
         proc = subprocess.Popen(
             [sys.executable, "-m", "hostkit.mesh.runner", str(store.home), str(port), bind, *servers],
-            stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+            stdin=subprocess.DEVNULL,
+            stdout=fd,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
     finally:
         os.close(fd)
     deadline = time.monotonic() + START_WAIT

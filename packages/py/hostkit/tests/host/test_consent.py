@@ -37,7 +37,7 @@ def test_yes_allows_is_remembered_with_mode_0600_and_is_not_asked_again(tmp_path
     path = home / "host" / "consent.json"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert list(json.loads(path.read_text())) == [str(folder.resolve())]
-    consent.ensure(home, folder, approver())   # would be refused if it asked
+    consent.ensure(home, folder, approver())  # would be refused if it asked
 
 
 def test_a_typed_yes_allows_and_anything_else_declines_and_stores_nothing(tmp_path):

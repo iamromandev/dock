@@ -14,6 +14,7 @@ from __future__ import annotations
 import builtins
 import json
 from pathlib import Path
+from typing import Literal
 
 from hostkit.mesh import identity
 from hostkit.mesh.wire import MeshError
@@ -46,13 +47,17 @@ class Routes:
             routes, consents = data["routes"], data["consents"]
             if not (isinstance(routes, dict) and all(_strs(v, ("peer", "fp")) for v in routes.values())):
                 raise TypeError("routes")
-            if not (isinstance(consents, dict) and all(isinstance(v, list) and all(_strs(c, _KEYS) for c in v)
-                                                       for v in consents.values())):
+            if not (
+                isinstance(consents, dict)
+                and all(isinstance(v, list) and all(_strs(c, _KEYS) for c in v) for v in consents.values())
+            ):
                 raise TypeError("consents")
             return routes, consents
         except (OSError, ValueError, KeyError, TypeError) as e:
-            raise MeshError(f"{self.path} is damaged ({type(e).__name__}): repair it, or delete it and set the routes "
-                            "again with 'dock mesh use'") from e
+            raise MeshError(
+                f"{self.path} is damaged ({type(e).__name__}): repair it, or delete it and set the routes "
+                "again with 'dock mesh use'"
+            ) from e
 
     def _save(self, routes: dict, consents: dict) -> None:
         raw = json.dumps({"routes": routes, "consents": consents}, indent=2)
@@ -74,7 +79,11 @@ class Routes:
         with identity.locked(identity.mesh_dir(self.store)):
             routes, consents = self._load()
             routes[server] = {"peer": peer, "fp": fp}
+            auto = AutoRoutes(self.store)
+            servers = auto._load()
             self._save(routes, consents)
+            if server in servers:  # a server has one kind of route
+                auto._save([s for s in servers if s != server])
 
     def unset(self, server: str) -> str | None:
         """Remove the route; the peer it pointed to, or None when there was none."""
@@ -106,3 +115,65 @@ class Routes:
             if gone or kept != consents:
                 self._save({s: r for s, r in routes.items() if r["peer"] != peer}, kept)
             return gone
+
+
+class AutoRoutes:
+    """Servers that run on whichever paired peer is best at the time: <home>/mesh/auto.json = {"servers": [...]}.
+    A file of its own: an older dock's strict routes.json check never sees a shape it does not know."""
+
+    def __init__(self, store):
+        self.store = store
+        self.path = Path(store.home) / "mesh" / "auto.json"
+
+    def _load(self) -> builtins.list[str]:
+        if not self.path.exists():
+            return []
+        try:
+            servers = json.loads(self.path.read_text(encoding="utf-8"))["servers"]
+            if not (isinstance(servers, list) and all(isinstance(s, str) for s in servers)):
+                raise TypeError("servers")
+            return servers
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise MeshError(
+                f"{self.path} is damaged ({type(e).__name__}): repair it, or delete it and set the routes "
+                "again with 'dock mesh use'"
+            ) from e
+
+    def _save(self, servers: builtins.list[str]) -> None:
+        identity.write_atomic(self.path, json.dumps({"servers": servers}, indent=2).encode("utf-8"), 0o600)
+
+    def all(self) -> builtins.list[str]:
+        return sorted(self._load())
+
+    def has(self, server: str) -> bool:
+        return server in self._load()
+
+    def set(self, server: str) -> None:
+        """Route `server` automatically (replacing its fixed route, if any)."""
+        with identity.locked(identity.mesh_dir(self.store)):
+            servers = self._load()
+            routes = Routes(self.store)
+            fixed, consents = (
+                routes._load()
+            )  # both files read before either is written: a damaged one changes nothing
+            if (
+                server not in servers
+            ):  # the new route first: a crash between the writes leaves both, and fixed wins
+                self._save([*servers, server])
+            if fixed.pop(server, None) is not None:
+                routes._save(fixed, consents)
+
+    def unset(self, server: str) -> bool:
+        with identity.locked(identity.mesh_dir(self.store)):
+            servers = self._load()
+            if server not in servers:
+                return False
+            self._save([s for s in servers if s != server])
+            return True
+
+
+def routed(store, server: str) -> Literal["fixed", "auto"] | None:
+    """How `server` is routed to a paired machine, or None when it runs here."""
+    if Routes(store).get(server) is not None:
+        return "fixed"
+    return "auto" if AutoRoutes(store).has(server) else None

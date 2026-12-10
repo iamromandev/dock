@@ -77,6 +77,8 @@ built-in:
   mesh use <server> <peer>  run a server (a plugin's short name, or llm) on a paired machine instead of here;
                             each plugin asks once before it uses the peer, and a run fails (no fallback to
                             this machine) while the peer is down; the plugin must be installed on both
+  mesh use <server> --auto  pick the best online peer on every run (idle, then GPU, then free memory); asks
+                            once per plugin and peer; never falls back to this machine
   mesh use <server> --local run it here again
   mesh routes               list the routes
   host <folder> [--name <name>] [--port <port>] [--app mod:obj] [--cmd <command>] [--env K=V]... [--replace]

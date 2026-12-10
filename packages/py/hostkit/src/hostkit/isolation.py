@@ -22,10 +22,10 @@ from pathlib import Path
 from hostkit import API_VERSION
 from hostkit.manifest import Manifest, ManifestError
 
-LABEL = "dev.dock.owner"            # value: <hostname>:<pid> of the dock process that owns the container
+LABEL = "dev.dock.owner"  # value: <hostname>:<pid> of the dock process that owns the container
 ENV_ALLOW = ("LANG", "TZ")  # the only host variables a container sees (never PATH: the image has its own)
 REMOVE_TIMEOUT = 10
-SWEEP_TIMEOUT = 5   # all of the startup sweep, so a stuck runtime cannot hold up every dock command
+SWEEP_TIMEOUT = 5  # all of the startup sweep, so a stuck runtime cannot hold up every dock command
 
 _names = itertools.count(1)
 
@@ -37,8 +37,9 @@ class Config:
 
 KNOWN_KEYS = ("runtime",)
 _NAME = "container"
-NO_RUNTIME = ("no container runtime found (install docker or podman, "
-              "or set [container] runtime in {config_path})")
+NO_RUNTIME = (
+    "no container runtime found (install docker or podman, or set [container] runtime in {config_path})"
+)
 
 
 def _looks_like_container(name: str) -> bool:
@@ -79,7 +80,9 @@ def _reject_lookalikes(data: dict, path) -> None:
     """No [container] table: refuse what is plainly meant as one (a typo must not mean 'the default runtime')."""
     for key in data:
         if key.lower() in KNOWN_KEYS:
-            raise ManifestError(f"{path}: '{key}' is at the top level; container settings belong in a [container] table")
+            raise ManifestError(
+                f"{path}: '{key}' is at the top level; container settings belong in a [container] table"
+            )
         if key != _NAME and _looks_like_container(key):
             raise ManifestError(f"{path}: [{key}] is not a known table; did you mean [container]?")
 
@@ -87,10 +90,11 @@ def _reject_lookalikes(data: dict, path) -> None:
 @dataclass
 class Launch:
     """What to spawn for a plugin: argv, the environment of that process, and the container to clean up."""
+
     argv: list[str]
     env: dict[str, str]
-    runtime: str     # the container runtime
-    container: str   # the container's name, for `rm -f`
+    runtime: str  # the container runtime
+    container: str  # the container's name, for `rm -f`
 
 
 def image_tag(m: Manifest) -> str:
@@ -127,7 +131,9 @@ def _mountable(m: Manifest, path, what: str) -> str:
     text = str(path)
     bad = next((c for c in MOUNT_UNSAFE if c in text), None)
     if bad:
-        raise ManifestError(f"{m.id}: cannot mount the {what} {text}: its path contains '{bad}'; use a path without it")
+        raise ManifestError(
+            f"{m.id}: cannot mount the {what} {text}: its path contains '{bad}'; use a path without it"
+        )
     return text
 
 
@@ -157,8 +163,19 @@ def _same_path(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
-def run_argv(runtime: str, m: Manifest, *, name: str, data_dir, cwd, uid_gid, env: dict[str, str],
-             passthrough=(), work_dir=None, in_dir=None) -> list[str]:
+def run_argv(
+    runtime: str,
+    m: Manifest,
+    *,
+    name: str,
+    data_dir,
+    cwd,
+    uid_gid,
+    env: dict[str, str],
+    passthrough=(),
+    work_dir=None,
+    in_dir=None,
+) -> list[str]:
     """The `run` command line. uid_gid is None where there is no POSIX user (Windows).
 
     `env` is set by value; `passthrough` names are given as a bare `-e NAME`, so the runtime client reads
@@ -167,17 +184,35 @@ def run_argv(runtime: str, m: Manifest, *, name: str, data_dir, cwd, uid_gid, en
     `in_dir` is mounted read-only at the same path for a plugin with fs:read:in.
     """
     return [
-        runtime, "run", "-i", "--rm", "--pull", "never", "--name", name, "--label", f"{LABEL}={owner_label()}",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
+        runtime,
+        "run",
+        "-i",
+        "--rm",
+        "--pull",
+        "never",
+        "--name",
+        name,
+        "--label",
+        f"{LABEL}={owner_label()}",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
         *(["--user", f"{uid_gid[0]}:{uid_gid[1]}"] if uid_gid else []),
         *(["--network", "none"] if "network" not in m.permissions else []),
         *_bind(_mountable(m, data_dir, "data directory")),
         *_folder_mounts(m, cwd, in_dir),
         *(_bind(_mountable(m, work_dir, "work folder")) if work_dir is not None else []),
-        "--workdir", "/plugin",
+        "--workdir",
+        "/plugin",
         *[x for k, v in env.items() for x in ("-e", f"{k}={v}")],
         *[x for n in passthrough for x in ("-e", n)],
-        image_tag(m), m.container.cmd, *m.container.args,
+        image_tag(m),
+        m.container.cmd,
+        *m.container.args,
     ]
 
 
@@ -230,7 +265,9 @@ def ensure_image(cfg: Config, store, m: Manifest, force: bool = False) -> None:
         try:
             code = subprocess.run(
                 [cfg.runtime, "build", "-t", tag, "-f", str(m.root / m.container.dockerfile), str(m.root)],
-                stdout=log, stderr=subprocess.STDOUT, check=False,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
             ).returncode
         except OSError as e:
             log.write(f"cannot run {cfg.runtime}: {e}\n")
@@ -241,7 +278,9 @@ def ensure_image(cfg: Config, store, m: Manifest, force: bool = False) -> None:
 
 def _require_dockerfile(m: Manifest) -> None:
     if not (m.root / m.container.dockerfile).is_file():
-        raise ManifestError(f"{m.id}: the plugin has no Dockerfile ({m.container.dockerfile}): add one and reinstall it")
+        raise ManifestError(
+            f"{m.id}: the plugin has no Dockerfile ({m.container.dockerfile}): add one and reinstall it"
+        )
 
 
 def forget_image(store, m: Manifest) -> None:
@@ -252,14 +291,18 @@ def forget_image(store, m: Manifest) -> None:
     one line on stderr says the image may be stale and how to rebuild it.
     """
     tag = image_tag(m)
-    stale = f"dock: old image {tag} may be stale ({{why}}); fix the runtime, then run: dock plugin build {m.id}"
+    stale = (
+        f"dock: old image {tag} may be stale ({{why}}); fix the runtime, then run: dock plugin build {m.id}"
+    )
     try:
         runtime = resolve_runtime(config(store), store)
     except ManifestError as e:
         store.notice(stale.format(why=str(e).replace("\n", " ")))
         return
     try:
-        subprocess.run([runtime, "image", "rm", "-f", tag], capture_output=True, timeout=REMOVE_TIMEOUT, check=False)
+        subprocess.run(
+            [runtime, "image", "rm", "-f", tag], capture_output=True, timeout=REMOVE_TIMEOUT, check=False
+        )
     except (OSError, subprocess.TimeoutExpired) as e:
         store.notice(stale.format(why=f"{runtime_label(runtime)} did not answer: {e}"))
 
@@ -364,8 +407,9 @@ def in_folder(store, m: Manifest, cwd) -> Path | None:
     return real
 
 
-def prepare(store, m: Manifest, cwd: str | None = None, work_dir=None,
-            extra_env: Mapping[str, str] | None = None) -> Launch:
+def prepare(
+    store, m: Manifest, cwd: str | None = None, work_dir=None, extra_env: Mapping[str, str] | None = None
+) -> Launch:
     """Decide how to spawn `m`: in a container, building its image first if needed. `extra_env`: see container_env."""
     cfg = _resolved(store)
     _require_dockerfile(m)
@@ -384,9 +428,16 @@ def prepare(store, m: Manifest, cwd: str | None = None, work_dir=None,
 
     name = container_name(m)
     argv = run_argv(
-        cfg.runtime, m, name=name, data_dir=data_dir, cwd=cwd,
+        cfg.runtime,
+        m,
+        name=name,
+        data_dir=data_dir,
+        cwd=cwd,
         uid_gid=(os.getuid(), os.getgid()) if hasattr(os, "getuid") else None,
-        env=container_env(m, extra_env), passthrough=passthrough_env(m, extra_env or ()), work_dir=work_dir, in_dir=in_dir,
+        env=container_env(m, extra_env),
+        passthrough=passthrough_env(m, extra_env or ()),
+        work_dir=work_dir,
+        in_dir=in_dir,
     )
     # The runtime client keeps the host environment (it needs DOCKER_HOST and friends, and resolves the
     # value-free `-e NAME` entries from it); only the -e entries above reach the plugin.
@@ -398,7 +449,10 @@ def remove(launch: Launch, log=None, timeout: float = REMOVE_TIMEOUT) -> None:
     try:
         r = subprocess.run(
             [launch.runtime, "rm", "-f", launch.container],
-            capture_output=True, text=True, timeout=timeout, check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
         # With --rm the container is usually gone already; that is not worth reporting.
         if r.returncode != 0 and "No such container" not in r.stderr:
@@ -412,7 +466,7 @@ def _note(log, text: str) -> None:
         try:
             log.write(f"dock: {text}\n")
             log.flush()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
 
 
@@ -450,11 +504,21 @@ def sweep(store) -> list[str]:
     deadline = time.monotonic() + SWEEP_TIMEOUT
     try:
         listing = subprocess.run(
-            [runtime, "ps", "-a", "--filter", f"label={LABEL}",
-             "--format", f'{{{{.Names}}}} {{{{.Label "{LABEL}"}}}}'],
-            capture_output=True, text=True, timeout=SWEEP_TIMEOUT, check=False,
+            [
+                runtime,
+                "ps",
+                "-a",
+                "--filter",
+                f"label={LABEL}",
+                "--format",
+                f'{{{{.Names}}}} {{{{.Label "{LABEL}"}}}}',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=SWEEP_TIMEOUT,
+            check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return []
     removed = []
     for line in listing.stdout.splitlines():

@@ -70,21 +70,47 @@ def world(make_machine):
     a_store, a = make_machine("a")
     b_store, b = make_machine("b")
     _, c = make_machine("c")
-    Peers(a_store).add(Peer(name="bee", fingerprint=b.fingerprint, address="127.0.0.1", port=0, proto=1,
-                            cert_pem=b.cert_pem.decode()))
+    Peers(a_store).add(
+        Peer(
+            name="bee",
+            fingerprint=b.fingerprint,
+            address="127.0.0.1",
+            port=0,
+            proto=1,
+            cert_pem=b.cert_pem.decode(),
+        )
+    )
     echo = Echo()
     lines, opened = [], []
     lives = []
 
     def start(shared=None, **kw):
         kw.setdefault("bind", "127.0.0.1")
-        gw = gateway.Gateway(a, Peers(a_store), shared if shared is not None else {"echo": echo.port}, port=0,
-                             emit=lines.append, **kw)
+        gw = gateway.Gateway(
+            a,
+            Peers(a_store),
+            shared if shared is not None else {"echo": echo.port},
+            port=0,
+            emit=lines.append,
+            **kw,
+        )
         lives.append(live := Live(gw))
         return live
 
-    yield type("W", (), {"a": a, "b": b, "c": c, "a_store": a_store, "start": staticmethod(start), "lines": lines, "echo": echo,
-                         "opened": opened})
+    yield type(
+        "W",
+        (),
+        {
+            "a": a,
+            "b": b,
+            "c": c,
+            "a_store": a_store,
+            "start": staticmethod(start),
+            "lines": lines,
+            "echo": echo,
+            "opened": opened,
+        },
+    )
     for live in lives:
         live.stop()
     echo.sock.close()
@@ -131,7 +157,9 @@ def test_an_unpaired_cert_gets_no_answer(world):
     with pytest.raises((MeshError, OSError)) as caught:
         ask(world, live, {"op": "list"}, ident=world.c)
     # the client sees the TLS alert as a reset or an SSL error, or the connection ending early; never a timeout
-    assert isinstance(caught.value, ConnectionResetError | ssl.SSLError) or "ended early" in str(caught.value), repr(caught.value)
+    assert isinstance(caught.value, ConnectionResetError | ssl.SSLError) or "ended early" in str(
+        caught.value
+    ), repr(caught.value)
     assert _wait_for(lambda: world.lines)
     assert "peer=-" in world.lines[0] and "closed: SSLCertVerificationError" in world.lines[0], world.lines
 
@@ -202,12 +230,28 @@ def test_open_starts_a_down_server_through_ensure_and_then_connects(world):
     assert calls == ["late"]
 
 
-@pytest.mark.parametrize("host, private", [
-    ("127.0.0.1", True), ("10.1.2.3", True), ("172.16.0.1", True), ("172.31.255.255", True), ("192.168.1.5", True),
-    ("169.254.9.9", True), ("::1", True), ("fe80::1%en0", True), ("fd12:3456::1", True), ("::ffff:192.168.1.5", True),
-    ("8.8.8.8", False), ("172.32.0.1", False), ("100.64.0.1", False), ("2001:4860::1", False),
-    ("::ffff:8.8.8.8", False), ("not an address", False), ("", False),
-])
+@pytest.mark.parametrize(
+    "host, private",
+    [
+        ("127.0.0.1", True),
+        ("10.1.2.3", True),
+        ("172.16.0.1", True),
+        ("172.31.255.255", True),
+        ("192.168.1.5", True),
+        ("169.254.9.9", True),
+        ("::1", True),
+        ("fe80::1%en0", True),
+        ("fd12:3456::1", True),
+        ("::ffff:192.168.1.5", True),
+        ("8.8.8.8", False),
+        ("172.32.0.1", False),
+        ("100.64.0.1", False),
+        ("2001:4860::1", False),
+        ("::ffff:8.8.8.8", False),
+        ("not an address", False),
+        ("", False),
+    ],
+)
 def test_only_private_and_loopback_sources_are_allowed(host, private):
     # bug: a public address accepted, or a range (172.16/12 edge, ULA, mapped v4) mis-judged
     assert gateway.is_private_source(host) is private
@@ -234,11 +278,17 @@ def _wait_for(predicate, seconds=5.0):
     return predicate()
 
 
-@pytest.mark.parametrize("raw, note", [
-    (b"", "TimeoutError"),
-    (struct.pack(">H", wire.MAX_HEADER + 1) + b"x" * 50, "outside 1.."),
-    (struct.pack(">H", 4000) + b"[" * 4000, "header is not JSON"),  # nested deep enough to overflow the JSON parser
-])
+@pytest.mark.parametrize(
+    "raw, note",
+    [
+        (b"", "TimeoutError"),
+        (struct.pack(">H", wire.MAX_HEADER + 1) + b"x" * 50, "outside 1.."),
+        (
+            struct.pack(">H", 4000) + b"[" * 4000,
+            "header is not JSON",
+        ),  # nested deep enough to overflow the JSON parser
+    ],
+)
 def test_a_header_that_is_too_slow_too_big_or_too_deep_closes_the_connection(world, raw, note):
     # bug: waiting forever for the header, reading one over the limit, or a RecursionError escaping the handler
     live = world.start(header_seconds=0.3)
@@ -343,7 +393,9 @@ def test_a_connection_that_never_handshakes_is_dropped_and_refusals_are_logged_o
         sock.settimeout(3)
         assert sock.recv(1) == b""
         refused.append(sock)
-    assert [line for line in world.lines if "refused" in line] and len([ln for ln in world.lines if "refused" in ln]) == 1
+    assert [line for line in world.lines if "refused" in line] and len(
+        [ln for ln in world.lines if "refused" in ln]
+    ) == 1
     assert held.recv(1) == b""  # dropped after 0.5 s without a handshake
     for sock in refused:
         sock.close()

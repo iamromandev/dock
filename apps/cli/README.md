@@ -363,8 +363,9 @@ dock mesh serve <server>... [--background] [--port 7900]
                                   share installed plugin servers (their short name, e.g. `transcribe`) or `llm`
 dock mesh stop                    stop the background gateway
 dock mesh use <server> <peer>     run <server> on <peer> instead of here
+dock mesh use <server> --auto     run <server> on the best online peer, picked on every run
 dock mesh use <server> --local    run it here again
-dock mesh routes                  list the routes (server and peer)
+dock mesh routes                  list the routes (server and peer, or `auto`)
 dock mesh forget <peer>           unpair, and drop that peer's routes and consents
 ```
 
@@ -381,6 +382,22 @@ runs fail until you run `dock mesh use <server> <peer>` again. A plugin that is 
 (`dock <command>` of that plugin), still starts its server on this machine; only plugins that use it are routed.
 If `mesh/routes.json` is damaged every run that uses a server fails (it never reads as "no routes"): repair the file, or
 delete it and set the routes again.
+
+**Details.** `dock mesh peers` shows, under each online peer, what it reports: GPU (cuda, mps or none, its name and
+memory), free and total memory, cpus, OS and architecture, its dock version, and for each server it shares whether it
+is running and how many mesh sessions use it (`idle`, `n sessions`, `stopped`). A value a peer cannot detect shows as
+`?`. A peer running an older dock does not answer this and shows `details unknown`; it is still listed and usable.
+
+**Automatic routing.** `dock mesh use <server> --auto` (kept in `mesh/auto.json` under the dock home, `DOCK_HOME`, default `~/.dock`, beside `routes.json`; `use <server> <peer>` or
+`--local` replaces it, and `dock mesh forget` leaves it) asks every paired peer at once on each run and picks the best
+online peer that shares the server: not busy first, then the best GPU (cuda, mps, none, unknown), then the most free
+memory, then the lowest round trip, then the name. Peers with an older dock rank after every peer that reports details.
+It says which peer it chose (`lipsync: on gpubox (auto: cuda, idle)`) and keeps it for that run (for `llm`, for the
+session's forwarder, and every `llm.chat` is checked against it). It never picks this machine: if no peer is online,
+sharing the server and allowed, the run fails and names each peer with the reason. Consent is asked once per plugin,
+server and peer, and a "no" moves on to the next peer. Without a terminal it uses the best peer already allowed, says
+which better one it skipped, and fails with a hint to run once in a terminal when none is allowed. "Idle" counts mesh
+sessions only; free memory is a hint, not a guarantee.
 
 **Consent.** The first time a plugin would use a server on a peer, dock asks `Allow <plugin id> to use the <server>
 server on <peer>? [y/N]` and keeps the answer per plugin, server and peer (and the peer's fingerprint); the plugin

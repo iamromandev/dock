@@ -22,7 +22,11 @@ def make(tmp_path, files):
     ("files", "kind", "lock"),
     [
         ({"pyproject.toml": "", "main.py": FASTAPI.format(n="app")}, "uv", False),
-        ({"pyproject.toml": "", "uv.lock": "", "requirements.txt": "", "main.py": FASTAPI.format(n="app")}, "uv", True),
+        (
+            {"pyproject.toml": "", "uv.lock": "", "requirements.txt": "", "main.py": FASTAPI.format(n="app")},
+            "uv",
+            True,
+        ),
         ({"requirements.txt": "flask\n", "app.py": FLASK.format(n="app")}, "pip", False),
     ],
 )
@@ -49,7 +53,9 @@ def test_a_folder_with_neither_file_is_an_error(tmp_path):
         ("src/pkg/main.py", FASTAPI.format(n="app"), "pkg.main:app", "uvicorn"),
     ],
 )
-def test_the_entry_is_the_module_level_app_object_and_the_framework_picks_the_server(tmp_path, path, source, entry, server):
+def test_the_entry_is_the_module_level_app_object_and_the_framework_picks_the_server(
+    tmp_path, path, source, entry, server
+):
     # bug: Flask run under uvicorn (or the reverse), or the object name / dotted module is wrong
     p = detect.plan(make(tmp_path, {"requirements.txt": "", path: source}))
     assert (p.entry, p.server) == (entry, server)
@@ -58,7 +64,12 @@ def test_the_entry_is_the_module_level_app_object_and_the_framework_picks_the_se
 
 def test_django_uses_gunicorn_with_the_wsgi_application_and_its_settings(tmp_path):
     # bug: Django has no FastAPI-style object, so it would be reported as "no app found"
-    p = detect.plan(make(tmp_path, {"requirements.txt": "django", "mysite/wsgi.py": "application = get_wsgi_application()\n"}))
+    p = detect.plan(
+        make(
+            tmp_path,
+            {"requirements.txt": "django", "mysite/wsgi.py": "application = get_wsgi_application()\n"},
+        )
+    )
     assert (p.entry, p.server) == ("mysite.wsgi:application", "gunicorn")
     assert p.env["DJANGO_SETTINGS_MODULE"] == "mysite.settings"
 
@@ -96,7 +107,18 @@ def test_no_candidate_or_several_list_what_was_found_and_suggest_app(tmp_path, f
 )
 def test_app_skips_detection_and_picks_the_server_from_the_constructor(tmp_path, app, files, server):
     # bug: --app is ignored, or a Flask object is served by uvicorn
-    p = detect.plan(make(tmp_path, {"requirements.txt": "", "main.py": FASTAPI.format(n="x"), "other.py": FASTAPI.format(n="y"), **files}), app=app)
+    p = detect.plan(
+        make(
+            tmp_path,
+            {
+                "requirements.txt": "",
+                "main.py": FASTAPI.format(n="x"),
+                "other.py": FASTAPI.format(n="y"),
+                **files,
+            },
+        ),
+        app=app,
+    )
     assert (p.entry, p.server) == (app, server)
 
 
@@ -131,8 +153,12 @@ def test_a_folder_dockerfile_wins_over_detection_and_conflicts_with_app(tmp_path
 
 def test_a_package_name_that_is_not_an_identifier_is_skipped_with_a_note(tmp_path):
     # bug: "x\nRUN evil" or "a-b" becomes DJANGO_SETTINGS_MODULE in the generated Dockerfile
-    files = {"requirements.txt": "", "good/wsgi.py": "application = 1\n", "bad-name/wsgi.py": "application = 1\n",
-             "src/ev il/main.py": FASTAPI.format(n="app")}
+    files = {
+        "requirements.txt": "",
+        "good/wsgi.py": "application = 1\n",
+        "bad-name/wsgi.py": "application = 1\n",
+        "src/ev il/main.py": FASTAPI.format(n="app"),
+    }
     p = detect.plan(make(tmp_path, files))
     assert p.entry == "good.wsgi:application" and len(p.notes) == 2
     assert any("bad-name" in n for n in p.notes) and any("ev il" in n for n in p.notes)
@@ -140,5 +166,9 @@ def test_a_package_name_that_is_not_an_identifier_is_skipped_with_a_note(tmp_pat
 
 def test_a_source_file_that_blows_the_parser_is_ignored(tmp_path):
     # bug: a deeply nested expression crashes dock with RecursionError or MemoryError
-    files = {"requirements.txt": "", "main.py": "x = " + "1+" * 100000 + "1\n", "app.py": FASTAPI.format(n="app")}
+    files = {
+        "requirements.txt": "",
+        "main.py": "x = " + "1+" * 100000 + "1\n",
+        "app.py": FASTAPI.format(n="app"),
+    }
     assert detect.plan(make(tmp_path, files)).entry == "app:app"

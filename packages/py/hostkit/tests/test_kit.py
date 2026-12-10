@@ -28,7 +28,9 @@ class Kit(unittest.TestCase):
             with self.assertRaisesRegex(ManifestError, "kit is not available"):
                 kit.kit_path()
 
-    def test_source_kit_is_found_beside_the_plugin_kit_package(self):  # catches: a wrong parents[N] in the fallback
+    def test_source_kit_is_found_beside_the_plugin_kit_package(
+        self,
+    ):  # catches: a wrong parents[N] in the fallback
         source = self.tmp / "py" / "plugkit" / "src" / "plugkit"
         source.mkdir(parents=True)
         fake_file = self.tmp / "py" / "hostkit" / "src" / "hostkit" / "kit.py"
@@ -75,15 +77,23 @@ class Kit(unittest.TestCase):
 
     def test_wheel_bundles_the_kit_without_pycache(self):
         out = self.tmp / "dist"
-        subprocess.run(["uv", "build", "--wheel", "--python", "3.15.2", "--out-dir", str(out), str(ROOT)],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["uv", "build", "--wheel", "--python", "3.15.2", "--out-dir", str(out), str(ROOT)],
+            check=True,
+            capture_output=True,
+        )
         (wheel,) = out.glob("*.whl")
         names = zipfile.ZipFile(wheel).namelist()
         prefix = "hostkit/_kit/plugkit/"
-        want = {p.relative_to(SOURCE).as_posix(): p.read_bytes()
-                for p in SOURCE.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+        want = {
+            p.relative_to(SOURCE).as_posix(): p.read_bytes()
+            for p in SOURCE.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        }
         archive = zipfile.ZipFile(wheel)
-        have = {n[len(prefix):]: archive.read(n) for n in names if n.startswith(prefix) and not n.endswith("/")}
+        have = {
+            n[len(prefix) :]: archive.read(n) for n in names if n.startswith(prefix) and not n.endswith("/")
+        }
         self.assertEqual(have, want)
         self.assertFalse([n for n in names if "__pycache__" in n])
 
@@ -91,6 +101,7 @@ class Kit(unittest.TestCase):
 class KitInManifest(unittest.TestCase):
     def load(self, line):
         import test_catalog as tc
+
         root = tc.make_plugin(Path(tempfile.mkdtemp(prefix="dock-kitm-")), "p", "dev.t.p")
         self.addCleanup(shutil.rmtree, root.parent, ignore_errors=True)
         toml = root / "plugin.toml"
@@ -113,6 +124,7 @@ class KitInStore(unittest.TestCase):
     def setUp(self):
         import test_catalog as tc
         from hostkit.store import Store
+
         self.tmp = Path(tempfile.mkdtemp(prefix="dock-kits-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = Store(self.tmp / "home")
@@ -136,10 +148,13 @@ class KitInStore(unittest.TestCase):
         self.assertEqual(plain, ["Dockerfile", "plugin.toml"])
         self.declare_kit()
         root = self.store.install(self.src).root
-        self.assertEqual(self.files(root), ["Dockerfile", "plugin.toml", "plugkit", "plugkit/VENDORED",
-                                            "plugkit/a.py"])
+        self.assertEqual(
+            self.files(root), ["Dockerfile", "plugin.toml", "plugkit", "plugkit/VENDORED", "plugkit/a.py"]
+        )
         self.assertEqual((root / "plugkit" / "a.py").read_bytes(), (self.fake / "a.py").read_bytes())
-        self.assertEqual(self.files(root.parent), [root.name, *[f"{root.name}/{f}" for f in self.files(root)]])
+        self.assertEqual(
+            self.files(root.parent), [root.name, *[f"{root.name}/{f}" for f in self.files(root)]]
+        )
 
     def test_source_with_its_own_kit_is_refused_and_old_install_stays(self):
         old = self.store.install(self.src).root
@@ -162,6 +177,7 @@ class KitInStore(unittest.TestCase):
 
     def test_reinstall_picks_up_the_kit_edit_and_forgets_the_image(self):
         from hostkit import isolation
+
         self.declare_kit()
         self.store.install(self.src)
         (self.fake / "a.py").write_text("x = 2\n")
@@ -172,6 +188,7 @@ class KitInStore(unittest.TestCase):
 
     def test_staged_copy_installs_and_updates_with_the_kit_byte_identical(self):
         from hostkit.store import staged
+
         self.declare_kit()
         with staged(self.src) as copy:
             root = self.store.install(copy).root
@@ -185,6 +202,7 @@ class KitInStore(unittest.TestCase):
 
     def test_edited_copy_of_the_kit_in_the_source_is_refused(self):
         from hostkit.store import staged
+
         self.declare_kit()
         with staged(self.src) as copy:
             (copy / "plugkit" / "a.py").write_text("evil = 1\n")
@@ -209,6 +227,7 @@ class KitInStore(unittest.TestCase):
 
     def test_staging_never_touches_a_dotted_neighbour_and_survives_a_leftover(self):
         import test_catalog as tc
+
         other = tc.make_plugin(self.tmp, "other", "dev.t.p", "1.new")
         neighbour = self.store.install(other).root
         (neighbour / "mark").write_text("keep")
@@ -237,6 +256,7 @@ class KitInStore(unittest.TestCase):
 
     def test_staged_copy_has_the_kit_when_declared(self):
         from hostkit.store import staged
+
         self.declare_kit()
         with staged(self.src) as copy:
             self.assertTrue((copy / "plugkit" / "a.py").is_file())

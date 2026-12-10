@@ -318,6 +318,7 @@ class DockIsolated(RecordingRuntimeCase):
         super().setUp()
         for path in self.PLUGINS:
             self.store.install(path)
+
     def plugin_copy(self, src: Path, plugin_id: str, edit=None) -> Path:
         """A copy of a fixture under its own id (so its image is the test's own), optionally edited first."""
         copies = self.tmp / "copies"

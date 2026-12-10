@@ -16,25 +16,38 @@ class Fake:
         self.logs_out = ""
         self.dockerfile = self.ignore = None
         self.images: set[str] = set()
-        self.ps_extra = ""        # raw lines appended to the `ps` output
-        self.expose = "null"      # the image's Config.ExposedPorts, as JSON
-        self.image_user = ""      # the image's Config.User
-        self.volumes = "null"     # the image's Config.Volumes, as JSON
+        self.ps_extra = ""  # raw lines appended to the `ps` output
+        self.expose = "null"  # the image's Config.ExposedPorts, as JSON
+        self.image_user = ""  # the image's Config.User
+        self.volumes = "null"  # the image's Config.Volumes, as JSON
         self.image_labels: dict[str, dict[str, str]] = {}
         self.run_result = Result(0, "abc123")
 
     def add(self, name: str, status: str = "Up 5 minutes", port: int = 8123, folder: str = "/srv/x"):
         self.rows[f"dock-host-{name}"] = {
-            "Names": f"dock-host-{name}", "Status": status,
-            "labels": {"dev.dock.host": name, "dev.dock.host.folder": folder, "dev.dock.host.port": str(port), "other": "1"},
+            "Names": f"dock-host-{name}",
+            "Status": status,
+            "labels": {
+                "dev.dock.host": name,
+                "dev.dock.host.folder": folder,
+                "dev.dock.host.port": str(port),
+                "other": "1",
+            },
         }
 
     @staticmethod
     def ps_line(row: dict) -> str:
         """One line of the `ps --format` the code asks for: each label a JSON key of its own."""
         lab = row["labels"]
-        return json.dumps({"name": row["Names"], "status": row["Status"], "host": lab.get("dev.dock.host", ""),
-                           "port": lab.get("dev.dock.host.port", ""), "folder": lab.get("dev.dock.host.folder", "")})
+        return json.dumps(
+            {
+                "name": row["Names"],
+                "status": row["Status"],
+                "host": lab.get("dev.dock.host", ""),
+                "port": lab.get("dev.dock.host.port", ""),
+                "folder": lab.get("dev.dock.host.folder", ""),
+            }
+        )
 
     def verbs(self) -> list[str]:
         return [c[0] for c in self.calls]
@@ -54,7 +67,9 @@ class Fake:
             if self.build_result.code == 0:
                 tag = args[args.index("-t") + 1]
                 self.images.add(tag)
-                self.image_labels[tag] = dict(a.split("=", 1) for i, a in enumerate(args) if args[i - 1] == "--label")
+                self.image_labels[tag] = dict(
+                    a.split("=", 1) for i, a in enumerate(args) if args[i - 1] == "--label"
+                )
             return self.build_result
         if verb == "image":
             return self.image(args)
@@ -65,8 +80,11 @@ class Fake:
             labels = [args[i + 1] for i, a in enumerate(args) if a == "--label"]
             if self.run_result.code != 0:
                 return self.run_result
-            self.rows[name] = {"Names": name, "Status": self.run_status,
-                               "labels": dict(x.split("=", 1) for x in labels)}
+            self.rows[name] = {
+                "Names": name,
+                "Status": self.run_status,
+                "labels": dict(x.split("=", 1) for x in labels),
+            }
             return self.run_result
         if verb == "rm":
             for n in args[2:]:
@@ -75,7 +93,7 @@ class Fake:
         if verb == "logs":
             lines = self.logs_out.splitlines()
             if "--tail" in args:
-                lines = lines[-int(args[args.index("--tail") + 1]):]
+                lines = lines[-int(args[args.index("--tail") + 1]) :]
             return Result(0, "\n".join(lines))
         return Result(1, f"unexpected {args}")
 
@@ -86,8 +104,16 @@ class Fake:
             fmt = args[args.index("--format") + 1] if "--format" in args else ""
             if "Labels" in fmt:
                 return Result(0, json.dumps(self.image_labels.get(args[-1])))
-            return Result(0, self.expose if "ExposedPorts" in fmt else self.image_user if "Config.User" in fmt
-                          else self.volumes if "Volumes" in fmt else "[{}]")
+            return Result(
+                0,
+                self.expose
+                if "ExposedPorts" in fmt
+                else self.image_user
+                if "Config.User" in fmt
+                else self.volumes
+                if "Volumes" in fmt
+                else "[{}]",
+            )
         if args[1] == "ls":
             repo = args[args.index("--filter") + 1].split("=", 1)[1]
             return Result(0, "\n".join(sorted(t for t in self.images if t.rsplit(":", 1)[0] == repo)))

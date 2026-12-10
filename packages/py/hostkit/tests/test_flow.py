@@ -1,4 +1,5 @@
 from unittest import mock
+
 """Flow model: loading, static check, render and the runner with a fake StepRunner. No Docker needed."""
 
 import sys
@@ -99,13 +100,19 @@ class TemplateTableTests(unittest.TestCase):
         s = {"plugin": "p", "command": "c"}
         ok = flow.from_json({"template": {"description": "d", "keywords": ["a", "b"]}, "steps": [s]})
         self.assertEqual(ok.template, {"description": "d", "keywords": ("a", "b")})
-        self.assertEqual(flow.from_json({"template": {"description": "d"}, "steps": [s]}).template,
-                         {"description": "d", "keywords": ()})
+        self.assertEqual(
+            flow.from_json({"template": {"description": "d"}, "steps": [s]}).template,
+            {"description": "d", "keywords": ()},
+        )
         self.assertIsNone(flow.from_json({"steps": [s]}).template)
-        for tpl, text in [({"description": "d", "x": 1}, "unknown key 'x'"), ({}, "description"),
-                          ({"description": ""}, "description"), ("d", "table"),
-                          ({"description": "d", "keywords": "a"}, "keywords"),
-                          ({"description": "d", "keywords": [1]}, "keywords")]:
+        for tpl, text in [
+            ({"description": "d", "x": 1}, "unknown key 'x'"),
+            ({}, "description"),
+            ({"description": ""}, "description"),
+            ("d", "table"),
+            ({"description": "d", "keywords": "a"}, "keywords"),
+            ({"description": "d", "keywords": [1]}, "keywords"),
+        ]:
             with self.subTest(tpl=tpl), self.assertRaises(FlowError) as cm:
                 flow.from_json({"template": tpl, "steps": [s]})
             self.assertIn(text, cm.exception.reason)
@@ -148,8 +155,12 @@ class ListInputTests(unittest.TestCase):
 
     def errors(self, files, params=None):
         step = Step("dev.dock.unzip", "pack", {"name": "n", "files": files})
-        return [e.reason for e in flow.check(Flow(self.PARAMS, (Step("dev.dock.dm", "dm", {"url": "u"}), step)),
-                                              make_store(), params)]
+        return [
+            e.reason
+            for e in flow.check(
+                Flow(self.PARAMS, (Step("dev.dock.dm", "dm", {"url": "u"}), step)), make_store(), params
+            )
+        ]
 
     def test_literal_and_reference_items_are_checked_per_item(self):
         self.assertEqual(self.errors(["a.pdf", "{params.a}", "{steps.1.files[0]}"]), [])
@@ -172,7 +183,10 @@ class ListInputTests(unittest.TestCase):
 
     def test_render_shows_a_list_as_quoted_words(self):
         # catches: a list printed as a Python repr, ['a.pdf', ...]
-        f = Flow(self.PARAMS, (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["a.pdf", "b c.pdf", "{params.a}"]}),))
+        f = Flow(
+            self.PARAMS,
+            (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["a.pdf", "b c.pdf", "{params.a}"]}),),
+        )
         line = flow.render(f, make_store())[0]
         self.assertEqual(line, "1. dev.dock.unzip pack name=n files=a.pdf 'b c.pdf' '{params.a}'")
         self.assertNotIn("[", line)
@@ -181,7 +195,9 @@ class ListInputTests(unittest.TestCase):
         # bug: the approval screen listed host:server for a plugin whose server dock would never start
         f = flow.from_json({"steps": [{"plugin": "dev.dock.music", "command": "music", "inputs": {}}]})
         store = mock.Mock(dirs=None)
-        store.get.return_value = mock.Mock(permissions=["network"], env=[], server=mock.Mock(key=lambda: "uv run x :7865"))
+        store.get.return_value = mock.Mock(
+            permissions=["network"], env=[], server=mock.Mock(key=lambda: "uv run x :7865")
+        )
         for granted, mark in ((False, True), (True, False)):
             store.server_granted.return_value = granted
             line = flow.render(f, store)[-1]
@@ -206,11 +222,18 @@ class ListInputTests(unittest.TestCase):
         f = flow.from_json(flow.tomllib.loads(GOOD))
         got = flow.grants_summary(f, store)
         self.assertEqual(got, sorted(got))
-        self.assertEqual(got, ["dev.dock.dm 1.0 env:TOKEN", "dev.dock.dm 1.0 perm:network", "dev.dock.unzip 1.0"])
+        self.assertEqual(
+            got, ["dev.dock.dm 1.0 env:TOKEN", "dev.dock.dm 1.0 perm:network", "dev.dock.unzip 1.0"]
+        )
         swapped = Flow({}, tuple(reversed(f.steps)))
         self.assertEqual(flow.grants_summary(swapped, store), got)
-        for change in ({"permissions": ["network", "fs:write:cwd"]}, {"version": "1.1"}, {"env": []},
-                       {"uses_servers": ("dev.dock.other",)}, {"server": ServerSpec("srv", (), 8000)}):
+        for change in (
+            {"permissions": ["network", "fs:write:cwd"]},
+            {"version": "1.1"},
+            {"env": []},
+            {"uses_servers": ("dev.dock.other",)},
+            {"server": ServerSpec("srv", (), 8000)},
+        ):
             other = make_store()
             other.by_id["dev.dock.dm"] = replace(other.by_id["dev.dock.dm"], **change)
             self.assertNotEqual(flow.grants_summary(f, other), got, change)
@@ -218,8 +241,12 @@ class ListInputTests(unittest.TestCase):
             flow.grants_summary(f, FakeStore())
 
     def test_bind_substitutes_params_and_the_saved_text_needs_none(self):
-        f = flow.from_json(flow.tomllib.loads(
-            '[template]\ndescription = "d"\n' + GOOD.replace('dir = "{work}"', 'dir = "x {params.url} {work}"')))
+        f = flow.from_json(
+            flow.tomllib.loads(
+                '[template]\ndescription = "d"\n'
+                + GOOD.replace('dir = "{work}"', 'dir = "x {params.url} {work}"')
+            )
+        )
         b = flow.bind(f, {"url": "http://x"})
         self.assertIsNone(b.template)
         self.assertEqual(b.params, {})
@@ -231,20 +258,33 @@ class ListInputTests(unittest.TestCase):
         self.assertEqual(flow.from_json(flow.tomllib.loads(flow.to_toml(f))), f)  # template round-trips
 
     def test_a_flow_file_can_hold_a_list_and_round_trips(self):
-        f = flow.load_toml(write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", "{params.x}"] }\n'))
+        f = flow.load_toml(
+            write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", "{params.x}"] }\n')
+        )
         self.assertEqual(f.steps[0].inputs, {"files": ["a", "{params.x}"]})
         self.assertEqual(flow.load_toml(write(flow.to_toml(f))), f)
         with self.assertRaises(FlowError):
             flow.load_toml(write('[[steps]]\nplugin = "p"\ncommand = "c"\ninputs = { files = ["a", 1] }\n'))
 
     def test_items_are_substituted_at_run_time(self):
-        f = Flow(self.PARAMS, (Step("dev.dock.dm", "dm", {"url": "u"}),
-                               Step("dev.dock.unzip", "pack", {"name": "n", "files": ["lit.pdf", "{params.a}", "{steps.1.files[0]}"]})))
+        f = Flow(
+            self.PARAMS,
+            (
+                Step("dev.dock.dm", "dm", {"url": "u"}),
+                Step(
+                    "dev.dock.unzip",
+                    "pack",
+                    {"name": "n", "files": ["lit.pdf", "{params.a}", "{steps.1.files[0]}"]},
+                ),
+            ),
+        )
         rec = Recorder({"exit_code": 0, "outputs": {"files": ["out.pdf"]}}, {"exit_code": 0})
         r = flow.run(f, {"a": "p.pdf"}, rec, Path(tempfile.mkdtemp()), lambda m: None, store=make_store())
         self.assertTrue(r.ok, r.reason)
         self.assertEqual(rec.calls[1][2], {"name": "n", "files": ["lit.pdf", "p.pdf", "out.pdf"]})
-        bad = Flow(self.PARAMS, (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["{steps.1.files[0]}"]}),))
+        bad = Flow(
+            self.PARAMS, (Step("dev.dock.unzip", "pack", {"name": "n", "files": ["{steps.1.files[0]}"]}),)
+        )
         r = flow.run(bad, {}, Recorder(), Path(tempfile.mkdtemp()), lambda m: None, store=make_store())
         self.assertFalse(r.ok)
 

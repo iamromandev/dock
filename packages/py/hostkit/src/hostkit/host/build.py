@@ -30,7 +30,7 @@ ALWAYS_IGNORED = (".venv", "__pycache__", ".git", *SECRETS)
 LOG_LINES = 40
 # bump the number when the generated Dockerfile's meaning changes without its text changing
 GENERATOR_VERSION = f"2-uv{UV_VERSION}"
-NOISE_DIRS = (".venv", "node_modules", "__pycache__")   # not searched for secret files
+NOISE_DIRS = (".venv", "node_modules", "__pycache__")  # not searched for secret files
 DEPS_FILES = ("pyproject.toml", "uv.lock", "requirements.txt")
 
 
@@ -80,13 +80,14 @@ def _matcher(text: str):
             if any(rx.fullmatch("/".join(parts[:n])) for n in range(1, len(parts) + 1)):
                 state = not negate
         return state
+
     return ignored
 
 
 def _own_ignore(folder: Path) -> str:
     try:
         return (folder / ".dockerignore").read_text(encoding="utf-8")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return ""
 
 
@@ -142,7 +143,9 @@ def secret_files(folder) -> list[str]:
         for d in sorted(dirs):
             if d == ".git" and not ignored((here / d).as_posix()):
                 found.append((here / d).as_posix())
-        dirs[:] = sorted(d for d in dirs if d not in NOISE_DIRS and d != ".git" and not ignored((here / d).as_posix()))
+        dirs[:] = sorted(
+            d for d in dirs if d not in NOISE_DIRS and d != ".git" and not ignored((here / d).as_posix())
+        )
         found += [r for n in sorted(names) if secret(r := (here / n).as_posix()) and not ignored(r)]
     return found
 
@@ -189,7 +192,8 @@ def dockerfile(plan: Plan, folder) -> str:
         out.append("RUN uv pip install --system -r requirements.txt")
     if plan.server and not _mentions(folder, plan, plan.server):
         out.append(
-            f"RUN uv pip install --python /venv/bin/python {plan.server}" if uv
+            f"RUN uv pip install --python /venv/bin/python {plan.server}"
+            if uv
             else f"RUN uv pip install --system {plan.server}"
         )
     out += [f"ENV {k}={_quote(v)}" for k, v in plan.env.items()]
@@ -210,7 +214,7 @@ def build_image(runner: Runner, folder, plan: Plan, tag: str) -> None:
     """Build `tag`; a failure is a HostError with the last 40 lines of output."""
     folder = Path(folder).resolve()
     label = ["--label", f"{LABEL_FOLDER}={folder}"]
-    if plan.kind == "dockerfile":   # the folder's own Dockerfile and .dockerignore, as they are
+    if plan.kind == "dockerfile":  # the folder's own Dockerfile and .dockerignore, as they are
         result = runner.run(["build", "-t", tag, *label, str(folder)])
     else:
         with tempfile.TemporaryDirectory(prefix="dock-host-") as tmp:
@@ -267,7 +271,9 @@ def volumes(runner: Runner, tag: str) -> list[str]:
 
 def prune(runner: Runner, name: str, keep: str) -> None:
     """Remove the app's older images (best effort)."""
-    r = runner.run(["image", "ls", "--filter", f"reference={repository(name)}", "--format", "{{.Repository}}:{{.Tag}}"])
+    r = runner.run(
+        ["image", "ls", "--filter", f"reference={repository(name)}", "--format", "{{.Repository}}:{{.Tag}}"]
+    )
     for tag in r.out.split() if r.code == 0 else ():
         if tag != keep and tag.startswith(repository(name) + ":"):
             runner.run(["image", "rm", tag])

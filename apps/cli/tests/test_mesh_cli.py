@@ -1,5 +1,6 @@
 """`dock mesh pair|join|peers|forget`: help, listing, forgetting, and a pairing end to end on loopback."""
 
+import asyncio
 import io
 import json
 import socket
@@ -13,9 +14,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import pytest
-from hostkit.mesh import identity
+from hostkit.mesh import identity, tlsctx, wire
 from hostkit.mesh.peers import Peer, Peers
-from hostkit.mesh.routes import Routes
+from hostkit.mesh.routes import AutoRoutes, Routes
 from hostkit.store import Store
 from src.commands import mesh
 from src.commands.host import cmd_host
@@ -53,13 +54,105 @@ class _NoImages:
         return Result(0 if args[0] == "ps" else 1, "")
 
 
+def _serve_tls(ident, answer):
+    """A TLS server on loopback that reads one header and replies answer(header); returns its port."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+
+    def run():
+        ctx = tlsctx.server_ctx(ident)
+        while True:
+            try:
+                conn = listener.accept()[0]
+                tls, _ = tlsctx.server_handshake(ctx, conn, None)
+                with tls:
+                    wire.write_header(tls, answer(wire.read_header(tls)))
+            except (OSError, mesh.MeshError):
+                if listener.fileno() < 0:
+                    return
+
+    threading.Thread(target=run, daemon=True).start()
+    return listener
+
+
+def _check_ask_info(tmp_path):
+    # bug: _ask_info breaks against a real gateway, or an older dock's "unknown op" is not a fallback to the list op
+    from hostkit.mesh import gateway
+
+    server = Store(tmp_path / "srv", notice=lambda _m: None)
+    client = Store(tmp_path / "cli", notice=lambda _m: None)
+    s_id, c_id = identity.load_or_create(server, name="srv"), identity.load_or_create(client, name="cli")
+    Peers(server).add(Peer(name="cli", fingerprint=c_id.fingerprint, address="127.0.0.1", port=0, proto=1,
+                           cert_pem=c_id.cert_pem.decode()))
+    gw = gateway.Gateway(s_id, Peers(server), {"echo": _free_port()}, port=0, bind="127.0.0.1", emit=lambda _l: None,
+                         details=lambda: {"gpu": {"kind": "cuda", "name": "RTX", "memory_mb": 8}, "cpus": 4,
+                                          "os": "linux", "arch": "x86_64", "dock": "0.2.0"})
+    loop = asyncio.new_event_loop()
+    ready = threading.Event()
+
+    def run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(gw.start())
+        ready.set()
+        loop.run_forever()
+
+    threading.Thread(target=run, daemon=True).start()
+    assert ready.wait(5)
+    try:
+        peer = Peer(name="srv", fingerprint=s_id.fingerprint, address="127.0.0.1", port=gw.port, proto=1)
+        got = mesh._ask_info(c_id, peer)
+        assert got is not None and got["gpu"]["name"] == "RTX" and got["servers"]["echo"]["running"] is False
+    finally:
+        asyncio.run_coroutine_threadsafe(gw.close(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+    old = _serve_tls(s_id, lambda _h: {"ok": False, "error": "unknown op"})
+    try:
+        peer = Peer(name="old", fingerprint=s_id.fingerprint, address="127.0.0.1", port=old.getsockname()[1], proto=1)
+        assert mesh._ask_info(c_id, peer) is None
+        Peers(client).add(peer)
+        listed = []
+        mesh._peers(client, lambda _p: True, lambda p: listed.append(p.name) or ["image"], None)
+        assert listed == ["old"]
+    finally:
+        old.close()
+
+
+def _check_peer_details(store, capsys):
+    # bug: details printed for an offline peer, an old peer (no `info` op) dropped or crashing the table, or raw peer text unsanitized
+    peers = Peers(store)
+    peers.add(_peer("new", "SHA256:aaa", 7901))
+    peers.add(_peer("old", "SHA256:bbb", 7902))
+    peers.add(_peer("off", "SHA256:ccc", 7903))
+    details = {
+        "ok": True, "gpu": {"kind": "cuda", "name": "RTX\x1b[2J 4090", "memory_mb": 24576},
+        "memory_mb": {"total": 65536, "available": None}, "cpus": 16, "os": "linux", "arch": "x86_64", "dock": "0.2.0",
+        "servers": {"lipsync": {"running": False, "sessions": 0}, "llm": {"running": True, "sessions": 0},
+                    "tts": {"running": True, "sessions": 2}},
+    }
+    assert cmd_mesh(store, ["peers"], probe=lambda p: p.name != "off", info=lambda p: details if p.name == "new" else None,
+                    servers=lambda p: ["image"] if p.name == "old" else None) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    lines = out.splitlines()
+    new_at = next(i for i, line in enumerate(lines) if line.startswith("new"))
+    assert lines[new_at + 1] == (
+        "    cuda RTX\ufffd[2J 4090 24576 MB · mem ?/65536 MB · 16 cpus · linux x86_64 · dock 0.2.0 · "
+        "lipsync stopped, llm idle, tts 2 sessions")
+    old_at = next(i for i, line in enumerate(lines) if line.startswith("old"))
+    assert lines[old_at].split()[-1] == "image" and lines[old_at + 1] == "    details unknown"
+    assert mesh._detail_line({"gpu": {"kind": None, "name": None, "memory_mb": None}}).startswith("gpu ? · ")
+    off_at = next(i for i, line in enumerate(lines) if line.startswith("off"))
+    assert off_at == len(lines) - 1 and lines[off_at].split()[3:] == ["no", "-"]
+
+
 def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exits_2(stores, capsys, tmp_path, monkeypatch):
     # bug: a command missing from `dock help` cannot be found; a typo silently does nothing
     monkeypatch.setenv("DOCK_HOME", str(tmp_path / "h"))
     assert main(["help"]) == 0
     out = capsys.readouterr().out
     for text in ("mesh pair [--port 7900]", "mesh join [--address", "mesh peers", "mesh forget <peer>",
-                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh use <server> <peer>", "mesh use <server> --local", "mesh routes",
+                 "mesh serve <server>... [--background] [--port 7900]", "mesh stop", "mesh use <server> <peer>", "mesh use <server> --local", "mesh use <server> --auto", "mesh routes",
                  "full access to what is shared",
                  "pull and delete included", "100.64.0.0/10 is refused", "keep running after stop",
                  "host <folder>", "--rebuild", "--allow-root", "--yes", "host list", "host logs <name>", "host stop <name>"):
@@ -90,7 +183,7 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
     assert "--yes" in capsys.readouterr().err and "build" not in rt.verbs
 
 
-def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_call_the_runner(stores, capsys):
+def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_call_the_runner(stores, capsys, tmp_path):
     # bug: online decided from anything but the probe, servers not from the list op, an unprintable name forging table lines,
     # forget removing the wrong peer, serve dropping its flags or names, or stop reporting success when nothing ran
     assert cmd_mesh(stores[0], ["peers"]) == 0
@@ -109,6 +202,7 @@ def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_ca
     assert lines["up"].split() == ["up", "SHA256:aaa", "10.0.0.2:7901", "yes", "image,llm"]
     assert lines["down"].split()[3:] == ["no", "-"]
     assert "\x1b" not in out
+    _check_peer_details(stores[1], capsys)  # peers that answer `info`, an old one, an offline one
     # routes: set, listed, replaced, removed with --local; a wrong peer or server is refused; forget drops a peer's routes
     capsys.readouterr()
     assert cmd_mesh(stores[0], ["routes"]) == 0
@@ -123,6 +217,26 @@ def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_ca
     assert cmd_mesh(stores[0], ["use", "llm", "--local"]) == 0 and Routes(stores[0]).all() == {}
     assert "runs here" in capsys.readouterr().out
     assert cmd_mesh(stores[0], ["use", "llm", "--local"]) == 0 and "had no route" in capsys.readouterr().out
+    # auto routes: `use --auto` is listed as `auto`, a fixed route or --local replaces it, forget leaves it
+    auto = AutoRoutes(stores[0])
+    assert cmd_mesh(stores[0], ["use", "nope", "--auto"]) == 1 and auto.all() == []
+    assert cmd_mesh(stores[0], ["use", "llm", "--auto"]) == 0
+    said = capsys.readouterr().out
+    assert "every run" in said and "never falls back" in said and auto.all() == ["llm"]
+    assert cmd_mesh(stores[0], ["routes"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1].split() == ["llm", "auto"]
+    assert cmd_mesh(stores[0], ["use", "llm", "up"]) == 0 and auto.all() == [] and Routes(stores[0]).all() == {"llm": "up"}
+    assert cmd_mesh(stores[0], ["use", "llm", "--auto"]) == 0 and Routes(stores[0]).all() == {} and auto.all() == ["llm"]
+    capsys.readouterr()
+    assert cmd_mesh(stores[0], ["use", "llm", "--local"]) == 0 and auto.all() == []
+    assert "runs here again" in capsys.readouterr().out
+    # both kinds at once (an older dock set a fixed route): routed() gives the fixed one priority, so routes shows it
+    Routes(stores[0]).set("llm", "up", "SHA256:aaa")
+    auto._save(["llm"])
+    assert cmd_mesh(stores[0], ["routes"]) == 0
+    row = capsys.readouterr().out.splitlines()[-1]
+    assert row.split()[:2] == ["llm", "up"] and "auto route ignored" in row
+    auto._save([])
     Routes(stores[0]).set("llm", "down", "SHA256:bbb")
     Routes(stores[0]).allow("dev.dock.llm", "down", "llm", "SHA256:bbb")
     assert cmd_mesh(stores[0], ["forget", "down"]) == 0
@@ -153,6 +267,7 @@ def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_ca
     assert "stopped" in capsys.readouterr().out
     assert cmd_mesh(stores[0], ["stop"], stop=lambda _s: False) == 1
     assert "not running" in capsys.readouterr().err
+    _check_ask_info(tmp_path)  # the real `info` over TLS, and an older dock answering "unknown op"
 
 
 @pytest.mark.parametrize("text, expected", [

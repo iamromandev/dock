@@ -31,7 +31,14 @@ if TYPE_CHECKING:  # the store calls stop() on remove and update: it must not be
 
 MAX_BODY = 4096  # of a health answer, this much is read: the status says whether it is healthy
 POLL = 0.25  # seconds between health checks while a server starts
-ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR")  # and LC_*, and the DOCK_* names the manifest lists
+ENV_KEEP = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "TMPDIR",
+)  # and LC_*, and the DOCK_* names the manifest lists
 
 
 class ServerError(Exception):
@@ -46,7 +53,7 @@ def healthy(port: int, path: str, timeout: float = 2.0) -> bool:
         resp = conn.getresponse()
         resp.read(MAX_BODY)
         return resp.status == 200
-    except (OSError, http.client.HTTPException, ValueError):  # ValueError: a path that cannot be sent
+    except OSError, http.client.HTTPException, ValueError:  # ValueError: a path that cannot be sent
         return False
     finally:
         conn.close()
@@ -78,7 +85,7 @@ def _reap(pid) -> bool:
         return True
     try:
         return os.waitpid(pid, os.WNOHANG)[0] == pid
-    except (ChildProcessError, OSError):
+    except ChildProcessError, OSError:
         return True
 
 
@@ -160,8 +167,13 @@ def identity(record: dict) -> tuple[str, int, str]:
     return record["id"], record["pid"], record["lstart"]
 
 
-def _record(store: Store, plugin_id: str, proc: subprocess.Popen, port: int,
-            on_start: Callable[[dict], None] | None = None) -> dict | None:
+def _record(
+    store: Store,
+    plugin_id: str,
+    proc: subprocess.Popen,
+    port: int,
+    on_start: Callable[[dict], None] | None = None,
+) -> dict | None:
     """Record the process; `on_start` hears of the record at once, so whoever owns it can stop it from then on."""
     lstart = _fingerprint(proc.pid)
     if lstart is None:
@@ -209,7 +221,7 @@ def _stop_groups(groups: list[tuple[int, int]], grace: float) -> None:
             continue
         try:
             os.killpg(pgid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):  # gone, or not ours
+        except ProcessLookupError, PermissionError:  # gone, or not ours
             _reap(pid)
             continue
         sent.append((pid, pgid))
@@ -227,14 +239,18 @@ def _stop_group(pid: int, pgid: int, grace: float) -> None:
     _stop_groups([(pid, pgid)], grace)
 
 
-def _claim(store: Store, plugin_ids, expected: Mapping[str, tuple[int, str]] | None) -> list[tuple[str, int, int]]:
+def _claim(
+    store: Store, plugin_ids, expected: Mapping[str, tuple[int, str]] | None
+) -> list[tuple[str, int, int]]:
     """Under the registry lock: drop the live records of these ids (only those matching `expected` (pid, lstart),
     when given) and return (id, pid, pgid) of each. The signals are sent after the lock is released."""
     claimed = []
     with _registry(store) as live:
         for plugin_id in plugin_ids:
             entry = live.get(plugin_id)
-            if entry is None or (expected is not None and expected.get(plugin_id) != (entry["pid"], entry["lstart"])):
+            if entry is None or (
+                expected is not None and expected.get(plugin_id) != (entry["pid"], entry["lstart"])
+            ):
                 continue
             del live[plugin_id]
             claimed.append((plugin_id, entry["pid"], entry["pgid"]))
@@ -246,8 +262,9 @@ def stop(store: Store, plugin_id: str, grace: float = 5.0) -> bool:
     return bool(stop_many(store, [plugin_id], grace))
 
 
-def stop_many(store: Store, plugin_ids, grace: float = 5.0,
-              expected: Mapping[str, tuple[int, str]] | None = None) -> list[str]:
+def stop_many(
+    store: Store, plugin_ids, grace: float = 5.0, expected: Mapping[str, tuple[int, str]] | None = None
+) -> list[str]:
     """Stop these servers together (those dock still has a record of, and with `expected` only those whose record is
     still the (pid, lstart) given for the id); the ids stopped. Takes about `grace`, whatever the number."""
     try:
@@ -281,9 +298,11 @@ def _health_path(store: Store, plugin_id: str) -> str:
 def list_lines(store: Store, now: float | None = None) -> list[str]:
     """One line per server dock started and that is still alive: id, port, pid, uptime, health (ok / not answering)."""
     now = time.time() if now is None else now
-    return [f"{e['id']:<22} {e['port']:<6} {e['pid']:<7} {uptime(now - e['started']):<8} "
-            + ("ok" if healthy(e["port"], _health_path(store, e["id"])) else "not answering")
-            for e in running(store)]
+    return [
+        f"{e['id']:<22} {e['port']:<6} {e['pid']:<7} {uptime(now - e['started']):<8} "
+        + ("ok" if healthy(e["port"], _health_path(store, e["id"])) else "not answering")
+        for e in running(store)
+    ]
 
 
 # starting -------------------------------------------------------------------------------------------------------
@@ -317,9 +336,13 @@ def _accepts(port: int) -> bool:
 def _resolve(m: Manifest, cmd: str) -> str | None:
     if "/" in cmd:  # a path relative to the plugin folder (the manifest keeps it inside)
         path = (m.root / cmd).resolve()
-        return str(path) if path.is_file() and os.access(path, os.X_OK) and path.is_relative_to(m.root) else None
+        return (
+            str(path) if path.is_file() and os.access(path, os.X_OK) and path.is_relative_to(m.root) else None
+        )
     found = shutil.which(cmd)
-    if found is None or not os.path.isabs(found):  # a relative PATH entry would run something under the current folder
+    if found is None or not os.path.isabs(
+        found
+    ):  # a relative PATH entry would run something under the current folder
         return None
     return os.path.abspath(found)
 
@@ -341,8 +364,13 @@ def _open_log(log: Path, name: str) -> int:
         raise
 
 
-def ensure(store: Store, m: Manifest, notice: Callable[[str], None], cancelled: Callable[[], bool],
-           on_start: Callable[[dict], None] | None = None) -> dict | None:
+def ensure(
+    store: Store,
+    m: Manifest,
+    notice: Callable[[str], None],
+    cancelled: Callable[[], bool],
+    on_start: Callable[[dict], None] | None = None,
+) -> dict | None:
     """Make sure the plugin's approved [server] answers; returns its record ({id, pid, pgid, port, started, lstart})
     when it was started now, else None. `on_start(record)` is called as soon as the record is written, before the
     wait for the health answer: a server that is recorded is always known to the caller.
@@ -361,8 +389,14 @@ def ensure(store: Store, m: Manifest, notice: Callable[[str], None], cancelled: 
         raise ServerError(f"dock: cannot start the {name} server: {e}") from e
 
 
-def _start(store: Store, m: Manifest, name: str, notice: Callable[[str], None], cancelled: Callable[[], bool],
-           on_start: Callable[[dict], None] | None) -> dict | None:
+def _start(
+    store: Store,
+    m: Manifest,
+    name: str,
+    notice: Callable[[str], None],
+    cancelled: Callable[[], bool],
+    on_start: Callable[[dict], None] | None,
+) -> dict | None:
     spec = m.server
     assert spec is not None
     log = store.logs_dir / f"{m.id}-server.log"
@@ -372,14 +406,24 @@ def _start(store: Store, m: Manifest, name: str, notice: Callable[[str], None], 
         if healthy(spec.port, spec.health):  # another dock started it while this one waited
             return None
         if _accepts(spec.port):
-            raise ServerError(f"dock: port {spec.port} is in use but the {name} server does not answer; see {log}")
+            raise ServerError(
+                f"dock: port {spec.port} is in use but the {name} server does not answer; see {log}"
+            )
         exe = _resolve(m, spec.cmd)
         if exe is None:
             raise ServerError(f"dock: cannot start the {name} server: {spec.cmd} not found")
         out = _open_log(log, name)
         try:
-            proc = subprocess.Popen([exe, *spec.args], cwd=m.root, env=_env(m, spec.port), stdin=subprocess.DEVNULL,
-                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+            proc = subprocess.Popen(
+                [exe, *spec.args],
+                cwd=m.root,
+                env=_env(m, spec.port),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
         finally:
             os.close(out)
         record = _record(store, m.id, proc, spec.port, on_start)

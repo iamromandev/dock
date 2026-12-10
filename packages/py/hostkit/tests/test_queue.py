@@ -62,7 +62,13 @@ def test_job_files_are_private_and_hold_the_fields(q):
     assert not list((q.root / "jobs").glob("*.tmp"))
     got = q.jobs()[0]
     assert (got.args, got.cwd, got.in_dir, got.out_dir, got.status, got.kind) == (
-        ["image", "x"], "/w", "/i", "/o", "queued", "command")
+        ["image", "x"],
+        "/w",
+        "/i",
+        "/o",
+        "queued",
+        "command",
+    )
 
 
 def test_corrupt_files_are_skipped_with_one_warning_each(q, capsys):
@@ -123,8 +129,17 @@ def test_retry_makes_a_new_queued_job_with_the_same_fields(q):
     q.update(a.id, status="failed", exit=1, ended=1.0, error="x")
     new = q.retry(a.id)
     assert new is not None and new.id == 2
-    assert (new.args, new.cwd, new.in_dir, new.out_dir, new.kind, new.grants, new.status, new.exit, new.error) == (
-        a.args, "/w", "/i", "/o", "flow", ["p 1 perm:network"], "queued", None, None)
+    assert (
+        new.args,
+        new.cwd,
+        new.in_dir,
+        new.out_dir,
+        new.kind,
+        new.grants,
+        new.status,
+        new.exit,
+        new.error,
+    ) == (a.args, "/w", "/i", "/o", "flow", ["p 1 perm:network"], "queued", None, None)
     assert q.jobs()[1].grants == ["p 1 perm:network"]
     q.update(a.id, status="cancelled")
     assert q.retry(a.id).id == 3
@@ -181,8 +196,12 @@ def test_lock_is_held_by_a_live_runner_and_taken_over_from_a_dead_one(q):
 def _orphan(ignore_term: bool) -> int:
     """A process that is not our child (so nothing here reaps it), optionally deaf to SIGTERM."""
     trap = "trap '' TERM; " if ignore_term else ""
-    out = subprocess.run(["sh", "-c", f"({trap}exec sleep 60) >/dev/null 2>&1 </dev/null & echo $!"],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["sh", "-c", f"({trap}exec sleep 60) >/dev/null 2>&1 </dev/null & echo $!"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     return int(out)
 
 
@@ -194,7 +213,9 @@ def _gone(pid: int) -> bool:
     return False
 
 
-@pytest.mark.parametrize("ignore_term, saved", [(False, "same"), (True, "same"), (False, "other"), (False, None)])
+@pytest.mark.parametrize(
+    "ignore_term, saved", [(False, "same"), (True, "same"), (False, "other"), (False, None)]
+)
 def test_requeue_orphans_stops_a_still_running_child_then_queues_the_job(q, ignore_term, saved):
     # bug: a job running when the runner died stays "running" forever, or its child (still alive after a
     # SIGKILL of the runner) keeps running while the next runner starts the same job again; or, after a reboot
@@ -219,10 +240,22 @@ def test_requeue_orphans_stops_a_still_running_child_then_queues_the_job(q, igno
 def test_a_flow_snapshot_is_saved_with_its_job_private_copied_on_retry_and_removed_by_clear(q):
     # bug: the approved copy is world-readable; a job exists (claimable) without its snapshot; the label is lost;
     # retry points the new job at the old job's snapshot (which clear then deletes); clear leaves snapshots behind
-    a = q.add(["flow", "run", "--keep"], "/w", None, None, kind="flow", grants=["g"], snapshot="TEXT",
-              label="flow run f.toml x=1")
+    a = q.add(
+        ["flow", "run", "--keep"],
+        "/w",
+        None,
+        None,
+        kind="flow",
+        grants=["g"],
+        snapshot="TEXT",
+        label="flow run f.toml x=1",
+    )
     snap = q.snapshot_path(a.id)
-    assert (a.args, snap.read_text(), a.label) == (["flow", "run", "--keep", str(snap)], "TEXT", "flow run f.toml x=1")
+    assert (a.args, snap.read_text(), a.label) == (
+        ["flow", "run", "--keep", str(snap)],
+        "TEXT",
+        "flow run f.toml x=1",
+    )
     assert stat.S_IMODE(snap.stat().st_mode) == 0o600 and q.jobs()[0].label == a.label
     q.update(a.id, status="failed")
     new = q.retry(a.id)

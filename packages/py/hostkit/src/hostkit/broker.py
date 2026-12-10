@@ -33,8 +33,8 @@ class Job:
     caller: PluginProcess
     inputs: dict
     answer: Deferred
-    started: bool = False                 # an llm was started for it: a second start fails it instead (no loop)
-    proc: PluginProcess | None = None     # the llm it was sent to
+    started: bool = False  # an llm was started for it: a second start fails it instead (no loop)
+    proc: PluginProcess | None = None  # the llm it was sent to
 
 
 def _size(value: str) -> int:
@@ -55,11 +55,17 @@ def checked(params: dict) -> dict:
     if schema is not None:
         if not isinstance(schema, dict):
             raise PluginError("format must be a JSON object", -32602)
-        text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))  # the llm's format input is a string
+        text = json.dumps(
+            schema, ensure_ascii=False, separators=(",", ":")
+        )  # the llm's format input is a string
         if _size(text) > MAX_FORMAT:
             raise PluginError(f"format is over {MAX_FORMAT // 1000} KB", -32602)
         inputs["format"] = text
-    for name, kind, what in OPTIONS:  # the type is checked here, before a start; the range is the llm's to check
+    for (
+        name,
+        kind,
+        what,
+    ) in OPTIONS:  # the type is checked here, before a start; the range is the llm's to check
         value = params.get(name)
         if value is None:
             continue
@@ -164,9 +170,15 @@ class LlmBroker:
         if error is not None:
             err = error if isinstance(error, dict) else {}
             code = err.get("code")
-            job.answer.fail(code if isinstance(code, int) and not isinstance(code, bool) else -32000,
-                            str(err.get("message", FAILED))[:ERROR_MAX])
-        elif isinstance(result, dict) and result.get("exit_code") == 0 and isinstance(result.get("outputs"), dict):
+            job.answer.fail(
+                code if isinstance(code, int) and not isinstance(code, bool) else -32000,
+                str(err.get("message", FAILED))[:ERROR_MAX],
+            )
+        elif (
+            isinstance(result, dict)
+            and result.get("exit_code") == 0
+            and isinstance(result.get("outputs"), dict)
+        ):
             job.answer.resolve(result["outputs"])
         else:
             job.answer.fail(-32000, self.last_error or FAILED)

@@ -46,7 +46,10 @@ class CheckValuesTests(unittest.TestCase):
                 with self.assertRaises(UsageError) as cm:
                     check_values(specs, {"action": "merge", "files": bad})
                 self.assertIn("input 'files' must be a list of strings, got", str(cm.exception))
-        self.assertEqual(check_values(specs, {"action": "merge", "files": ["a", "b"]}), {"action": "merge", "files": ["a", "b"]})
+        self.assertEqual(
+            check_values(specs, {"action": "merge", "files": ["a", "b"]}),
+            {"action": "merge", "files": ["a", "b"]},
+        )
         optional = specs_from_toml("m", [{"name": "files", "type": "list"}])
         self.assertEqual(check_values(optional, {}), {"files": []})
         with self.assertRaises(UsageError) as cm:
@@ -152,10 +155,21 @@ class DeclarationTests(unittest.TestCase):
 
     def test_list_placement_errors_name_the_input(self):
         cases = [
-            ("flag", [{"name": "x", "type": "list", "flag": "--x"}], "a list input cannot have a flag or short"),
-            ("not last", [{"name": "x", "type": "list"}, {"name": "y", "type": "string"}],
-             "a list input must be the last positional"),
-            ("twice", [{"name": "w", "type": "list"}, {"name": "x", "type": "list"}], "a list input may appear only once"),
+            (
+                "flag",
+                [{"name": "x", "type": "list", "flag": "--x"}],
+                "a list input cannot have a flag or short",
+            ),
+            (
+                "not last",
+                [{"name": "x", "type": "list"}, {"name": "y", "type": "string"}],
+                "a list input must be the last positional",
+            ),
+            (
+                "twice",
+                [{"name": "w", "type": "list"}, {"name": "x", "type": "list"}],
+                "a list input may appear only once",
+            ),
             ("default", [{"name": "x", "type": "list", "default": []}], "list inputs cannot have a default"),
         ]
         for label, raw, reason in cases:
@@ -222,15 +236,22 @@ class ParseTests(unittest.TestCase):
             (["merge", "a", "-o", "x", "b"], {"action": "merge", "files": ["a", "b"], "out": "x"}),
             (["merge", "--", "-a.pdf"], {"action": "merge", "files": ["-a.pdf"]}),
             (["merge", "a", "--", "-b.pdf", "-o"], {"action": "merge", "files": ["a", "-b.pdf", "-o"]}),
-            (["merge", "a", "--out=x", "b"], {"action": "merge", "files": ["a", "b"], "out": "x"}),  # --flag=value
+            (
+                ["merge", "a", "--out=x", "b"],
+                {"action": "merge", "files": ["a", "b"], "out": "x"},
+            ),  # --flag=value
         ]
         for args, expected in cases:
             with self.subTest(args=args):
                 self.ok_with(specs, args, expected)
         optional = specs_from_toml("pdf", [MERGE[0], {"name": "files", "type": "list"}])
         self.ok_with(optional, ["info"], {"action": "info", "files": []})
-        after_optional = specs_from_toml("pdf", [{"name": "mode", "type": "string"}, {"name": "files", "type": "list"}])
-        self.ok_with(after_optional, ["m", "a", "b"], {"mode": "m", "files": ["a", "b"]})  # the list starts after the optional
+        after_optional = specs_from_toml(
+            "pdf", [{"name": "mode", "type": "string"}, {"name": "files", "type": "list"}]
+        )
+        self.ok_with(
+            after_optional, ["m", "a", "b"], {"mode": "m", "files": ["a", "b"]}
+        )  # the list starts after the optional
         self.err(["merge"], "missing required input 'files'", specs=specs)
         self.err(["merge", "-o", "x"], "missing required input 'files'", specs=specs)
 

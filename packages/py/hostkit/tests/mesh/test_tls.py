@@ -122,7 +122,9 @@ def test_probe_is_true_only_for_a_listener_with_the_pinned_cert(make_machine):
     addr, t = _serve(tlsctx.server_ctx(server_id), None, [])
     assert tlsctx.probe(client_id, addr[0], addr[1], "SHA256:other", timeout=1) is False
     t.join(5)
-    assert tlsctx.probe(client_id, addr[0], addr[1], server_id.fingerprint, timeout=1) is False  # nothing listens now
+    assert (
+        tlsctx.probe(client_id, addr[0], addr[1], server_id.fingerprint, timeout=1) is False
+    )  # nothing listens now
 
 
 def test_probe_is_false_for_a_server_that_does_not_trust_our_cert(make_machine):

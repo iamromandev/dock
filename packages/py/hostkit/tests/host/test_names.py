@@ -20,7 +20,9 @@ def test_invalid_names_are_refused(name):
         names.valid_name(name)
 
 
-@pytest.mark.parametrize(("base", "want"), [("My App_v2", "my-app-v2"), ("--api--", "api"), ("a" * 60 + "-b", "a" * 40)])
+@pytest.mark.parametrize(
+    ("base", "want"), [("My App_v2", "my-app-v2"), ("--api--", "api"), ("a" * 60 + "-b", "a" * 40)]
+)
 def test_clean_name_makes_a_valid_name_from_a_folder_basename(base, want):
     # bug: a folder called "My App" gives an invalid container name; truncation leaves a trailing dash
     assert names.clean_name(base) == want

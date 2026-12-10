@@ -97,10 +97,16 @@ def test_a_damaged_identity_is_an_error_not_a_new_identity(store, tmp_path, dama
     me = ident.load_or_create(store, name="alpha")
     other = ident.load_or_create(Store(tmp_path / "other", notice=lambda _m: None), name="beta")
     damage(me, other)
-    before = (me.key_path.exists() and me.key_path.read_bytes(), me.cert_path.exists() and me.cert_path.read_bytes())
+    before = (
+        me.key_path.exists() and me.key_path.read_bytes(),
+        me.cert_path.exists() and me.cert_path.read_bytes(),
+    )
     with pytest.raises(MeshError, match="delete"):
         ident.load_or_create(store, name="alpha")
-    assert before == (me.key_path.exists() and me.key_path.read_bytes(), me.cert_path.exists() and me.cert_path.read_bytes())
+    assert before == (
+        me.key_path.exists() and me.key_path.read_bytes(),
+        me.cert_path.exists() and me.cert_path.read_bytes(),
+    )
 
 
 def test_a_long_host_name_is_cut_to_fit_a_certificate_name(store):
@@ -113,6 +119,8 @@ def test_write_atomic_syncs_the_folder_after_the_rename(tmp_path, monkeypatch):
     # bug: a crash right after the rename can lose the new file's directory entry
     synced = []
     real = os.fsync
-    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(stat.S_ISDIR(os.fstat(fd).st_mode)), real(fd))[1])
+    monkeypatch.setattr(
+        os, "fsync", lambda fd: (synced.append(stat.S_ISDIR(os.fstat(fd).st_mode)), real(fd))[1]
+    )
     ident.write_atomic(tmp_path / "f", b"x", 0o600)
     assert synced == [False, True]

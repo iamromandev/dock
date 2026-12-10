@@ -51,8 +51,12 @@ def env(tmp_path, monkeypatch):
     def prepare(store, m, cwd=None, work_dir=None):
         PREPARED.append((m.id, work_dir))
         script = Path(m.root) / "main.py"
-        return isolation.Launch([sys.executable, str(script)], {**os.environ, "FAKE_LLM_PIDS": str(pids)},
-                                runtime="true", container="none")
+        return isolation.Launch(
+            [sys.executable, str(script)],
+            {**os.environ, "FAKE_LLM_PIDS": str(pids)},
+            runtime="true",
+            container="none",
+        )
 
     monkeypatch.setattr(isolation, "prepare", prepare)
     events = []
@@ -94,7 +98,9 @@ def test_three_calls_at_once_reuse_one_llm_one_at_a_time_and_it_stops_after_the_
     # bug: a second llm is started per call, two invokes are sent at once, answers are crossed between ids,
     # or the llm outlives the run
     session, caller, _, pids = env
-    result, _ = go(session, caller, tmp_path, [chat("slow"), chat("echo:two"), chat("echo:three")], together=True)
+    result, _ = go(
+        session, caller, tmp_path, [chat("slow"), chat("echo:two"), chat("echo:three")], together=True
+    )
     replies = result["outputs"]["replies"]
     assert [r["result"]["content"] for r in replies] == ["slow", "two", "three"]
     assert "overlap" not in pids.read_text()
@@ -110,15 +116,18 @@ def test_a_format_object_reaches_the_llm_as_a_json_string(env, tmp_path):
     assert json.loads(result["outputs"]["replies"][0]["result"]["format"]) == {"type": "object"}
 
 
-@pytest.mark.parametrize(("params", "message"), [
-    (chat("x" * 300_000), "text is over 256 KB"),
-    (chat("x", format="{}"), "format must be a JSON object"),
-    ({"system": "s"}, "llm.chat needs text as a string"),
-    (chat("x", timeout=1.5), "timeout must be an integer"),
-    (chat("x", timeout=True), "timeout must be an integer"),
-    (chat("x", model=1), "model must be a string"),
-    (chat("x", num_ctx="8192"), "num_ctx must be an integer"),
-])
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        (chat("x" * 300_000), "text is over 256 KB"),
+        (chat("x", format="{}"), "format must be a JSON object"),
+        ({"system": "s"}, "llm.chat needs text as a string"),
+        (chat("x", timeout=1.5), "timeout must be an integer"),
+        (chat("x", timeout=True), "timeout must be an integer"),
+        (chat("x", model=1), "model must be a string"),
+        (chat("x", num_ctx="8192"), "num_ctx must be an integer"),
+    ],
+)
 def test_params_over_the_limits_get_32602_and_start_nothing(env, tmp_path, params, message):
     # bug: the size or type is checked by the llm only, so a huge request starts a container first
     session, caller, _, pids = env
@@ -162,9 +171,11 @@ def test_a_failed_chat_answers_its_error_log_and_progress_is_forwarded_under_the
     assert answers[0]["result"]["content"] == "ok"
     assert answers[2]["error"] == {"code": -32000, "message": "the model's answer was cut off"}
     shown = [(pid, kind, p) for pid, kind, p in events if kind in ("bar", "log", "output", "table")]
-    bars = [("dev.dock.llmcaller", "bar", {"id": "llmcaller", "label": "llm", "percent": 50}),
-            ("dev.dock.llmcaller", "log", "asking"),
-            ("dev.dock.llmcaller", "bar", {"id": "llmcaller", "label": "llm", "percent": 100})]
+    bars = [
+        ("dev.dock.llmcaller", "bar", {"id": "llmcaller", "label": "llm", "percent": 50}),
+        ("dev.dock.llmcaller", "log", "asking"),
+        ("dev.dock.llmcaller", "bar", {"id": "llmcaller", "label": "llm", "percent": 100}),
+    ]
     assert shown == bars * 2
 
 
@@ -196,8 +207,9 @@ def test_a_cancel_answers_the_running_and_queued_calls_32800_and_stops_the_llm(e
     session.begin()
     cancel_when_llm_runs(session, pids)
     started = time.monotonic()
-    result = session.invoke_inputs(caller, "go", {"calls": [chat("hang"), chat("echo:queued")], "together": True,
-                                                  "record": str(record)})
+    result = session.invoke_inputs(
+        caller, "go", {"calls": [chat("hang"), chat("echo:queued")], "together": True, "record": str(record)}
+    )
     assert result == {"exit_code": 130}
     answers = [json.loads(line) for line in record.read_text().splitlines()]
     assert [a["error"]["code"] for a in answers] == [-32800, -32800]
@@ -232,7 +244,9 @@ def test_an_llm_that_dies_after_starting_is_started_at_most_once_per_call(env, t
     session, caller, _, pids = env
     start = session.start
 
-    def start_and_wait_for_its_exit(manifest, ui, **options):  # the llm is dead before the broker hands it the call
+    def start_and_wait_for_its_exit(
+        manifest, ui, **options
+    ):  # the llm is dead before the broker hands it the call
         proc = start(manifest, ui, **options)
         if manifest.id == broker.LLM_ID:
             proc.proc.wait(timeout=5)
@@ -272,7 +286,11 @@ def test_each_flow_step_gets_its_own_llm_without_the_work_folder_and_it_stops_wi
         assert session.broker is None
         assert gone(starts(pids)[-1])
     prepared = list(PREPARED)
-    assert prepared == [("dev.dock.llmcaller", session.work_dir), ("dev.dock.llm", None), ("dev.dock.llm", None)]
+    assert prepared == [
+        ("dev.dock.llmcaller", session.work_dir),
+        ("dev.dock.llm", None),
+        ("dev.dock.llm", None),
+    ]
 
 
 def test_in_docker_the_llm_container_is_gone_when_the_run_ends(tmp_path):

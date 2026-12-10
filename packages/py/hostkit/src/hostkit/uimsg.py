@@ -58,10 +58,14 @@ def sanitize(text: str, *, newlines: bool = False, tabs: bool = False) -> str:
     separators replaced by U+FFFD; `\\n` kept when `newlines`, `\\t` shown as 4 spaces when `tabs`."""
     if text.isprintable():  # nothing to replace: the common case, and the cheap one
         return text
-    text = _SURROGATES.sub(REPLACEMENT, text.translate(_TABLES[(newlines, tabs)]))  # a lone one can not be encoded
+    text = _SURROGATES.sub(
+        REPLACEMENT, text.translate(_TABLES[(newlines, tabs)])
+    )  # a lone one can not be encoded
     if text.isascii():
         return text
-    return "".join(REPLACEMENT if unicodedata.category(c) in _HIDDEN and c not in JOINERS else c for c in text)
+    return "".join(
+        REPLACEMENT if unicodedata.category(c) in _HIDDEN and c not in JOINERS else c for c in text
+    )
 
 
 # field checks ----------------------------------------------------------------------
@@ -126,8 +130,13 @@ def bar(p) -> dict:
         if isinstance(percent, bool) or not isinstance(percent, (int, float)):
             raise Invalid("percent must be a number or null")
         percent = None if math.isnan(percent) else float(min(100.0, max(0.0, percent)))
-    return {"id": _id(p), "label": _text(p, "label"), "percent": percent,
-            "message": _text(p, "message"), "done": _bool(p, "done", False)}
+    return {
+        "id": _id(p),
+        "label": _text(p, "label"),
+        "percent": percent,
+        "message": _text(p, "message"),
+        "done": _bool(p, "done", False),
+    }
 
 
 def table(p) -> dict:
@@ -142,8 +151,12 @@ def table(p) -> dict:
         raise Invalid("rows must be a list of lists")
     if len(rows) > MAX_ROWS:
         raise Invalid(f"rows has more than {MAX_ROWS} entries")
-    return {"id": i, "title": _text(p, "title"), "columns": [sanitize(c) for c in columns],
-            "rows": [_cells(r, "rows") for r in rows]}
+    return {
+        "id": i,
+        "title": _text(p, "title"),
+        "columns": [sanitize(c) for c in columns],
+        "rows": [_cells(r, "rows") for r in rows],
+    }
 
 
 def panel(p) -> dict:
@@ -152,8 +165,11 @@ def panel(p) -> dict:
     items = p.get("items")
     if not isinstance(items, list) or not all(isinstance(x, (list, tuple)) and len(x) == 2 for x in items):
         raise Invalid("items must be a list of [key, value] pairs")
-    return {"id": i, "title": _text(p, "title"),
-            "items": [(_cell(k, "items"), _cell(v, "items")) for k, v in items]}
+    return {
+        "id": i,
+        "title": _text(p, "title"),
+        "items": [(_cell(k, "items"), _cell(v, "items")) for k, v in items],
+    }
 
 
 def clear(p) -> dict:
@@ -181,8 +197,16 @@ def _field(f, seen: set) -> dict:
     if kind not in FIELD_TYPES:
         raise Invalid(f"field type must be one of {', '.join(FIELD_TYPES)}")
     # `default` and `choices` are for display; what the plugin gets back is `raw_default` and `values`, as it sent them
-    out = {"name": name, "label": sanitize(label), "type": kind, "default": None, "secret": False,
-           "choices": None, "values": None, "raw_default": None}
+    out = {
+        "name": name,
+        "label": sanitize(label),
+        "type": kind,
+        "default": None,
+        "secret": False,
+        "choices": None,
+        "values": None,
+        "raw_default": None,
+    }
     if kind == "text":
         out["default"] = _text(f, "default") if f.get("default") is not None else None
         out["raw_default"] = f.get("default")

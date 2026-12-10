@@ -95,8 +95,10 @@ class StoreUpdate(tc.TmpCase):
         self.store_.notice = seen.append
         with mock.patch("hostkit.isolation.forget_image"):
             self.store_.update(PID, self.new)
-        self.assertEqual(seen, [f"dock: old image dock/{PID}:0.1.0 was not removed: "
-                                f"could not read the old manifest ({why})"])
+        self.assertEqual(
+            seen,
+            [f"dock: old image dock/{PID}:0.1.0 was not removed: could not read the old manifest ({why})"],
+        )
 
     def test_changed_server_args_clear_the_grant_unless_approved_again(self):
         # bug: an update keeps the old approval for a new command line

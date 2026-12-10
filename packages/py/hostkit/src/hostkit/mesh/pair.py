@@ -137,8 +137,16 @@ def _cut(guard: socket.socket) -> None:
         guard.shutdown(socket.SHUT_RDWR)  # ends the connection for every thread blocked on it
 
 
-def _host_connection(tls: ssl.SSLSocket, window: _Window, peers: Peers, identity: ident.Identity, code: str,
-                     port: int, proto: int, remote: str) -> None:
+def _host_connection(
+    tls: ssl.SSLSocket,
+    window: _Window,
+    peers: Peers,
+    identity: ident.Identity,
+    code: str,
+    port: int,
+    proto: int,
+    remote: str,
+) -> None:
     """Serve one joiner. MeshError before the confirmation: ignore this connection (no try is used). A wrong
     confirmation counts a try. PairingFailed: the code was right and the pairing ends."""
     fp_host = identity.fingerprint
@@ -179,32 +187,60 @@ def _host_connection(tls: ssl.SSLSocket, window: _Window, peers: Peers, identity
         window.finish(peer)
 
 
-def _exchange(tls, peers: Peers, identity: ident.Identity, port: int, proto: int, remote: str, cert_der: bytes,
-              fp_join: str) -> Peer:
+def _exchange(
+    tls,
+    peers: Peers,
+    identity: ident.Identity,
+    port: int,
+    proto: int,
+    remote: str,
+    cert_der: bytes,
+    fp_join: str,
+) -> Peer:
     """After the confirmation the joiner has proven it holds the code: what it says is authentic. The host stores
     the peer after the joiner's "ok" and then says "done"; the joiner stores only on "done". If "done" cannot be
     written the host's entry is taken back, so a dropped connection leaves neither side with a peer."""
     hello = _expect(wire.read_header(tls), "hello")
     try:
-        name, their_proto, their_port = check_name(hello.get("name")), _proto(hello.get("proto")), _port(hello.get("port"))
+        name, their_proto, their_port = (
+            check_name(hello.get("name")),
+            _proto(hello.get("proto")),
+            _port(hello.get("port")),
+        )
     except MeshError as e:
         raise PairingFailed(f"the other machine sent a bad hello: {e}") from e
     refuse = None
     if their_proto != proto:
         refuse = _mismatch(name, their_proto, proto)
     elif peers.get(name) is not None or peers.by_fingerprint(fp_join) is not None:
-        refuse = (f"'{name}' is already a peer of {identity.name}: pair again with --name <another name> "
-                  f"(or run 'dock mesh forget {name}' there first)")
-    wire.write_header(tls, {"t": "hello", "name": identity.name, "proto": proto, "port": port,
-                            **({"refuse": refuse} if refuse else {})})
+        refuse = (
+            f"'{name}' is already a peer of {identity.name}: pair again with --name <another name> "
+            f"(or run 'dock mesh forget {name}' there first)"
+        )
+    wire.write_header(
+        tls,
+        {
+            "t": "hello",
+            "name": identity.name,
+            "proto": proto,
+            "port": port,
+            **({"refuse": refuse} if refuse else {}),
+        },
+    )
     if refuse:
         raise PairingFailed(refuse)
     answer = wire.read_header(tls)
     if answer.get("t") != "ok":
         reason = uimsg.sanitize(str(answer.get("reason", "no reason given")))[:200]
         raise PairingFailed(f"{name} did not finish the pairing: {reason}")
-    peer = Peer(name=name, fingerprint=fp_join, address=remote, port=their_port, proto=their_proto,
-                cert_pem=_cert_pem(cert_der))
+    peer = Peer(
+        name=name,
+        fingerprint=fp_join,
+        address=remote,
+        port=their_port,
+        proto=their_proto,
+        cert_pem=_cert_pem(cert_der),
+    )
     try:
         peers.add(peer)
     except MeshError as e:
@@ -213,12 +249,24 @@ def _exchange(tls, peers: Peers, identity: ident.Identity, port: int, proto: int
         wire.write_header(tls, {"t": "done"})
     except (MeshError, OSError) as e:
         peers.remove(name)
-        raise PairingFailed(f"the connection to {name} dropped before the pairing finished: nothing was stored") from e
+        raise PairingFailed(
+            f"the connection to {name} dropped before the pairing finished: nothing was stored"
+        ) from e
     return peer
 
 
-def _serve(conn: socket.socket, addr, ctx: ssl.SSLContext, window: _Window, peers: Peers, identity: ident.Identity,
-           code: str, port: int, proto: int, limit: float) -> None:
+def _serve(
+    conn: socket.socket,
+    addr,
+    ctx: ssl.SSLContext,
+    window: _Window,
+    peers: Peers,
+    identity: ident.Identity,
+    code: str,
+    port: int,
+    proto: int,
+    limit: float,
+) -> None:
     """One connection, in its own thread, with an absolute deadline `limit` (monotonic): a watchdog cuts the
     connection then, however slowly or steadily the other side sends (a per-read timeout alone is reset by every
     byte)."""
@@ -233,14 +281,14 @@ def _serve(conn: socket.socket, addr, ctx: ssl.SSLContext, window: _Window, peer
             conn.settimeout(max(limit - time.monotonic(), 0.05))
             try:
                 tls, _ = tlsctx.server_handshake(ctx, conn, None)
-            except (MeshError, OSError):
+            except MeshError, OSError:
                 return
             with tls:
                 try:
                     _host_connection(tls, window, peers, identity, code, port, proto, addr[0])
                 except PairingFailed:
                     pass  # recorded in the window by the commit step
-                except (MeshError, OSError):
+                except MeshError, OSError:
                     pass  # not a code guess (those were counted): a stranger's noise or a dropped connection
     finally:
         timer.cancel()
@@ -250,10 +298,19 @@ def _serve(conn: socket.socket, addr, ctx: ssl.SSLContext, window: _Window, peer
         window.slots.release()
 
 
-def host_pairing(store, identity: ident.Identity, *, port: int, timeout: float = 120, max_tries: int = 5,
-                 code: str | None = None, bind: str = "0.0.0.0", proto: int = wire.MESH_PROTO,
-                 show: Callable[[str, float], None] | None = None,
-                 on_listen: Callable[[int], None] | None = None) -> Peer:
+def host_pairing(
+    store,
+    identity: ident.Identity,
+    *,
+    port: int,
+    timeout: float = 120,
+    max_tries: int = 5,
+    code: str | None = None,
+    bind: str = "0.0.0.0",
+    proto: int = wire.MESH_PROTO,
+    show: Callable[[str, float], None] | None = None,
+    on_listen: Callable[[int], None] | None = None,
+) -> Peer:
     """Listen for one pairing and return the peer that completed it.
 
     `show(code, expires_at)` tells the user the code (epoch seconds); `on_listen(port)` says where we listen (port 0
@@ -290,10 +347,15 @@ def host_pairing(store, identity: ident.Identity, *, port: int, timeout: float =
                 conn.close()  # too many at once: a stranger flooding, not the one joiner
                 continue
             limit = min(time.monotonic() + CONN_TIMEOUT, deadline)
-            threading.Thread(target=_serve, daemon=True,
-                             args=(conn, addr, ctx, window, peers, identity, code, bound, proto, limit)).start()
+            threading.Thread(
+                target=_serve,
+                daemon=True,
+                args=(conn, addr, ctx, window, peers, identity, code, bound, proto, limit),
+            ).start()
         listener.close()
-        with window.commit:  # a joiner that is mid-way finishes (its deadline is within the window) or fails first
+        with (
+            window.commit
+        ):  # a joiner that is mid-way finishes (its deadline is within the window) or fails first
             pass
         window.cancel_all()
     if isinstance(window.outcome, Peer):
@@ -306,8 +368,17 @@ def host_pairing(store, identity: ident.Identity, *, port: int, timeout: float =
 
 
 # --- joiner ----------------------------------------------------------------------------------------------------
-def join(store, identity: ident.Identity, code: str, address: str, port: int, name: str | None = None, *,
-         proto: int = wire.MESH_PROTO, timeout: float = CONN_TIMEOUT) -> Peer:
+def join(
+    store,
+    identity: ident.Identity,
+    code: str,
+    address: str,
+    port: int,
+    name: str | None = None,
+    *,
+    proto: int = wire.MESH_PROTO,
+    timeout: float = CONN_TIMEOUT,
+) -> Peer:
     """Pair with the host at address:port using its code; returns the stored peer (the host). MeshError on any
     refusal, OSError when the host cannot be reached."""
     if not _CODE.fullmatch(code):
@@ -316,22 +387,31 @@ def join(store, identity: ident.Identity, code: str, address: str, port: int, na
     peers = Peers(store)
     with socket.create_connection((address, port), timeout) as sock:
         sock.settimeout(timeout)
-        tls, fp_host = tlsctx.client_handshake(tlsctx.client_ctx(identity), sock, None)  # pinned below, by the MAC
+        tls, fp_host = tlsctx.client_handshake(
+            tlsctx.client_ctx(identity), sock, None
+        )  # pinned below, by the MAC
         with tls:
             cert_der = ssl.PEM_cert_to_DER_cert(identity.cert_pem.decode())
             spake = SPAKE2_B(code.encode(), idA=LABEL, idB=LABEL)
-            wire.write_header(tls, {"t": "spake", "msg": spake.start().hex(),
-                                    "cert": base64.b64encode(cert_der).decode()})
+            wire.write_header(
+                tls, {"t": "spake", "msg": spake.start().hex(), "cert": base64.b64encode(cert_der).decode()}
+            )
             reply = _expect(wire.read_header(tls), "spake")
             try:
                 key = spake.finish(_hex(reply, "msg"))
             except Exception as e:
                 raise MeshError("the other machine sent a bad SPAKE2 message") from e
-            wire.write_header(tls, {"t": "confirm", "mac": _confirm(key, b"join", fp_host, identity.fingerprint)})
+            wire.write_header(
+                tls, {"t": "confirm", "mac": _confirm(key, b"join", fp_host, identity.fingerprint)}
+            )
             answer = wire.read_header(tls)
             if answer.get("t") == "fail":
-                raise MeshError("wrong code (or something is intercepting the connection): check the code and try again")
-            if not _same(_expect(answer, "confirm").get("mac"), _confirm(key, b"host", fp_host, identity.fingerprint)):
+                raise MeshError(
+                    "wrong code (or something is intercepting the connection): check the code and try again"
+                )
+            if not _same(
+                _expect(answer, "confirm").get("mac"), _confirm(key, b"host", fp_host, identity.fingerprint)
+            ):
                 raise MeshError("the other machine did not prove it knows the code: pairing refused")
 
             # TODO(mesh phase 2): the joiner serves nothing yet, so the port it announces is DEFAULT_PORT until it has its own.
@@ -344,13 +424,21 @@ def join(store, identity: ident.Identity, code: str, address: str, port: int, na
             elif isinstance(hello.get("refuse"), str):
                 raise MeshError(f"{host_name} refused: {uimsg.sanitize(hello['refuse'])[:300]}")
             elif peers.get(host_name) is not None or peers.by_fingerprint(fp_host) is not None:
-                problem = (f"this machine already has a peer called '{host_name}' or this host already paired: "
-                           f"run 'dock mesh forget {host_name}' first")
+                problem = (
+                    f"this machine already has a peer called '{host_name}' or this host already paired: "
+                    f"run 'dock mesh forget {host_name}' first"
+                )
             if problem:
                 wire.write_header(tls, {"t": "error", "reason": problem})
                 raise MeshError(problem)
-            peer = Peer(name=host_name, fingerprint=fp_host, address=address, port=port, proto=host_proto,
-                        cert_pem=_cert_pem(tls.getpeercert(binary_form=True)))
+            peer = Peer(
+                name=host_name,
+                fingerprint=fp_host,
+                address=address,
+                port=port,
+                proto=host_proto,
+                cert_pem=_cert_pem(tls.getpeercert(binary_form=True)),
+            )
             wire.write_header(tls, {"t": "ok"})
             _expect(wire.read_header(tls), "done")  # the host has stored us: only now do we store it
             peers.add(peer)

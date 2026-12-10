@@ -13,7 +13,7 @@ from hostkit.host import build, detect, names, runtime
 from hostkit.host.errors import HostError
 from hostkit.host.runtime import LABEL, Runner, container_name, run_argv
 
-START_WAIT = 10.0   # seconds an app gets to stay up (and answer) before start returns anyway
+START_WAIT = 10.0  # seconds an app gets to stay up (and answer) before start returns anyway
 POLL = 0.25
 START_LOG_LINES = 20
 
@@ -22,7 +22,7 @@ START_LOG_LINES = 20
 class App:
     name: str
     port: int | None
-    status: str    # "running", "exited N", or the runtime's own word
+    status: str  # "running", "exited N", or the runtime's own word
     folder: str
 
 
@@ -33,15 +33,19 @@ def _status(text: str) -> str:
     return f"exited {m.group(1)}" if m else text.lower()
 
 
-PS_FORMAT = ('{"name":{{json .Names}},"status":{{json .Status}},"host":{{json (.Label "dev.dock.host")}},'
-             '"port":{{json (.Label "dev.dock.host.port")}},"folder":{{json (.Label "dev.dock.host.folder")}}}')
+PS_FORMAT = (
+    '{"name":{{json .Names}},"status":{{json .Status}},"host":{{json (.Label "dev.dock.host")}},'
+    '"port":{{json (.Label "dev.dock.host.port")}},"folder":{{json (.Label "dev.dock.host.folder")}}}'
+)
 
 
 def list_apps(runner: Runner) -> list[App]:
     """Each label is a JSON key of its own (a folder named `a,dev.dock.host=x` cannot forge another label)."""
     r = runner.run(["ps", "-a", "--filter", f"label={LABEL}", "--format", PS_FORMAT])
     if r.code != 0:
-        raise HostError(f"container runtime is not reachable (start Docker or Podman, then retry): {r.out.strip()}")
+        raise HostError(
+            f"container runtime is not reachable (start Docker or Podman, then retry): {r.out.strip()}"
+        )
     found = []
     for line in r.out.splitlines():
         try:
@@ -51,8 +55,14 @@ def list_apps(runner: Runner) -> list[App]:
         if not isinstance(row, dict) or not isinstance(row.get("host"), str) or not row["host"]:
             continue
         port = str(row.get("port", ""))
-        found.append(App(row["host"], int(port) if port.isdigit() else None,
-                         _status(str(row.get("status", ""))), str(row.get("folder", ""))))
+        found.append(
+            App(
+                row["host"],
+                int(port) if port.isdigit() else None,
+                _status(str(row.get("status", ""))),
+                str(row.get("folder", "")),
+            )
+        )
     return found
 
 
@@ -66,18 +76,31 @@ def _remove(runner: Runner, name: str) -> None:
         raise HostError(f"cannot remove {name}: {r.out.strip()}")
 
 
-def start(runner: Runner, name: str | None, folder, port: int | None = None, app: str | None = None,
-          cmd: str | None = None, env: Mapping[str, str] | None = None, replace: bool = False, *,
-          probe: Callable[[int], bool] | None = None, sleep: Callable[[float], None] = time.sleep,
-          wait: float = START_WAIT, rebuild: bool = False, say: Callable[[str], None] | None = None,
-          confirm: Callable[[Path], None] | None = None, allow_root: bool = False) -> tuple[str, str]:
+def start(
+    runner: Runner,
+    name: str | None,
+    folder,
+    port: int | None = None,
+    app: str | None = None,
+    cmd: str | None = None,
+    env: Mapping[str, str] | None = None,
+    replace: bool = False,
+    *,
+    probe: Callable[[int], bool] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    wait: float = START_WAIT,
+    rebuild: bool = False,
+    say: Callable[[str], None] | None = None,
+    confirm: Callable[[Path], None] | None = None,
+    allow_root: bool = False,
+) -> tuple[str, str]:
     """Build the folder's image (unless it is cached) and run it detached; returns (name, url). The order is: plan,
     tag, consent, build, then the old app of that name is removed, then run: a refusal or a failed build leaves the
     old app as it was. A failed start leaves nothing running (and no image this call built). `say` gets the notes
     for the user; `confirm` is called before a build and raises to refuse."""
     say = say or (lambda _: None)
     root = Path(folder)
-    plan = detect.plan(root, app=app, cmd=cmd)      # before any runtime call: a bad folder needs no Docker
+    plan = detect.plan(root, app=app, cmd=cmd)  # before any runtime call: a bad folder needs no Docker
     root = root.resolve()
     for note in plan.notes:
         say(note)
@@ -91,12 +114,18 @@ def start(runner: Runner, name: str | None, folder, port: int | None = None, app
     if plan.kind == "dockerfile":
         found = build.secret_files(root)
         if found:
-            say(f"{', '.join(found[:5])}{' and more' if len(found) > 5 else ''}: secret-looking files that your "
-                ".dockerignore does not exclude are sent to the build and may end up in the image")
+            say(
+                f"{', '.join(found[:5])}{' and more' if len(found) > 5 else ''}: secret-looking files that your "
+                ".dockerignore does not exclude are sent to the build and may end up in the image"
+            )
     tag = build.image_tag(name, plan, root)
     built = False
     try:
-        if not rebuild and runner.run(["image", "inspect", tag]).code == 0 and build.image_folder(runner, tag) == str(root):
+        if (
+            not rebuild
+            and runner.run(["image", "inspect", tag]).code == 0
+            and build.image_folder(runner, tag) == str(root)
+        ):
             say("using cached image; --rebuild forces a build")
         else:
             if confirm is not None:
@@ -109,17 +138,21 @@ def start(runner: Runner, name: str | None, folder, port: int | None = None, app
             image_user = build.image_user(runner, tag)
             if image_user and build.runs_as_root(image_user):
                 if not allow_root:
-                    raise HostError(f"the image runs as root (USER {image_user}): fix the Dockerfile's USER, "
-                                    "or pass --allow-root to run it as root anyway")
+                    raise HostError(
+                        f"the image runs as root (USER {image_user}): fix the Dockerfile's USER, "
+                        "or pass --allow-root to run it as root anyway"
+                    )
                 say("warning: running as root inside the container (--allow-root)")
             if image_user:
-                user = None                      # the image's own USER stays
+                user = None  # the image's own USER stays
             else:
                 say(f"the image sets no USER: running as {runtime.USER}, which the image might not support")
             command = ["sh", "-c", plan.cmd] if plan.cmd is not None else None
             if vols := build.volumes(runner, tag):
-                say(f"the image declares VOLUME {', '.join(vols)}: those paths are writable despite the "
-                    "read-only filesystem, and are removed with the app")
+                say(
+                    f"the image declares VOLUME {', '.join(vols)}: those paths are writable despite the "
+                    "read-only filesystem, and are removed with the app"
+                )
         if existing is not None:
             _remove(runner, name)
         r = runner.run(run_argv(name, root, port, tag, env or {}, container_port, user, command))
@@ -129,7 +162,7 @@ def start(runner: Runner, name: str | None, folder, port: int | None = None, app
         _wait_up(runner, name, port, probe or _answers, sleep, wait)
     except HostError:
         if built:
-            runner.run(["image", "rm", tag])         # best effort: the image this call built is of no use
+            runner.run(["image", "rm", tag])  # best effort: the image this call built is of no use
         raise
     build.prune(runner, name, tag)
     return name, f"http://127.0.0.1:{port}"
@@ -157,8 +190,14 @@ def _answers(port: int) -> bool:
         return False
 
 
-def _wait_up(runner: Runner, name: str, port: int, probe: Callable[[int], bool], sleep: Callable[[float], None],
-             wait: float) -> None:
+def _wait_up(
+    runner: Runner,
+    name: str,
+    port: int,
+    probe: Callable[[int], bool],
+    sleep: Callable[[float], None],
+    wait: float,
+) -> None:
     """Return once the app answers on its port, or after `wait` seconds while it is still up; fail if it exits."""
     deadline = time.monotonic() + wait
     while True:
@@ -176,8 +215,14 @@ def logs(runner: Runner, name: str, follow: bool = False, tail: int | None = Non
     """The app's output, straight to the terminal; returns the runtime's exit code."""
     if _find(runner, name) is None:
         raise HostError(f"no app called '{name}' (see 'dock host list')")
-    return runner.stream(["logs", *(["-f"] if follow else []), *(["--tail", str(tail)] if tail is not None else []),
-                          container_name(name)])
+    return runner.stream(
+        [
+            "logs",
+            *(["-f"] if follow else []),
+            *(["--tail", str(tail)] if tail is not None else []),
+            container_name(name),
+        ]
+    )
 
 
 def stop(runner: Runner, name: str | None = None, all_apps: bool = False) -> list[str]:

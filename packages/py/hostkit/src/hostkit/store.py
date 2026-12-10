@@ -1,12 +1,12 @@
 """The local plugin store under $DOCK_HOME (default ~/.dock).
 
-  plugin/<id>/<version>/    installed plugin files
-  index.json                cached manifests -> command lookup without spawning anything
-  data/<id>/                each plugin's private data dir
-  logs/<id>.log             each plugin's stderr
-  history                   shell input history
-  config.toml               optional; [container] runtime names the container runtime (else docker, then podman),
-                            [shell] idle_timeout sets the idle stop (seconds)
+plugin/<id>/<version>/    installed plugin files
+index.json                cached manifests -> command lookup without spawning anything
+data/<id>/                each plugin's private data dir
+logs/<id>.log             each plugin's stderr
+history                   shell input history
+config.toml               optional; [container] runtime names the container runtime (else docker, then podman),
+                          [shell] idle_timeout sets the idle stop (seconds)
 """
 
 from __future__ import annotations
@@ -49,7 +49,9 @@ def _refuse_escaping_symlinks(root: Path, ignore) -> None:
 
 
 # The Dockerfile builds from the installed folder, so a plugin keeps all its sources.
-_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "target", ".venv")  # target: a Rust build's output; .venv: a uv environment
+_IGNORE = shutil.ignore_patterns(
+    ".git", "__pycache__", "node_modules", "target", ".venv"
+)  # target: a Rust build's output; .venv: a uv environment
 
 
 def _copy_plugin(root: Path, dest: Path) -> None:
@@ -108,7 +110,9 @@ def _make_writable(path: Path) -> None:
 
 class Store:
     def __init__(self, home: Path | None = None, notice: Callable[[str], None] | None = None):
-        self.home = Path(os.path.abspath(home or os.environ.get("DOCK_HOME") or Path.home() / ".dock"))  # never relative: it is mounted
+        self.home = Path(
+            os.path.abspath(home or os.environ.get("DOCK_HOME") or Path.home() / ".dock")
+        )  # never relative: it is mounted
         self.plugin_dir = self.home / "plugin"
         self.data_root = self.home / "data"
         self.logs_dir = self.home / "logs"
@@ -194,8 +198,10 @@ class Store:
             old_manifest = Manifest.load(Path(entry["path"]), any_api=True)
         except (ManifestError, OSError, KeyError) as e:
             old_manifest = None
-            self.notice(f"dock: old image dock/{plugin_id}:{old_version} was not removed: "
-                        f"could not read the old manifest ({e})")
+            self.notice(
+                f"dock: old image dock/{plugin_id}:{old_version} was not removed: "
+                f"could not read the old manifest ({e})"
+            )
         try:
             new_dir = child(plugin_root, Manifest.load(folder).version, "plugin version")
         except ManifestError:
@@ -204,7 +210,7 @@ class Store:
         was_granted = old_manifest is not None and self.server_granted(old_manifest)
         try:
             manifest = self.install(folder, server_granted)  # ManifestError: nothing was changed
-        except (ManifestError, OSError):
+        except ManifestError, OSError:
             if new_dir is not None and not new_existed and new_dir.is_dir() and not new_dir.is_symlink():
                 _make_writable(new_dir)
                 shutil.rmtree(new_dir, ignore_errors=True)  # a half-copied folder
@@ -212,7 +218,9 @@ class Store:
         old_key = old_manifest.server.key() if old_manifest is not None and old_manifest.server else None
         new_key = manifest.server.key() if manifest.server else None
         if old_manifest is None or old_key != new_key or (was_granted and not self.server_granted(manifest)):
-            self._stop_server(plugin_id)  # another command line, or no approval: the old one must not keep running
+            self._stop_server(
+                plugin_id
+            )  # another command line, or no approval: the old one must not keep running
         if old_dir != child(plugin_root, manifest.version, "plugin version"):
             if Path(os.path.abspath(entry["path"])) != old_dir:
                 self.notice(f"dock: left {entry['path']} in place: it is not {old_dir}")
@@ -234,8 +242,10 @@ class Store:
             raise ManifestError(f"{plugin_id} is not installed")
         folder = self.plugin_dir / plugin_id
         try:
-            installed = Manifest.load(Path(idx[plugin_id]["path"]), any_api=True)  # before the folder goes: names the image to drop
-        except (ManifestError, OSError, KeyError):
+            installed = Manifest.load(
+                Path(idx[plugin_id]["path"]), any_api=True
+            )  # before the folder goes: names the image to drop
+        except ManifestError, OSError, KeyError:
             installed = None  # damaged or old install: there is nothing to name an image by
         self._stop_server(plugin_id)  # it runs from this folder
         _make_writable(folder)
@@ -247,7 +257,9 @@ class Store:
         except FileNotFoundError:
             pass  # already gone: only the index entry was left
         except OSError as e:
-            raise ManifestError(f"cannot remove {folder}: {e}") from e  # the index keeps it: it is still there
+            raise ManifestError(
+                f"cannot remove {folder}: {e}"
+            ) from e  # the index keeps it: it is still there
         del idx[plugin_id]
         self._save_index(idx)
         if installed is not None:
@@ -275,7 +287,9 @@ class Store:
         try:
             return Manifest.load(Path(entry["path"]), any_api=any_api)
         except NotAContainerPlugin as e:  # an install from before dock ran only containers
-            raise ManifestError(f"{e}; reinstall a container build of it (dock plugin install <folder>)") from e
+            raise ManifestError(
+                f"{e}; reinstall a container build of it (dock plugin install <folder>)"
+            ) from e
 
     def resolve(self, name: str, help_hint: str = "'dock help'") -> tuple[Manifest, str]:
         """'dm' -> the plugin that owns it. 'dev.dock.dm:dm' picks explicitly. `help_hint` names how to get help."""

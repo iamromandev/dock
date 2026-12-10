@@ -29,7 +29,9 @@ class InFolder(unittest.TestCase):
         m = dataclasses.replace(
             Manifest.load(tc.make_plugin(self.user, "rd", "dev.t.rd")), permissions=["fs:read:in"]
         )
-        dirs = SimpleNamespace(in_dir=self.user / "nope", in_source="[paths] in")  # what paths.resolve hands over
+        dirs = SimpleNamespace(
+            in_dir=self.user / "nope", in_source="[paths] in"
+        )  # what paths.resolve hands over
         store = mock.Mock(dirs=dirs, home=self.home)
         with self.assertRaises(ManifestError) as cm:
             isolation.in_folder(store, m, str(self.user))

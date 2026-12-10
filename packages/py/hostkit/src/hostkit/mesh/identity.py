@@ -105,8 +105,13 @@ def _create(name: str, key_path: Path, cert_path: Path) -> None:
         )
     except ValueError as e:
         raise MeshError(f"cannot make a certificate for the machine name '{name}': {e}") from e
-    write_atomic(key_path, key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), 0o600)
+    write_atomic(
+        key_path,
+        key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ),
+        0o600,
+    )
     write_atomic(cert_path, cert.public_bytes(serialization.Encoding.PEM), 0o644)
 
 
@@ -121,7 +126,9 @@ def _check(folder: Path, key_path: Path, cert_path: Path) -> None:
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
         same = key.public_key().public_bytes_raw() == cert.public_key().public_bytes_raw()
     except (OSError, ValueError, TypeError, AttributeError) as e:
-        raise MeshError(f"the identity in {folder} is unreadable or corrupt ({type(e).__name__}); {reset}") from e
+        raise MeshError(
+            f"the identity in {folder} is unreadable or corrupt ({type(e).__name__}); {reset}"
+        ) from e
     if not same:
         raise MeshError(f"the certificate in {folder} does not belong to its key; {reset}")
 
