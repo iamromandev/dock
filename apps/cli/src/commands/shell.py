@@ -50,6 +50,7 @@ class Shell:
         # (id, pid, lstart) of the servers this shell (or a /bg task of it) started: stopped when it ends, and only
         # while the record is still that very process
         self.started_servers: set[tuple[str, int, str]] = set()
+        self.status_seams: dict = {}  # test seams of `status` (facts, runner, probe, ...)
         self._leaving = False  # a SIGTERM/SIGHUP is already ending the shell
         self.adopt(session)
 
@@ -248,7 +249,9 @@ class Shell:
             elif name == "search":
                 main.cmd_search(self.store, args)
             elif name == "status":
-                self._status()
+                from src.commands import status
+
+                status.cmd_status(self.store, args, head=self._status, **self.status_seams)
             elif slash and name in ("bg", "tasks", "cancel", "fg"):
                 self._tasks_command(name, args)
             elif name == "plugin":

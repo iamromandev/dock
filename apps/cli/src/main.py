@@ -39,6 +39,9 @@ built-in:
   plugin remove <id>        uninstall a plugin
   plugin update [--dry-run] [--yes] [<id>...]
                             update installed plugins from the catalog
+  status [--local] [--watch]
+                            one screen of what dock is doing: this machine, servers, hosted apps, queue, flow
+                            runs, paired machines, sent jobs (--local: skip the network; --watch: redraw every 5 s)
   server list               list the plugin servers dock started (id, port, pid, uptime, health)
   server stop <id>          stop a server dock started
   flow run [--yes] [--keep] <file|template> [name=value...]
@@ -146,7 +149,9 @@ built-in:
   help                      show this help
   version                   show dock version
   search <word>...          find installed commands by name, summary or keyword
-  status                    list running plugins with idle time
+  status [--local] [--watch]
+                            list running plugins with idle time, then machine, servers, hosted apps, queue,
+                            flow runs, paired machines and sent jobs (--local: no network)
   exit, quit                leave the shell (or press Ctrl-D)
   plugin list               list installed plugins
   plugin info <id|path>     show a plugin's manifest details
@@ -503,6 +508,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import host
 
             return host.cmd_host(store, argv[1:])
+        if argv[0] == "status":
+            from src.commands import status
+
+            return status.cmd_status(store, argv[1:])
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process
