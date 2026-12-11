@@ -37,7 +37,7 @@ usage: dock queue add [--retries N] <command> [args...]
 
 # Every name main() handles before the plugin lookup (a test checks main.py against it): these cannot be queued.
 BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "search", "shell", "serve",
-            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host")
+            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status")
 KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch
@@ -295,6 +295,11 @@ def _markers(job: Job, resume: int | None = None) -> str:
     return text + _marker(resume)
 
 
+def describe(job: Job) -> str:
+    """A job's label (sanitized) and its markers: the text `queue list` and `dock status` show for it."""
+    return f"{_shown(job)}{_markers(job, job.resume_from if job.resume else None)}"
+
+
 def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask, retries: int = 0) -> int:
     """`flow run …`: everything a direct `dock flow run` does before it runs (load, bind, check, show the plan,
     ask), then the job is saved with what was approved: the flow with its params put in (a plain flow, no
@@ -424,7 +429,7 @@ def _list(store) -> int:
         return 0
     for j in jobs:
         code = "-" if j.exit is None else str(j.exit)
-        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}{_markers(j, j.resume_from if j.resume else None)}")
+        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{describe(j)}")
     return 0
 
 

@@ -233,6 +233,22 @@ dock queue run
   kept (a run a remaining job still refers to stays).
 - In `dock shell`, `/queue ...` does the same.
 
+## Status
+
+`dock status` prints one read-only screen of what dock is doing, in seven sections: this machine (free and total
+memory, GPU), servers dock started, hosted apps, the queue, flow runs you can resume, paired machines and the jobs
+you sent to them. A section lists at most five rows and ends with `… N more: <command>` for the rest; a section that
+cannot be read shows an error line and the others still print.
+
+- `--local` skips the network: paired machines show `not checked` and sent jobs show their last known state.
+  Without it the peers are asked at once and the answer is ready within about 2 s, however many are down; a job whose
+  machine did not answer is marked `(last known)`.
+- `--watch` redraws every 5 seconds on a terminal (Ctrl-C exits).
+- `--local` changes nothing in `$DOCK_HOME`, not even a file mode. Without it, asking peers about sent jobs saves
+  their last known state in `mesh/sent.json`, and may also tidy permissions and lock files under `mesh/`, the way
+  `dock jobs list` and `dock mesh peers` do.
+- In `dock shell`, `status` and `/status` print the running plugins, then the same sections.
+
 ## Running jobs on another machine
 
 If you have paired another machine (`dock mesh pair` / `dock mesh join`), you can send it a long command and carry on:
