@@ -233,6 +233,8 @@ dock jobs send flow run reel topic="baby story"
 dock jobs                                       # id, machine, status, age, time, exit code
 dock jobs log studio-3 --follow
 dock jobs get studio-3                          # the output files, into the folder you sent from (or --to DIR)
+dock jobs watch                                 # wait for every unfinished job; fetch and announce each end
+dock jobs send --wait dub talk.mp4 --lang de   # send, wait, fetch
 dock jobs cancel studio-3
 dock jobs retry studio-3                        # run a failed or cancelled job again (--fresh: a flow starts over)
 dock jobs rm studio-3
@@ -258,6 +260,15 @@ dock jobs rm studio-3
   work folder), checks each hash, writes them into the `--out` folder the job was sent from (a file that exists gets
   `-1` added to its name), and reports them. `log` shows the output so far, `--follow` waits for the end (before or
   after the id). The output of a peer is cleaned of terminal control codes.
+- `jobs watch [--no-get] [--quiet] [id...]` asks each peer every 10 seconds about the jobs you named (all unfinished
+  ones without ids; an unknown id is an error). Each end prints a line (`studio-3 done in 4m: dub talk.mp4`,
+  `failed (exit 3)`, `cancelled`, or `is gone` when the peer deleted the job or was unpaired) and posts a desktop
+  notification (macOS `osascript`, Linux `notify-send`; nothing happens when neither exists, and `--quiet` turns it
+  off). A done job's files are fetched like `jobs get`, unless `--no-get` or they were fetched before (`jobs list`
+  shows `done, fetched`; `jobs get` always fetches and says so). A machine that can't be reached is reported once
+  and waited for (its last known state is not trusted, so watch keeps waiting while it is away). The exit code is 0 when every job is done and every fetch worked, 1 otherwise, 130 on Ctrl-C
+  (which only stops the watch: the jobs keep running and nothing is cancelled). `jobs send --wait` does the same for the job it just sent; `--no-get` and `--quiet`
+  need `--wait`.
 - The other machine keeps your job's files in `~/.dock-jobs/<number>/` (next to its dock home, not in it, because dock
   refuses to mount folders inside the dock home); `[mesh] jobs_dir` in its `config.toml` moves that.
 - Limits: 2 GB and 1000 files of input per job, 20 queued jobs per sender on one machine, 10 GiB of your finished jobs
