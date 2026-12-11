@@ -20,14 +20,14 @@ from hostkit import flow, flowruns, pidstart, uimsg
 from hostkit import notify as notifier
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import ManifestError
-from hostkit.queue import Job, LockHeld, Queue
+from hostkit.queue import MAX_RETRIES, Job, LockHeld, Queue
 
 from src.commands import flow as flow_cmd
 from src.config import paths
 
 USAGE = """\
-usage: dock queue add <command> [args...]
-       dock queue add [--yes] flow run [--keep] <file|template> [name=value...]
+usage: dock queue add [--retries N] <command> [args...]
+       dock queue add [--yes] [--retries N] flow run [--keep] <file|template> [name=value...]
        dock queue list
        dock queue run [--watch] [--quiet]
        dock queue cancel <id>
@@ -41,6 +41,7 @@ BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "
 KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch
+RETRY_WAIT = 30.0  # seconds before a job that runs ahead (an automatic retry) is claimed
 
 
 class Runner(Protocol):
@@ -224,22 +225,32 @@ class _Ends:
         self.quiet = quiet
         self.notify = notify
         self.done = self.failed = 0
+        self.announced: set[int] = set()  # retry jobs whose wait an end line already named
 
-    def job(self, job: Job, status: str, code: int | None, reason: str | None, logged: bool) -> None:
+    def job(self, job: Job, status: str, code: int | None, reason: str | None, logged: bool,
+            retry: tuple[int, int, int] | None = None) -> None:
+        """`retry=(new job id, attempt, retries)`: the job failed and that job retries it, so the line says so and
+        nothing is counted or notified (the chain's last job does that)."""
         if status == "done":
             took = "-" if job.started is None else _took(time.time() - job.started)
             line = f"== job {job.id} done in {took}\n"
             self.done += 1
         else:
             why = uimsg.sanitize(reason or "")[:200] or "no output"
-            line = f"== job {job.id} failed (exit {'?' if code is None else code}): {why}\n"
-            self.failed += 1
+            line = f"== job {job.id} failed (exit {'?' if code is None else code}): {why}"
+            if retry is None:
+                self.failed += 1
+            else:
+                self.announced.add(retry[0])
+                line += f"; retrying as job {retry[0]} ({retry[1]} of {retry[2]}) in {RETRY_WAIT:.0f}s"
+            line += "\n"
         with contextlib.suppress(Exception):  # reporting never fails the job (a Ctrl-C still passes)
             self.echo.write(line)
         if logged:
             with contextlib.suppress(OSError), open(self.q.log_path(job.id), "a", encoding="utf-8") as log:
                 log.write(line)
-        self._post(f"dock queue: job {job.id} {status}", _shown(job))
+        if retry is None:
+            self._post(f"dock queue: job {job.id} {status}", _shown(job))
 
     def _post(self, title: str, body: str) -> None:
         """Best effort: a notifier that raises must not fail the queue (it already returns False on its own errors)."""
@@ -275,7 +286,16 @@ def _marker(step: int | None) -> str:
     return f" (resume from step {step})" if step else ""
 
 
-def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask) -> int:
+def _markers(job: Job, resume: int | None = None) -> str:
+    """What follows a job's label: its retry setting or place in a retry chain, then where a resume starts."""
+    if job.attempt:
+        text = f" (retry {job.attempt} of {job.retries} of job {job.retry_of})"
+    else:
+        text = f" (retries {job.retries})" if job.retries else ""
+    return text + _marker(resume)
+
+
+def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask, retries: int = 0) -> int:
     """`flow run …`: everything a direct `dock flow run` does before it runs (load, bind, check, show the plan,
     ask), then the job is saved with what was approved: the flow with its params put in (a plain flow, no
     [template] table) as the job's snapshot, which is what runs; later edits of the file or template do not
@@ -297,20 +317,46 @@ def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask) 
     label = " ".join(["flow", "run", *keep, target, *plan.rest[1:]])
     job = Queue(store.home).add(["flow", "run", *keep], str(paths.start_of(store)), *_flag_dirs(store, resolved=True),
                                 kind="flow", grants=flow.grants_summary(plan.f, store),
-                                snapshot=flow.to_toml(flow.bind(plan.f, plan.params)), label=label)
-    print(f"queued {job.id}: {uimsg.sanitize(label)}")
+                                snapshot=flow.to_toml(flow.bind(plan.f, plan.params)), label=label,
+                                retries=retries)
+    print(f"queued {job.id}: {uimsg.sanitize(label)}{_markers(job)}")
     return 0
 
 
+def _leading_options(args: list[str]) -> tuple[bool, int | None, list[str]] | None:
+    """`--yes`/`-y` and `--retries N`/`--retries=N` (each at most once, any order) before the command words:
+    (yes, retries or None, the rest); None when --retries has no value or a bad one, or is given twice."""
+    yes, retries = False, None
+    while args:
+        a = args[0]
+        if a in ("--yes", "-y") and not yes:
+            yes, args = True, args[1:]
+        elif a == "--retries" or a.startswith("--retries="):
+            if retries is not None:
+                return None
+            if a == "--retries":
+                text, args = (args[1] if len(args) > 1 else ""), args[2:]
+            else:
+                text, args = a.partition("=")[2], args[1:]
+            if len(text) != 1 or not (text.isascii() and text.isdigit()) or int(text) > MAX_RETRIES:
+                return None
+            retries = int(text)
+        else:
+            break
+    return yes, retries, args
+
+
 def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> int:
-    yes = bool(args) and args[0] in ("--yes", "-y")
-    if yes:
-        args = args[1:]
+    options = _leading_options(args)
+    if options is None:
+        _err(USAGE.rstrip())
+        return 2
+    yes, retries, args = options
     if not args:
         _err(USAGE.rstrip())
         return 2
     if args[:2] == ["flow", "run"]:
-        return _add_flow(store, args[2:], yes, interactive, ask)
+        return _add_flow(store, args[2:], yes, interactive, ask, retries or 0)
     if yes:
         _err("dock: queue: --yes is only for flows")
         return 2
@@ -327,8 +373,8 @@ def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> i
     except UsageError as e:
         _err(f"dock: {command}: {e}")
         return 2
-    job = Queue(store.home).add(args, str(paths.start_of(store)), *_flag_dirs(store))
-    print(f"queued {job.id}: {uimsg.sanitize(' '.join(args))}")
+    job = Queue(store.home).add(args, str(paths.start_of(store)), *_flag_dirs(store), retries=retries or 0)
+    print(f"queued {job.id}: {uimsg.sanitize(' '.join(args))}{_markers(job)}")
     return 0
 
 
@@ -361,7 +407,7 @@ def _retry(store, job_id: int, fresh: bool = False) -> int:
         return 1
     if why:
         print(f"starting over: {uimsg.sanitize(why)}")
-    print(f"queued {new.id}: {_shown(new)}{_marker(new.resume_from if new.resume else None)}")
+    print(f"queued {new.id}: {_shown(new)}{_markers(new, new.resume_from if new.resume else None)}")
     return 0
 
 
@@ -378,7 +424,7 @@ def _list(store) -> int:
         return 0
     for j in jobs:
         code = "-" if j.exit is None else str(j.exit)
-        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}{_marker(j.resume_from if j.resume else None)}")
+        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}{_markers(j, j.resume_from if j.resume else None)}")
     return 0
 
 
@@ -406,7 +452,7 @@ def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose:
         argv = [exe, *(["-v"] if verbose else []), *(["--in", job.in_dir] if job.in_dir else []),
                 *(["--out", job.out_dir] if job.out_dir else []), *args]
     last = ""
-    echo.write(f"== job {job.id}: {_shown(job)}{_marker(resume)}\n")
+    echo.write(f"== job {job.id}: {_shown(job)}{_markers(job, resume)}\n")
     with _open_log(q, job.id) as log:
 
         def emit(line: str) -> None:
@@ -433,14 +479,37 @@ def _finish(q: Queue, job_id: int, **fields) -> None:
         q.update(job_id, only_if="running", ended=time.time(), **fields)
 
 
-def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool, ends: _Ends) -> bool:
+def _queue_retry(q: Queue, store, job: Job) -> tuple[tuple[int, int, int] | None, str | None]:
+    """Queue the automatic retry of a job that just failed with an exit code, when it has retries left: what
+    `_Ends.job` takes as `retry` and why the retry starts over; (None, None) when there is none (or it cannot be
+    saved: the failure is then final)."""
+    if job.attempt >= job.retries:
+        return None, None
+    new = why = None
+    with contextlib.suppress(OSError, ValueError):
+        new, why = q.retry(job.id, auto=True, check=lambda old: _run_check(q, store, old))
+    if new is None:
+        return None, None
+    return (new.id, new.attempt, new.retries), why
+
+
+def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool, ends: _Ends,
+          sleep: Callable[[float], None] = time.sleep) -> bool:
     """Claim the next queued job, re-check it (a flow), run it and record how it ended; False when none is queued.
+    A job that runs ahead (an automatic retry) is claimed RETRY_WAIT seconds after it was seen first in line.
 
     No way out leaves the job `running`: a Ctrl-C (SIGTERM, SIGHUP) cancels it and is raised again, any other
     error fails it and the queue goes on."""
     job = None
     logged = False
     try:
+        nxt = q.next_queued()
+        if nxt is not None and nxt.ahead:
+            if nxt.id not in ends.announced:  # e.g. found after a runner restart: the end line did not say it
+                echo.write(f"== waiting {RETRY_WAIT:.0f}s before retry job {nxt.id}\n")
+            # claim_next below may take another job (the retry was cancelled meanwhile): harmless, it just ran
+            # after a wait it did not need
+            sleep(RETRY_WAIT)  # no lock held and nothing running: add, list and cancel go on, Ctrl-C ends it
         with _held():  # picked and marked running in one locked step: a cancel cannot slip in
             job = q.claim_next()
         if job is None:
@@ -466,7 +535,10 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
             ends.job(job, "done", 0, None, logged=True)
         else:
             _finish(q, job.id, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
-            ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True)
+            retry, why = _queue_retry(q, store, job)
+            ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True, retry=retry)
+            if why:
+                echo.write(f"starting over: {uimsg.sanitize(why)}\n")
     except KeyboardInterrupt:
         if job is not None:
             _finish(q, job.id, status="cancelled")
@@ -580,7 +652,7 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
             q.requeue_orphans()
             idle = False
             while echo.ok:
-                if _next(q, store, runner or subprocess_runner, exe, echo, verbose, ends):
+                if _next(q, store, runner or subprocess_runner, exe, echo, verbose, ends, sleep):
                     idle = False
                     continue
                 if not watch:

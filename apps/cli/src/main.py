@@ -54,9 +54,10 @@ built-in:
   do [--yes] [--keep] [--] "<request>"
                             plan a flow from a request with a local model and your installed plugins, then run it
                             (needs the brain plugin)
-  queue add <command> [args...]
-                            queue a command to run later (checked now like a direct run)
-  queue add [--yes] flow run [--keep] <file|template> [name=value...]
+  queue add [--retries N] <command> [args...]
+                            queue a command to run later (checked now like a direct run);
+                            --retries N (0-5) retries it automatically when it exits non-zero
+  queue add [--yes] [--retries N] flow run [--keep] <file|template> [name=value...]
                             queue a flow: checked, shown and approved now, re-checked before it runs
   queue list                list queued jobs with status and exit code
   queue run [--watch] [--quiet]
