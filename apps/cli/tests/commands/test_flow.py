@@ -286,6 +286,8 @@ class FlowCli(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 main(["help"])
             self.assertIn("flow run", out.getvalue())
+            for line in ("flow resume", "flow runs", "flow rm"):
+                self.assertIn(line, out.getvalue())
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["flow"]), 2)
 

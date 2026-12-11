@@ -46,6 +46,11 @@ built-in:
   flow check <file|template>
                             check a flow and show what it would do
   flow list                 list the flow templates and whether their plugins are installed
+  flow resume [--yes] [--keep] [--from N] [run]
+                            continue a failed or interrupted flow run (the newest, or the one named)
+  flow runs                 list kept flow runs: name, status, steps done, age, label
+  flow rm [--yes] <run> | --all
+                            delete a kept flow run's folder and record (--all: every run that is not running)
   do [--yes] [--keep] [--] "<request>"
                             plan a flow from a request with a local model and your installed plugins, then run it
                             (needs the brain plugin)
