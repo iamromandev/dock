@@ -144,6 +144,10 @@ def load_or_create(store, name: str | None = None) -> Identity:
         else:
             _check(folder, key_path, cert_path)
         os.chmod(key_path, 0o600)
+    return _identity(key_path, cert_path)
+
+
+def _identity(key_path: Path, cert_path: Path) -> Identity:
     cert_pem = cert_path.read_bytes()
     cert = x509.load_pem_x509_certificate(cert_pem)
     cn = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
@@ -153,3 +157,22 @@ def load_or_create(store, name: str | None = None) -> Identity:
         key_path=key_path,
         fingerprint=fingerprint(ssl.PEM_cert_to_DER_cert(cert_pem.decode())),
     )
+
+
+def read_only(store) -> Identity:
+    """The identity already in <home>/mesh, read as it is: no folder is made, no lock taken, no mode changed.
+    MeshError when it is missing or damaged."""
+    folder = Path(store.home) / "mesh"
+    key_path, cert_path = folder / "key.pem", folder / "cert.pem"
+    if not key_path.exists() and not cert_path.exists():
+        raise MeshError(f"no identity in {folder}")
+    _check(folder, key_path, cert_path)
+    try:
+        return _identity(key_path, cert_path)
+    except (OSError, ValueError, IndexError) as e:
+        raise MeshError(f"the identity in {folder} is unreadable or corrupt ({type(e).__name__})") from e
+
+
+def cert_expiry(ident: Identity) -> datetime.datetime:
+    """When the certificate stops being valid (UTC)."""
+    return x509.load_pem_x509_certificate(ident.cert_pem).not_valid_after_utc

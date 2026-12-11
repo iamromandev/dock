@@ -117,6 +117,18 @@ def status(store) -> Status | None:
     return st
 
 
+def peek(store) -> Status | None:
+    """`status` for a read-only look: reads <home>/mesh/serve.json as it is (no folder is made) and never removes
+    it. Dead or unreadable state is None."""
+    try:
+        data = json.loads((Path(store.home) / "mesh" / "serve.json").read_text(encoding="utf-8"))
+        pid, lstart = int(data["pid"]), data["lstart"]
+        st = Status(pid, int(data["port"]), [str(s) for s in data["servers"]], float(data["started"]))
+    except OSError, ValueError, KeyError, TypeError:
+        return None
+    return st if pidstart.fingerprint(pid) == lstart else None
+
+
 def _write_state(store, port: int, servers: list[str]) -> None:
     me = os.getpid()
     state = {

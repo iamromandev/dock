@@ -4,9 +4,7 @@ mesh peers, sent jobs). Each section has its own collector and its own error gua
 from __future__ import annotations
 
 import dataclasses
-import json
 import sys
-import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -19,11 +17,12 @@ from hostkit import flowruns, server, uimsg
 from hostkit.host import apps
 from hostkit.host.runtime import for_store
 from hostkit.mesh import hostinfo, identity, jobclient, tlsctx
-from hostkit.mesh.peers import Peer
 from hostkit.mesh.wire import MeshError
 from hostkit.queue import Queue
 
 from src.commands.queue import describe
+from src.util.meshfiles import read_json, read_peers
+from src.util.threads import spawn
 
 MAX_ROWS = 5
 NET_SECONDS = 2.0
@@ -83,25 +82,10 @@ def _machine(facts: Callable[[], dict], available: Callable[[], int | None]) -> 
     )
 
 
-def _spawn(fn: Callable, *args, **kwargs) -> Future:
-    """`fn(*args, **kwargs)` on a daemon thread of its own: it never waits for a free worker, and a hung socket does
-    not hold the process at exit."""
-    done: Future = Future()
-
-    def run() -> None:
-        try:
-            done.set_result(fn(*args, **kwargs))
-        except BaseException as e:  # reported through the future
-            done.set_exception(e)
-
-    threading.Thread(target=run, daemon=True).start()
-    return done
-
-
 def _start_servers(store, healthy: Callable[[int, str], bool]) -> list[tuple[str, dict, Future]]:
     live = server._read(store)
     entries = sorted((k, v) for k, v in live.items() if isinstance(v.get("port"), int))
-    return [(k, v, _spawn(healthy, v["port"], server._health_path(store, k))) for k, v in entries]
+    return [(k, v, spawn(healthy, v["port"], server._health_path(store, k))) for k, v in entries]
 
 
 def _servers(started, now: float, deadline: float) -> Section:
@@ -172,32 +156,9 @@ def _runs(store, now: float) -> Section:
 UNFINISHED = ("uploading", "queued", "running")
 
 
-def _read_json(path: Path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        raise MeshError(f"can't read {path}: {e.strerror or e}") from e
-    except ValueError:
-        raise MeshError(f"{path} is damaged; fix or delete it") from None
-
-
-def _read_peers(path: Path) -> list[Peer]:
-    """peers.json read as it is: Peers() would chmod <home>/mesh."""
-    data = _read_json(path)
-    if data is None:
-        return []
-    names = {f.name for f in dataclasses.fields(Peer)}
-    try:
-        return [Peer(**{k: v for k, v in p.items() if k in names}) for p in data["peers"]]
-    except KeyError, TypeError, AttributeError:
-        raise MeshError(f"{path} is damaged; fix or delete it") from None
-
-
 def _read_sent(path: Path) -> list[jobclient.Record]:
     """sent.json read as it is: Sent() would chmod <home>/mesh."""
-    data = _read_json(path)
+    data = read_json(path)
     if data is None:
         return []
     names = {f.name for f in dataclasses.fields(jobclient.Record)}
@@ -225,16 +186,16 @@ class _Net:
         if not self.has_mesh:
             return
         try:
-            self.peers = _read_peers(self.folder / "peers.json")
+            self.peers = read_peers(self.folder / "peers.json")
         except Exception as e:  # only the peers section says so; sent jobs read their own file
             self.peers_error = e
         if local:
             return
-        self.jobs = _spawn(list_jobs or jobclient.list_jobs, store, deadline=NET_SECONDS)
+        self.jobs = spawn(list_jobs or jobclient.list_jobs, store, deadline=NET_SECONDS)
         try:
             if self.peers:
                 probe = probe or self._default_probe()
-                self.probes = {p.fingerprint: _spawn(probe, p) for p in self.peers}
+                self.probes = {p.fingerprint: spawn(probe, p) for p in self.peers}
         except Exception as e:  # e.g. no usable identity
             self.peers_error = e
         wait_futures([*self.probes.values(), self.jobs], timeout=NET_SECONDS + 0.3)

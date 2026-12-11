@@ -1,5 +1,6 @@
 """dock status: the mesh peers and sent jobs sections, the network deadline and the read-only guards."""
 
+import json
 import socket
 import time
 from pathlib import Path
@@ -87,12 +88,25 @@ def test_list_jobs_that_fails_or_does_not_finish_falls_back_or_says_why(monkeypa
         assert section(lines, "sent jobs") == ["sent jobs: error: sent.json is \ufffd[31mdamaged"]
 
 
+_ENTRY = {"name": "x", "fingerprint": "SHA256:x", "address": "10.0.0.1", "port": 7900, "proto": 1}
+_NO_PIN = [{**_ENTRY, "fingerprint": None}, {**_ENTRY, "fingerprint": ""}]
+_NO_PIN.append({k: v for k, v in _ENTRY.items() if k != "fingerprint"})
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{nope",
+        *(json.dumps({"peers": [e]}) for e in _NO_PIN),
+        json.dumps({"peers": [{**_ENTRY, "port": True}]}),
+    ],
+)
 @pytest.mark.parametrize("local", [True, False])
-def test_a_damaged_peers_file_errors_only_its_section_and_sent_jobs_still_show(local):
-    # catches: one damaged peers.json hiding the sent jobs too (AC8)
+def test_a_damaged_peers_file_errors_only_its_section_and_sent_jobs_still_show(local, content):
+    # catches: one damaged peers.json hiding the sent jobs too (AC8); an entry without a pin shown as a peer
     store = new_store()
     write_mesh(store, [], [record("fp1", "box", 4, "render")])
-    (Path(store.home) / "mesh" / "peers.json").write_text("{nope")
+    (Path(store.home) / "mesh" / "peers.json").write_text(content)
     lines = snap(store, local=local, probe=_never, list_jobs=lambda s, *, deadline: [_row("box", 4, "ok")])
     assert section(lines, "mesh peers")[0].startswith("mesh peers: error: ")
     assert section(lines, "sent jobs")[0] == "sent jobs: 1 unfinished"
