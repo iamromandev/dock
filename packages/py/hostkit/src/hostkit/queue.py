@@ -22,6 +22,7 @@ from hostkit.flowruns import RunError, Runs, check_name
 
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 KILL_AFTER = 5.0  # seconds a left-over child gets after SIGTERM before SIGKILL
+MAX_RETRIES = 5
 
 
 class LockHeld(Exception):
@@ -53,6 +54,11 @@ class Job:
     run: str | None = None  # the flow run its child created or resumes, named before the child starts
     resume: bool = False  # run `dock flow resume --yes <run>` instead of `flow run`
     resume_from: int | None = None  # the 1-based step a resumed job restarts at, set at retry
+    # how many times a failed run is retried automatically (0..MAX_RETRIES), copied along the chain
+    retries: int = 0
+    attempt: int = 0  # 0 for an added job, k for the k-th automatic retry
+    retry_of: int | None = None  # the first job of a chain of automatic retries
+    ahead: bool = False  # runs before other queued jobs (an automatic retry)
 
 
 _FIELDS = {f.name for f in dataclasses.fields(Job)}
@@ -110,6 +116,14 @@ def _load(path: Path) -> Job:
     for v in (job.lstart, job.label):
         if v is not None and not isinstance(v, str):
             raise ValueError("bad lstart or label")
+    if (
+        type(job.retries) is not int
+        or type(job.attempt) is not int
+        or not 0 <= job.attempt <= job.retries <= MAX_RETRIES
+        or (job.retry_of is not None and (type(job.retry_of) is not int or job.retry_of < 1))
+        or type(job.ahead) is not bool
+    ):
+        raise ValueError("bad retry fields")
     if not _run_fields_ok(job):  # the job still loads: it just starts over
         job.run, job.resume, job.resume_from = None, False, None
     return job
@@ -191,6 +205,10 @@ class Queue:
         label: str | None,
         run: str | None = None,
         resume_from: int | None = None,
+        retries: int = 0,
+        attempt: int = 0,
+        retry_of: int | None = None,
+        ahead: bool = False,
     ) -> Job:
         job_id = self._next_id()
         args = list(args)
@@ -209,6 +227,10 @@ class Queue:
             run=run,
             resume=resume_from is not None,
             resume_from=resume_from,
+            retries=retries,
+            attempt=attempt,
+            retry_of=retry_of,
+            ahead=ahead,
         )
         self._write(job)
         self._write_file(self.root / "next_id", str(job.id + 1))
@@ -224,11 +246,15 @@ class Queue:
         grants: list[str] | None = None,
         snapshot: str | None = None,
         label: str | None = None,
+        retries: int = 0,
     ) -> Job:
         """A new queued job. With `snapshot` (a flow's text), that text is saved as the job's snapshot_path, 0600,
-        and its path is appended to args, in the same locked step as the job itself."""
+        and its path is appended to args, in the same locked step as the job itself. `retries` (0..MAX_RETRIES) is
+        how often a failed run is retried automatically; ValueError outside it."""
+        if type(retries) is not int or not 0 <= retries <= MAX_RETRIES:
+            raise ValueError(f"retries must be 0 to {MAX_RETRIES}")
         with self._changing():
-            return self._add(args, cwd, in_dir, out_dir, kind, grants, snapshot, label)
+            return self._add(args, cwd, in_dir, out_dir, kind, grants, snapshot, label, retries=retries)
 
     def _get(self, job_id: int) -> Job | None:
         path = self._path(job_id)
@@ -278,16 +304,20 @@ class Queue:
         *,
         fresh: bool = False,
         check: Callable[[Job], tuple[int | None, str | None]] | None = None,
+        auto: bool = False,
     ) -> tuple[Job | None, str | None]:
         """A new queued job like a failed or cancelled one (same args, folders, kind, grants, label; a flow's
         snapshot copied to the new job's own file), and why it starts over (None when it does not or no reason is
         worth showing); (None, None) when there is no such job or it is not failed or cancelled.
 
         A flow job with a kept run resumes it when `check(old job)` gives a step; `fresh`, no `check` or a check that
-        gives a reason (or raises) makes the new job start over."""
+        gives a reason (or raises) makes the new job start over.
+
+        With `auto` the new job is the next automatic attempt of the job's chain: it runs ahead of the other queued
+        jobs, and there is none (None, None) when the job has no retries left."""
         with self._changing():
             job = self._get(job_id)
-        if job is None or job.status not in ("failed", "cancelled"):
+        if job is None or job.status not in ("failed", "cancelled") or (auto and job.attempt >= job.retries):
             return None, None
         run, step, why = None, None, None
         if job.kind == "flow" and job.run is not None and not fresh and check is not None:
@@ -302,6 +332,7 @@ class Queue:
                 job is None
                 or job.status not in ("failed", "cancelled")
                 or (run is not None and job.run != run)
+                or (auto and job.attempt >= job.retries)
             ):
                 return None, None
             args, snapshot = job.args, None
@@ -312,7 +343,20 @@ class Queue:
                 except OSError, UnicodeError:
                     snapshot = ""  # gone or unreadable: the new job's empty copy is refused when it is run
             new = self._add(
-                args, job.cwd, job.in_dir, job.out_dir, job.kind, job.grants, snapshot, job.label, run, step
+                args,
+                job.cwd,
+                job.in_dir,
+                job.out_dir,
+                job.kind,
+                job.grants,
+                snapshot,
+                job.label,
+                run,
+                step,
+                retries=job.retries,
+                attempt=job.attempt + 1 if auto else 0,
+                retry_of=(job.retry_of or job.id) if auto else None,
+                ahead=auto,
             )
             return new, why
 
@@ -346,7 +390,9 @@ class Queue:
         return out
 
     def next_queued(self) -> Job | None:
-        return next((j for j in self.jobs() if j.status == "queued"), None)
+        """The lowest queued job that runs ahead (an automatic retry), else the lowest queued job."""
+        queued = [j for j in self.jobs() if j.status == "queued"]
+        return next((j for j in queued if j.ahead), queued[0] if queued else None)
 
     def update(self, job_id: int, only_if: str | None = None, **fields) -> Job | None:
         """The job with fields set and saved; None (after a warning) when its file cannot be read. With `only_if`, a

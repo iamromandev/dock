@@ -214,6 +214,13 @@ dock queue run
 - Each finished job also posts a desktop notification (`dock queue: job 3 done|failed`, its label as the body), and
   when the queue runs out one summary (`dock queue: 2 done, 1 failed`; under `--watch` after each busy period).
   `dock queue run --quiet` turns the notifications off; the end lines stay. Jobs that finished before a Ctrl-C keep their notifications; a Ctrl-C or a closed stdout skips the summary and the stopped job's notification.
+- `dock queue add --retries N …` (N from 0 to 5, before the command; with a flow, `--yes` and `--retries` go in
+  either order) retries the job automatically when it ran and exited non-zero: a new job (shown as
+  `(retry 1 of N of job 7)`, the setting as `(retries N)`) is queued, runs next, and starts after a 30 s wait; a
+  flow resumes from the step that broke, as `queue retry` does. Ctrl-C, a refused flow, a missing folder or the last
+  retry used up do not retry. Only the chain's final outcome is notified and counted in the summary; the failed
+  attempts end with `== job 7 failed (exit 1): <why>; retrying as job 8 (1 of 2) in 30s`. A manual `queue retry` of
+  the final failed job starts a fresh chain with the original N.
 - `dock queue cancel <id>` cancels a queued job; `dock queue retry [--fresh] <id>` queues a failed or cancelled one
   again as a new job (a flow with its own copy of the approved flow). A flow job's run is named before it starts and
   kept with the job, so a retry runs `dock flow resume` on it: finished steps are reused and `dock queue list` and the
