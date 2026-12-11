@@ -98,6 +98,15 @@ class MainWiring(PathsCase):
             code = main_mod.main(argv)
         return code, seen, err.getvalue()
 
+    def test_resolve_without_create_refuses_a_missing_out_folder_and_makes_nothing(self):
+        out = self.user / "newout"
+        with self.assertRaises(ManifestError) as cm:
+            paths.resolve(self.store, None, str(out), create=False)
+        self.assertIn("not an existing folder", str(cm.exception))
+        self.assertFalse(out.exists())
+        out.mkdir()
+        self.assertEqual(paths.resolve(self.store, None, str(out), create=False).out_dir, out)
+
     def test_out_flag_applies_to_the_shell_and_a_refused_out_prints_the_error_and_exits_1(self):
         out = self.user / "o"
         code, seen, _ = self.run_main(["-v", "--out", str(out), "shell"])

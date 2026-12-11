@@ -692,7 +692,7 @@ class SlashCommands(unittest.TestCase):
             self.assertEqual(self.shell.candidates("ra", "ra"), ["radio"])
             self.assertNotIn("/radio", self.shell.candidates("/", "/"))
         self.assertEqual(self.shell.candidates("/plugin ", ""), ["list", "info", "install", "build", "remove", "update"])
-        self.assertEqual(self.shell.candidates("/d", "/d"), ["/do"])
+        self.assertEqual(sorted(self.shell.candidates("/d", "/d")), ["/do", "/doctor"])
         self.assertEqual(self.shell.candidates("/qu", "/qu"), ["/quit", "/queue"])
 
 

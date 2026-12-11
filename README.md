@@ -249,6 +249,24 @@ cannot be read shows an error line and the others still print.
   `dock jobs list` and `dock mesh peers` do.
 - In `dock shell`, `status` and `/status` print the running plugins, then the same sections.
 
+## Doctor
+
+`dock doctor [plugin-id...]` checks the setup read-only (doctor itself builds, downloads, starts, writes and changes nothing; like every
+dock command, opening the dock home makes its `plugin/`, `logs/` and `data/` folders on first use) and prints
+`ok`, `warn` or `fail` per check, with a `fix:` line under each problem and a summary. It checks the container
+runtime and its daemon (5 s), config.toml and the folders in `[paths]`, free disk space (warns under 10 GB, fails
+under 2 GB), each plugin's image, model weights and server port, and the planner (the brain and llm plugins, and the
+Ollama endpoint: `DOCK_LLM_URL`, else `http://127.0.0.1:11434`). A plugin id may be its last dotted part
+(`transcribe`). A Ollama endpoint that does not answer in time is a `fail` (a direct check with a clear
+answer), while an image or port check that did not finish in time is only a `warn` (`not checked in time`). The
+endpoint is shown as `scheme://host:port` only, never with a password, path or query. The mesh checks read
+`<home>/mesh` as it is and change nothing: no folder yet prints `mesh: not set up`; otherwise the key and certificate
+(`fail` when damaged, mismatched or expired, `warn` under 30 days left), the gateway (a `warn` with
+`dock mesh serve`, or `--background`, when jobs or model weights are shared and none runs), and each paired machine
+(`warn` when it does not answer within 2 s). It exits 1 when a check failed,
+2 on a usage error. In `dock shell`, use `/doctor`; it cannot be
+queued.
+
 ## Running jobs on another machine
 
 If you have paired another machine (`dock mesh pair` / `dock mesh join`), you can send it a long command and carry on:

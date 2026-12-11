@@ -37,7 +37,7 @@ usage: dock queue add [--retries N] <command> [args...]
 
 # Every name main() handles before the plugin lookup (a test checks main.py against it): these cannot be queued.
 BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "search", "shell", "serve",
-            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status")
+            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status", "doctor")
 KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch

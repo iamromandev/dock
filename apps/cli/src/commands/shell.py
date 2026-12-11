@@ -26,8 +26,8 @@ from src.ui.tasks import Tasks, TooMany
 from src.ui.ui import live_mode, make_ui
 
 PROMPT = "dock> "
-BUILTINS = ["help", "version", "plugin", "search", "status", "exit", "quit"]
-SLASH = ["help", "exit", "quit", "clear", "status", "version", "plugin", "search",   # the same handlers, after a "/"
+BUILTINS = ["help", "version", "plugin", "search", "status", "doctor", "exit", "quit"]
+SLASH = ["help", "exit", "quit", "clear", "status", "doctor", "version", "plugin", "search",   # the same handlers, after a "/"
          "bg", "tasks", "cancel", "fg", "do", "servers", "queue"]                          # and the ones only a "/" has
 NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
@@ -51,6 +51,7 @@ class Shell:
         # while the record is still that very process
         self.started_servers: set[tuple[str, int, str]] = set()
         self.status_seams: dict = {}  # test seams of `status` (facts, runner, probe, ...)
+        self.doctor_seams: dict = {}  # test seams of `doctor` (run, http_get, ...)
         self._leaving = False  # a SIGTERM/SIGHUP is already ending the shell
         self.adopt(session)
 
@@ -252,6 +253,10 @@ class Shell:
                 from src.commands import status
 
                 status.cmd_status(self.store, args, head=self._status, **self.status_seams)
+            elif name == "doctor":
+                from src.commands import doctor
+
+                doctor.cmd_doctor(self.store, args, **self.doctor_seams)
             elif slash and name in ("bg", "tasks", "cancel", "fg"):
                 self._tasks_command(name, args)
             elif name == "plugin":

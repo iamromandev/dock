@@ -42,6 +42,8 @@ built-in:
   status [--local] [--watch]
                             one screen of what dock is doing: this machine, servers, hosted apps, queue, flow
                             runs, paired machines, sent jobs (--local: skip the network; --watch: redraw every 5 s)
+  doctor [plugin-id...]     check the setup read-only: container runtime, config, disk, plugins (image, weights,
+                            port), planner; a fix: line under each problem; exits 1 when a check failed
   server list               list the plugin servers dock started (id, port, pid, uptime, health)
   server stop <id>          stop a server dock started
   flow run [--yes] [--keep] <file|template> [name=value...]
@@ -152,6 +154,7 @@ built-in:
   status [--local] [--watch]
                             list running plugins with idle time, then machine, servers, hosted apps, queue,
                             flow runs, paired machines and sent jobs (--local: no network)
+  doctor [plugin-id...]     check the setup read-only (runtime, config, disk, plugins, planner)
   exit, quit                leave the shell (or press Ctrl-D)
   plugin list               list installed plugins
   plugin info <id|path>     show a plugin's manifest details
@@ -163,7 +166,7 @@ built-in:
                             update installed plugins from the catalog
 
 slash commands (the same as the built-ins, after a "/"):
-  /help /status /version /plugin /search /exit /quit    as above
+  /help /status /doctor /version /plugin /search /exit /quit    as above
   /clear                    clear the screen
   /bg <command> [args...]   run a command in the background (at most 4)
   /servers                  list the plugin servers dock started
@@ -450,8 +453,10 @@ def main(argv: list[str] | None = None) -> int:
                 if new is not None and old is not None:
                     raise ManifestError(f"{flag} given more than once")
             flag_in, flag_out, argv = got_in or flag_in, got_out or flag_out, rest
-        if argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version"):
-            dirs = None  # these need no folders, so a bad [paths] must not block them
+        if argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version", "doctor"):
+            dirs = None  # these need no folders (doctor reports a bad [paths] itself), so it must not block them
+            if argv[0] == "doctor" and (flag_in or flag_out):
+                print("dock: doctor ignores --in/--out", file=sys.stderr)
         else:
             dirs = paths.resolve(store, flag_in, flag_out)
     except ManifestError as e:
@@ -512,6 +517,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import status
 
             return status.cmd_status(store, argv[1:])
+        if argv[0] == "doctor":
+            from src.commands import doctor
+
+            return doctor.cmd_doctor(store, argv[1:])
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process
