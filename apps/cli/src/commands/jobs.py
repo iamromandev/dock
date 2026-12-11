@@ -1,4 +1,4 @@
-"""dock jobs [list]|send|log|get|cancel|rm: run a long dock job on an idle paired machine that accepts jobs."""
+"""dock jobs [list]|send|log|get|cancel|retry|rm: run a long dock job on an idle paired machine that accepts jobs."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ usage: dock jobs [list]
        dock jobs log <id> [--follow]
        dock jobs get <id> [--to DIR]
        dock jobs cancel <id>
+       dock jobs retry [--fresh] <id>
        dock jobs rm <id> [--force]
 """
 
@@ -375,6 +376,19 @@ def _cancel(store, job_id: str) -> int:
     return 0
 
 
+_RETRY = {
+    "resume": "resume; the steps that finished are reused if its run is still there when the job starts",
+    "fresh": "fresh; every step runs again",
+    "command": "command; it runs again from the start",
+}
+
+
+def _retry(store, job_id: str, fresh: bool) -> int:
+    mode = jobclient.retry(store, job_id, fresh=fresh)
+    print(f"retrying {_say(job_id)} ({_RETRY[mode]})")
+    return 0
+
+
 def cmd_jobs(store, argv: list[str], *, verbose: bool = False, tty: bool | None = None, ask=None) -> int:
     """`tty` (default: whether stderr is a terminal) decides whether progress is shown and a flow is asked about;
     `ask` replaces the terminal's answer (tests)."""
@@ -396,6 +410,10 @@ def cmd_jobs(store, argv: list[str], *, verbose: bool = False, tty: bool | None 
             parsed_get = _get_args(rest)
             if parsed_get is not None:
                 return _get(store, *parsed_get, on_tty)
+        if sub == "retry":
+            ids = [w for w in rest if w != "--fresh"]
+            if len(rest) - len(ids) <= 1 and len(ids) == 1 and not ids[0].startswith("-"):
+                return _retry(store, ids[0], len(rest) != len(ids))
         if sub in ("cancel", "rm") and rest and not rest[0].startswith("-"):
             if sub == "cancel" and len(rest) == 1:
                 return _cancel(store, rest[0])

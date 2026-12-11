@@ -12,10 +12,11 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
-from typing import TextIO
+from typing import Protocol, TextIO
 
-from hostkit import flow, pidstart, uimsg
+from hostkit import flow, flowruns, pidstart, uimsg
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import ManifestError
 from hostkit.queue import Job, LockHeld, Queue
@@ -29,7 +30,7 @@ usage: dock queue add <command> [args...]
        dock queue list
        dock queue run [--watch]
        dock queue cancel <id>
-       dock queue retry <id>
+       dock queue retry [--fresh] <id>
        dock queue clear
 """
 
@@ -40,7 +41,13 @@ KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch
 
-Runner = Callable[[list[str], str, Callable[[str], None], Callable[[int], None]], int]
+
+class Runner(Protocol):
+    """Runs argv in cwd, each output line to emit, the pid to on_start; `env` is added to the environment (only a
+    flow job passes it)."""
+
+    def __call__(self, argv: list[str], cwd: str, emit: Callable[[str], None], on_start: Callable[[int], None],
+                 env: dict[str, str] | None = None) -> int: ...
 
 
 DRAIN = 0.5  # seconds the output is still read after the child exited (a grandchild may hold the pipe open)
@@ -140,7 +147,8 @@ def _stop_child(proc: subprocess.Popen) -> None:
             signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
-def subprocess_runner(argv: list[str], cwd: str, emit: Callable[[str], None], on_start: Callable[[int], None]) -> int:
+def subprocess_runner(argv: list[str], cwd: str, emit: Callable[[str], None], on_start: Callable[[int], None],
+                      env: dict[str, str] | None = None) -> int:
     """Run argv with stdout and stderr merged and stdin closed, each line given to emit, the pid to on_start.
 
     On Ctrl-C the child gets INT_GRACE seconds to clean up and exit, its output still read; it is sent a SIGINT
@@ -149,7 +157,8 @@ def subprocess_runner(argv: list[str], cwd: str, emit: Callable[[str], None], on
     SIGTERM, KILL_AFTER seconds, SIGKILL. Whatever happens (a second Ctrl-C, an error in emit) the child is stopped
     and reaped before this returns or raises."""
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace")
+                            stderr=subprocess.STDOUT, text=True, errors="replace",
+                            env={**os.environ, **env} if env else None)
     reader: threading.Thread | None = None
     try:
         assert proc.stdout is not None
@@ -210,6 +219,10 @@ def _flag_dirs(store, resolved: bool = False) -> tuple[str | None, str | None]:
 
 def _shown(job: Job) -> str:
     return uimsg.sanitize(job.label if job.label is not None else " ".join(job.args))
+
+
+def _marker(step: int | None) -> str:
+    return f" (resume from step {step})" if step else ""
 
 
 def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask) -> int:
@@ -286,9 +299,9 @@ def _cancel(store, job_id: int) -> int:
     return 0
 
 
-def _retry(store, job_id: int) -> int:
+def _retry(store, job_id: int, fresh: bool = False) -> int:
     q = Queue(store.home)
-    new = q.retry(job_id)
+    new, why = q.retry(job_id, fresh=fresh, check=lambda old: _run_check(q, store, old))
     if new is None:
         old = next((j for j in q.jobs() if j.id == job_id), None)
         if old is None:
@@ -296,7 +309,9 @@ def _retry(store, job_id: int) -> int:
         else:
             _err(f"dock: queue: job {job_id} is {uimsg.sanitize(old.status)}, only a failed or cancelled job can be retried")
         return 1
-    print(f"queued {new.id}: {_shown(new)}")
+    if why:
+        print(f"starting over: {uimsg.sanitize(why)}")
+    print(f"queued {new.id}: {_shown(new)}{_marker(new.resume_from if new.resume else None)}")
     return 0
 
 
@@ -313,7 +328,7 @@ def _list(store) -> int:
         return 0
     for j in jobs:
         code = "-" if j.exit is None else str(j.exit)
-        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}")
+        print(f"{j.id:<6}{uimsg.sanitize(j.status):<11}{code:<5}{_shown(j)}{_marker(j.resume_from if j.resume else None)}")
     return 0
 
 
@@ -326,15 +341,22 @@ def _open_log(q: Queue, job_id: int) -> TextIO:
     return log
 
 
-def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose: bool) -> tuple[int, str]:
-    """Run one claimed job: its exit code and its last line of output (_next records how it ended)."""
+def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose: bool,
+             resume: int | None = None, note: str | None = None) -> tuple[int, str]:
+    """Run one claimed job: its exit code and its last line of output (_next records how it ended). `resume` is the
+    step a flow job resumes its kept run at (`dock flow resume`: no --in/--out, the run keeps its own folders)."""
     args = job.args
+    env = None
     if job.kind == "flow":  # re-checked against the approval just before: the runner approves it for the user
         args = [*args[:2], "--yes", *args[2:]]
-    argv = [exe, *(["-v"] if verbose else []), *(["--in", job.in_dir] if job.in_dir else []),
-            *(["--out", job.out_dir] if job.out_dir else []), *args]
+        env = {"DOCK_RUN_NAME": job.run} if job.run is not None and resume is None else None
+    if resume is not None and job.run is not None:
+        argv = [exe, *(["-v"] if verbose else []), "flow", "resume", "--yes", job.run]
+    else:
+        argv = [exe, *(["-v"] if verbose else []), *(["--in", job.in_dir] if job.in_dir else []),
+                *(["--out", job.out_dir] if job.out_dir else []), *args]
     last = ""
-    echo.write(f"== job {job.id}: {_shown(job)}\n")
+    echo.write(f"== job {job.id}: {_shown(job)}{_marker(resume)}\n")
     with _open_log(q, job.id) as log:
 
         def emit(line: str) -> None:
@@ -348,7 +370,9 @@ def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose:
         def started(pid: int) -> None:  # with its start time: a later runner stops only this very process
             q.update(job.id, pid=pid, lstart=pidstart.fingerprint(pid))
 
-        code = runner(argv, job.cwd, emit, started)
+        if note:
+            emit(note + "\n")
+        code = runner(argv, job.cwd, emit, started, **({"env": env} if env else {}))
     return code, last
 
 
@@ -375,7 +399,14 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool)
             _finish(q, job.id, status="failed", exit=1, error=reason[:200])
             _err(f"dock: queue: job {job.id}: {reason}")
             return True
-        code, last = _run_job(q, job, runner, exe, echo, verbose)
+        try:
+            job, step, note = _plan_run(q, store, job)
+        except _NotStarted as e:
+            error = uimsg.sanitize(str(e))[:200]
+            _finish(q, job.id, status="failed", exit=1, error=error)
+            _err(f"dock: queue: job {job.id}: {error}")
+            return True
+        code, last = _run_job(q, job, runner, exe, echo, verbose, step, note)
         if code == 0:
             _finish(q, job.id, status="done", exit=0)
         else:
@@ -420,6 +451,53 @@ def _recheck(store, job: Job) -> str | None:
     except ManifestError as e:
         return uimsg.sanitize(str(e))
     return None
+
+
+def _run_check(q: Queue, store, job: Job) -> tuple[int | None, str | None]:
+    """Whether the flow run a flow job kept can be resumed for it: the step to run first, or why not. The same flow
+    (its snapshot), params and folders (the ones the job was approved with, as the child would resolve them) are
+    compared with the run's record. Nothing is created or changed."""
+    if job.run is None:
+        return None, "its run is gone"
+    if job.args[-1:] != [str(q.snapshot_path(job.id))]:
+        return None, "its flow cannot be loaded"
+    try:
+        plan = flow_cmd.prepare(store, "run", job.args[2:], start=Path(job.cwd), err=lambda _: None)
+        if isinstance(plan, int):
+            return None, "its flow cannot be loaded"
+        cwd = Path(job.cwd)
+        in_dir = os.path.realpath(cwd / job.in_dir) if job.in_dir else None
+        out_dir = os.path.realpath(cwd / job.out_dir) if job.out_dir else os.path.realpath(cwd)
+        return flowruns.Runs(store.home).resumable(
+            job.run, flow_text=flow.to_toml(plan.f), params=plan.params, in_dir=in_dir, out_dir=out_dir
+        )
+    except (ManifestError, OSError, ValueError, flow.FlowError):
+        return None, "its flow cannot be loaded"
+
+
+class _NotStarted(Exception):
+    """A claimed job that must not start; the message is its error."""
+
+
+def _plan_run(q: Queue, store, job: Job) -> tuple[Job, int | None, str | None]:
+    """What a claimed flow job runs: (job, step, note). A job that resumes is checked again now (its run may have
+    gone or changed while it waited) and resumes at `step`; otherwise (or when the check fails, with `note` saying
+    why) it gets a new run name, stored on the job before its child starts, for the child to create the run under.
+    A command job is returned as it is."""
+    if job.kind != "flow":
+        return job, None, None
+    note = None
+    if job.resume:
+        step, why = _run_check(q, store, job)
+        if step is not None:
+            return job, step, None
+        note = f"starting over: {why}"
+    name = flowruns.new_name()
+    try:
+        q.set_run(job.id, name)
+    except (OSError, flowruns.RunError) as e:  # the child must not run under a name the job does not record
+        raise _NotStarted(f"cannot save the job's run name: {e.strerror or e}") from e
+    return replace(job, run=name, resume=False, resume_from=None), None, note
 
 
 def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bool = False,
@@ -483,7 +561,12 @@ def cmd_queue(store, args: list[str], runner: Runner | None = None, exe: str | N
         return _clear(store)
     if sub == "run" and args[1:] in ([], ["--watch"]):
         return _run(store, runner, exe, verbose, watch=len(args) == 2, sleep=sleep)
-    if sub in ("cancel", "retry") and len(args) == 2 and (job_id := _job_id(args[1])) is not None:
-        return _cancel(store, job_id) if sub == "cancel" else _retry(store, job_id)
+    if sub == "cancel" and len(args) == 2 and (job_id := _job_id(args[1])) is not None:
+        return _cancel(store, job_id)
+    if sub == "retry":
+        ids = [a for a in args[1:] if a != "--fresh"]
+        fresh = len(args) - 1 - len(ids)  # how many --fresh were given: at most one
+        if fresh <= 1 and len(ids) == 1 and (job_id := _job_id(ids[0])) is not None:
+            return _retry(store, job_id, fresh=bool(fresh))
     _err(USAGE.rstrip())
     return 2

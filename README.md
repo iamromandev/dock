@@ -153,7 +153,8 @@ inputs = { file = "{steps.1.files[0]}" }
   `dock flow rm <run>` deletes one run's folder and record; `dock flow rm --all` deletes every run that is not
   running, after asking (`--yes` skips the question). A run started by an older dock has no lock file, so dock cannot
   tell it is running: finish or stop it before `dock flow rm --all`. Nothing is deleted automatically.
-- `dock queue retry` and mesh jobs (`dock jobs send`) still start a flow from step 1; only `dock flow resume` reuses steps.
+- `dock queue retry` and `dock jobs retry` resume a failed or cancelled flow job from the step that broke (see Queue
+  and Jobs below).
 
 ## Flow templates
 
@@ -209,9 +210,16 @@ dock queue run
   `--watch` waits for new jobs instead of exiting. Only one runner works a queue at a time.
 - Ctrl-C (or SIGTERM / SIGHUP) stops the running job, marks it `cancelled`, leaves the rest queued and exits 130.
 - Each job's output is shown and also written to `$DOCK_HOME/queue/<id>.log` (default `~/.dock/queue`).
-- `dock queue cancel <id>` cancels a queued job; `dock queue retry <id>` queues a failed or cancelled one again as
-  a new job (a flow with its own copy of the approved flow); `dock queue clear` deletes done, failed and cancelled
-  jobs, their logs and their saved flows.
+- `dock queue cancel <id>` cancels a queued job; `dock queue retry [--fresh] <id>` queues a failed or cancelled one
+  again as a new job (a flow with its own copy of the approved flow). A flow job's run is named before it starts and
+  kept with the job, so a retry runs `dock flow resume` on it: finished steps are reused and `dock queue list` and the
+  `== job` line the runner prints show `(resume from step N)`. The run is checked again when the job starts. If it
+  was deleted, is running, or was for a different flow, params or folders, the job starts over and says why
+  (`starting over: ...`) and the run it gave up is deleted; a job a dead runner left running resumes its run the same
+  way;
+  `--fresh` always starts over. A command job just runs again.
+- `dock queue clear` deletes done, failed and cancelled jobs, their logs, their saved flows and the flow runs they
+  kept (a run a remaining job still refers to stays).
 - In `dock shell`, `/queue ...` does the same.
 
 ## Running jobs on another machine
@@ -226,6 +234,7 @@ dock jobs                                       # id, machine, status, age, time
 dock jobs log studio-3 --follow
 dock jobs get studio-3                          # the output files, into the folder you sent from (or --to DIR)
 dock jobs cancel studio-3
+dock jobs retry studio-3                        # run a failed or cancelled job again (--fresh: a flow starts over)
 dock jobs rm studio-3
 ```
 
@@ -258,6 +267,14 @@ dock jobs rm studio-3
   each sender only sees its own jobs. A job runs unattended on the other machine in the usual plugin sandbox with
   that machine's own permissions; it has no terminal, so a plugin that needs a question answered or a consent
   fails with that reason. Both machines need the same plugin versions. Turn `share jobs on` only for machines you trust.
+- `dock jobs retry [--fresh] <id>` queues a failed or cancelled job again on the same machine, as the same job
+  (same id; its log gets a `== retry` line). A flow resumes the run it kept there, reusing the steps that finished,
+  when that run is still the one this job started (same flow, params and folders, not running); this is decided
+  again when the job starts, so a run deleted meanwhile makes it start over, and the log says why. `--fresh` always
+  starts over. A command job runs again. Files the earlier attempt wrote stay in
+  the job's outputs. The retry counts against the same queue limits as a new job, and only the sender of a job can
+  retry it. A machine on an older dock answers `doesn't support retrying jobs; update dock there`. The flow run is
+  deleted with the job (`dock jobs rm`, or the 7 day cleanup), or when the job starts over.
 - `dock jobs` asks every machine for 4 seconds at most and marks an unreachable one with the last state it knew.
   `dock jobs rm <id> --force` forgets a job whose machine is gone.
 

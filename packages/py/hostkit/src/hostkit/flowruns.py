@@ -131,6 +131,11 @@ def check_name(name: str) -> str:
     return name
 
 
+def new_name(now: float | None = None) -> str:
+    """A run name: UTC time and a random suffix."""
+    return f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}"
+
+
 # marks and the reuse check ---------------------------------------------------------
 def _inside(path: str, base: str) -> bool:
     return path != base and path.startswith(base.rstrip(os.sep) + os.sep)
@@ -362,6 +367,15 @@ def _stamp(name: str) -> float:
         return 0.0
 
 
+def _same_folder(recorded: str | None, wanted: str | None) -> bool:
+    if recorded is None or wanted is None:
+        return False
+    try:
+        return os.path.realpath(recorded) == os.path.realpath(wanted)
+    except OSError, ValueError:
+        return False
+
+
 def _is_file_at(fd: int, path: Path) -> bool:
     """Whether the open `fd` is still the file at `path` (not unlinked, not replaced)."""
     try:
@@ -421,11 +435,19 @@ class Runs:
             raise RunError("could not lock the run")
         return None
 
-    def new(self) -> tuple[Path, Lock]:
+    def new(self, name: str | None = None) -> tuple[Path, Lock]:
         """A fresh private work folder named by UTC time and a random suffix, with its lock held: the lock file is
-        made first, then the 0700 folder."""
+        made first, then the 0700 folder. With `name` (picked by a parent that stores it before the child starts) that
+        name is used: it must be a run name and nothing of it (folder, record, lock file) may exist."""
         self.root.mkdir(parents=True, exist_ok=True)
-        name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{secrets.token_hex(4)}"
+        if name is None:
+            name = new_name()
+        else:
+            check_name(name)
+            if any(
+                os.path.lexists(p) for p in (self.work(name), self.record_path(name), self.lock_path(name))
+            ):
+                raise RunError("run name is taken")
         lock = self._lock(self.lock_path(name), True, _LOCK_TRIES)
         if lock is None:  # a fresh random name that is already locked: not a real case
             raise RunError("could not lock a new run")
@@ -678,6 +700,58 @@ class Runs:
         if lock is None and os.path.lexists(self.lock_path(name)):
             return None  # held
         return lock or Lock(os.open(os.devnull, os.O_RDONLY))  # no lock file: nothing to hold
+
+    def resumable(
+        self, name: str, *, flow_text: str, params: dict, in_dir: str | None, out_dir: str
+    ) -> tuple[int | None, str | None]:
+        """Whether run `name` can be resumed for a job that runs `flow_text` with `params` in these folders: the
+        1-based first step to run and None, or None and a short fixed reason. Never raises for a missing, corrupt,
+        held or foreign run, and never creates a lock file (the lock is only probed)."""
+        try:
+            check_name(name)
+        except RunError:
+            return None, "its run is unreadable"
+        running = self._running(name)
+        if running is None:
+            return None, "its run is unreadable"
+        if running:
+            return None, "its run is still running"
+        try:
+            rec = self.load(name)
+        except RunError as e:
+            return None, "its run is gone" if str(e) == "no record" else "its run is unreadable"
+        try:
+            if not stat.S_ISDIR(os.lstat(self.work(name)).st_mode):  # lstat: a symlinked folder is refused
+                return None, "its run is unreadable"
+        except FileNotFoundError:
+            return None, "its run is gone"
+        except OSError:
+            return None, "its run is unreadable"
+        if rec.status == "done":
+            return None, "its run already finished"
+        if rec.flow != flow_text or rec.params != params:
+            return None, "its run was for a different flow"
+        if (rec.in_dir is None) != (in_dir is None) or not (
+            _same_folder(rec.out_dir, out_dir) and (in_dir is None or _same_folder(rec.in_dir, in_dir))
+        ):
+            return None, "its run used other folders"
+        try:
+            point, _why = resume_point(rec)
+            total = _flow_steps(rec.flow)
+        except OSError, ValueError, RecursionError:
+            return None, "its run is unreadable"
+        if point > total:  # every step is done: nothing is left to run
+            return None, "its run already finished"
+        return point, None
+
+    def discard(self, name: str) -> bool:
+        """Delete a run (folder, record, lock file) that nothing holds; False, never an exception, when the name is
+        invalid, the run is missing or held, or it cannot be removed."""
+        try:
+            self.remove(name)
+        except RunError, OSError, ValueError, RecursionError:
+            return False
+        return True
 
     def remove(self, name: str) -> None:
         """Delete the folder, the record and the lock file of a run that is not running."""

@@ -1,4 +1,4 @@
-"""The job ops of the gateway: jcheck, jsubmit, jput, jstart, jlist, jlog, jouts, jget, jcancel, jrm.
+"""The job ops of the gateway: jcheck, jsubmit, jput, jstart, jlist, jlog, jouts, jget, jcancel, jrm, jretry.
 
 Every op runs after the pin check, only while `dock mesh share jobs` is on (read per request), and is scoped to the
 calling peer's fingerprint: a job of another peer is answered "no such job", exactly like a number nobody has.
@@ -12,6 +12,9 @@ calling peer's fingerprint: a job of another peer is answered "no such job", exa
   jouts   {n}  -> {"ok": true, "size": S}, then S bytes of {"files": [{rel, size, sha256}]} (a finished job's outputs)
   jget    {n, index} -> {"ok": true, "size": S}, then exactly S raw bytes of that output file
   jcancel {n}  -> {"ok": true, "status": ...};  jrm {n} -> {"ok": true}
+  jretry  {n, fresh?}  -> {"ok": true, "status": "queued", "mode": "resume"|"fresh"|"command"}: a failed or cancelled job
+          of the caller is queued again as the same job; `fresh` (a bool, default false) starts a flow over. Nothing
+          else of the request is used: the flow run it resumes is the one this machine recorded for the job.
 
 A refusal is always {"ok": false, "error": ...} sent before any payload bytes are read or sent. The job description
 and the list travel as a counted body, not in the header: a header is at most MAX_HEADER bytes. Uploads and log reads
@@ -36,7 +39,9 @@ from hostkit.mesh.wire import MeshError
 if TYPE_CHECKING:
     from hostkit.mesh.gateway import Gateway
 
-OPS = frozenset({"jcheck", "jsubmit", "jput", "jstart", "jlist", "jlog", "jouts", "jget", "jcancel", "jrm"})
+OPS = frozenset(
+    {"jcheck", "jsubmit", "jput", "jstart", "jlist", "jlog", "jouts", "jget", "jcancel", "jrm", "jretry"}
+)
 MAX_BODY = 1 << 20  # bytes of a job description
 RECV = 1 << 18
 
@@ -264,6 +269,17 @@ async def _jrm(gw, js: JobStore, header, reader, writer, fp, io) -> str:
     return ""
 
 
+async def _jretry(gw, js: JobStore, header, reader, writer, fp, io) -> str:
+    n, fresh = _number(header), header.get("fresh", False)
+    if type(fresh) is not bool:
+        raise JobRefused("bad request")
+    mode = await asyncio.to_thread(js.retry, n, fp, fresh)
+    if gw.job_runner is not None:
+        gw.job_runner.wake()
+    await _reply(writer, {"ok": True, "status": "queued", "mode": mode})
+    return ""
+
+
 _HANDLERS = {
     "jcheck": _jcheck,
     "jsubmit": _jsubmit,
@@ -275,6 +291,7 @@ _HANDLERS = {
     "jget": _jget,
     "jcancel": _jcancel,
     "jrm": _jrm,
+    "jretry": _jretry,
 }
 
 
