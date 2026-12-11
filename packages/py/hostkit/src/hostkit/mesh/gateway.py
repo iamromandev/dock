@@ -13,7 +13,7 @@ its fingerprint is pinned after the handshake), one JSON header frame {"op": ...
                              both answer {"ok": false, "error": ...} when weight sharing is off, the plugin or lock
                              is not ours, the index is not in the lock, or the file is not verified and unchanged.
 
-  jcheck, jsubmit, jput, jstart, jlist, jlog, jcancel, jrm: jobs sent by a paired peer, see mesh/jobops.py; they answer
+  jcheck, jsubmit, jput, jstart, jlist, jlog, jouts, jget, jcancel, jrm, jretry: jobs sent by a paired peer, see mesh/jobops.py; they answer
                              {"ok": false, "error": "not shared"} unless `dock mesh share jobs` is on.
 
 The weight ops carry a lock index, never a path. They run after the pin check, only while `dock mesh share weights`

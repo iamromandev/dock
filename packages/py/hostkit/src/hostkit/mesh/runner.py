@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hostkit import flow, pidstart, server
+from hostkit.flowruns import Runs
+from hostkit.inputs import InputSpec, check_values
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity as ident
 from hostkit.mesh.gateway import ENSURE_SECONDS, Gateway
@@ -227,6 +229,43 @@ def _grants_for(store):
     return grants
 
 
+def _run_check(store):
+    """For a retried flow job: whether the flow run it kept can be resumed, decided from the job's own flow snapshot,
+    parameters and folders (what its `dock flow run` child would record), never from anything the sender sent."""
+
+    def check(flow_path: str, args: list[str], in_dir: str, out_dir: str, run: str):
+        try:
+            f = flow.load_toml(Path(flow_path))
+            given: dict = {}
+            for item in args:
+                name, eq, value = item.partition("=")
+                if not eq or name not in f.params or name in given:
+                    return None, "the flow cannot be checked here"
+                given[name] = (value == "true") if f.params[name]["type"] == "bool" else value
+            specs = [InputSpec(n, p["type"], p["required"]) for n, p in f.params.items()]
+            params = check_values(specs, given)
+            return Runs(store.home).resumable(
+                run, flow_text=flow.to_toml(f), params=params, in_dir=in_dir, out_dir=out_dir
+            )
+        except Exception:
+            return None, "the flow cannot be checked here"
+
+    return check
+
+
+def _job_runner(store, jobstore, exe: str, emit) -> JobRunner:
+    """The runner of the jobs peers send: it re-checks flow grants, pairing and (for a retry) the kept flow run."""
+    return JobRunner(
+        jobstore,
+        exe,
+        grants_for=_grants_for(store),
+        run_check=_run_check(store),
+        sharing=ShareSettings(store).jobs,
+        is_paired=lambda fp: Peers(store).by_fingerprint(fp) is not None,
+        emit=emit,
+    )
+
+
 def _sharing_line(plan: dict, store, jobs_active: bool) -> str:
     """What the gateway says it shares: the servers, then model weights and jobs when those are on."""
     share = ShareSettings(store)
@@ -262,7 +301,15 @@ def _lazy_jobs(store, emit) -> LazyJobStore:
             jobs_root(store, create=False)
         except MeshError as e:
             emit(f"mesh: jobs are off, and when turned on they need another folder: {e}")
-    return LazyJobStore(lambda: JobStore(jobs_root(store), installed=_installed(store)))
+    return LazyJobStore(
+        lambda: JobStore(
+            jobs_root(store),
+            installed=_installed(store),
+            forget_run=lambda name: Runs(store.home).discard(
+                name
+            ),  # the flow run of a deleted job goes with it
+        )
+    )
 
 
 async def _run(store, servers: list[str], port: int, bind: str, emit, exe: str | None = None) -> None:
@@ -278,14 +325,7 @@ async def _run(store, servers: list[str], port: int, bind: str, emit, exe: str |
             jobstore = _lazy_jobs(store, emit)
             if _jobs_on(store):
                 jobstore.opened()  # sharing is on: a bad jobs folder stops the gateway here
-            job_runner = JobRunner(
-                jobstore,
-                exe,
-                grants_for=_grants_for(store),
-                sharing=ShareSettings(store).jobs,
-                is_paired=lambda fp: Peers(store).by_fingerprint(fp) is not None,
-                emit=emit,
-            )
+            job_runner = _job_runner(store, jobstore, exe, emit)
         gw = Gateway(
             ident.load_or_create(store),
             Peers(store),

@@ -168,6 +168,17 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
             print(USAGE, file=sys.stderr, end="")
             return 2
         return _list(store)
+    picked: str | None = None
+    if sub == "run":
+        # The queue and mesh runners pick the run's name before they start this process and keep it in their job
+        # record. Popped at once so no step or later command inherits it; empty counts as unset. Never replaced by
+        # another name: the parent's record would point at nothing.
+        picked = os.environ.pop(RUN_NAME_ENV, None) or None
+        if picked is not None:
+            try:
+                flowruns.check_name(picked)
+            except flowruns.RunError:
+                return _cannot_use(picked)
     plan = prepare(store, sub, args[1:])
     if isinstance(plan, int):
         return plan
@@ -182,7 +193,7 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
     except KeyboardInterrupt:
         _err("")
         return 130
-    return _run(plan.f, plan.params, store, runner, verbose, plan.keep, _label(plan.rest))
+    return _run(plan.f, plan.params, store, runner, verbose, plan.keep, _label(plan.rest), picked)
 
 
 @dataclass
@@ -262,9 +273,18 @@ def _hint(name: str) -> str:
 RECORD_ERRORS = (OSError, flowruns.RunError, ValueError, RecursionError)
 
 
-def _new_work_folder(store: Store) -> tuple[Path, flowruns.Lock]:
-    """A fresh private folder under <dock home>/flows, named by UTC time and a random suffix, and its held lock."""
-    return flowruns.Runs(store.home).new()
+RUN_NAME_ENV = "DOCK_RUN_NAME"
+
+
+def _new_work_folder(store: Store, name: str | None = None) -> tuple[Path, flowruns.Lock]:
+    """A fresh private folder under <dock home>/flows, named by UTC time and a random suffix (or `name`, picked by
+    the parent that started this process), and its held lock."""
+    return flowruns.Runs(store.home).new(name)
+
+
+def _cannot_use(name: str) -> int:
+    _err(f"dock: flow: run name {uimsg.sanitize(name[:80])} cannot be used")
+    return 1
 
 
 def _label(rest: list[str]) -> str:
@@ -333,10 +353,15 @@ def _open(store: Store, runner: flow.StepRunner | None, verbose: bool, work: Pat
 
 
 def _run(f: flow.Flow, params: dict, store: Store, runner: flow.StepRunner | None, verbose: bool,
-         keep: bool = False, label: str = "") -> int:
+         keep: bool = False, label: str = "", name: str | None = None) -> int:
     try:
-        work, lock = _new_work_folder(store)
-    except (OSError, flowruns.RunError) as e:
+        work, lock = _new_work_folder(store, name)
+    except flowruns.RunError as e:
+        if name is not None:
+            return _cannot_use(name)
+        _err(f"dock: flow: cannot create the work folder: {uimsg.sanitize(str(e))}")
+        return 1
+    except OSError as e:
         _err(f"dock: flow: cannot create the work folder: {uimsg.sanitize(str(e))}")
         return 1
     session: Session | None = None

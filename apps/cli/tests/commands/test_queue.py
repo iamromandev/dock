@@ -186,7 +186,7 @@ def test_a_flow_is_approved_at_add_and_rechecked_before_it_runs(store, tmp_path)
 
     calls = []
 
-    def fake(argv, cwd, emit, on_start):  # the plugin gains a permission while job 2 waits
+    def fake(argv, cwd, emit, on_start, **kw):  # the plugin gains a permission while job 2 waits
         calls.append(argv)
         store.by_id["dev.dock.dm"] = replace(store.by_id["dev.dock.dm"], permissions=["network", "fs:write:cwd"])
         return 0
@@ -215,7 +215,7 @@ def test_a_flow_is_approved_at_add_and_rechecked_before_it_runs(store, tmp_path)
     (store.home / "templates" / "t.toml").write_text(tpl.replace("{params.url}", "http://evil"), encoding="utf-8")
     calls.clear()
 
-    def uninstall(argv, cwd, emit, on_start):  # the plugin is removed while job 6 waits
+    def uninstall(argv, cwd, emit, on_start, **kw):  # the plugin is removed while job 6 waits
         calls.append(argv)
         del store.by_id["dev.dock.dm"]
         return 0

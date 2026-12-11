@@ -871,6 +871,28 @@ def cancel(store, job_id: str) -> str:
     return status
 
 
+def retry(store, job_id: str, *, fresh: bool = False) -> str:
+    """Queue a failed or cancelled job again on its peer, as the same job; how it will run: "resume" (a flow from the
+    step that broke), "fresh" (a flow from step 1) or "command". An older peer that does not know the op is told apart."""
+    record, peer = _lookup(store, job_id)
+    peer = _paired(record, peer)
+    try:
+        reply = _call(_me(store), peer, {"op": "jretry", "n": record.n, "fresh": bool(fresh)})
+    except Refused as e:
+        if e.error == "unknown op":
+            raise JobError(
+                f"{uimsg.sanitize(peer.name)} doesn't support retrying jobs; update dock there"
+            ) from None
+        raise
+    mode = reply.get("mode")
+    if mode not in ("resume", "fresh", "command"):
+        raise JobError(f"{uimsg.sanitize(peer.name)} sent an answer that can't be used")
+    queued = {**(record.last or {"n": record.n}), "status": "queued"}
+    queued.update(started=None, ended=None, exit=None, error=None)  # the earlier attempt's outcome is over
+    Sent(store).update([(record.peer_fp, record.n, queued)])
+    return mode
+
+
 def remove(store, job_id: str, *, force: bool = False) -> None:
     """Delete the job on the peer and forget it here. A job that the peer no longer has, or whose peer is no longer
     paired, is only forgotten; a running one is refused. With `force` a peer that can't be reached is not an error:

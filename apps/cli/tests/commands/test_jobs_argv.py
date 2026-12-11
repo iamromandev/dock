@@ -34,9 +34,13 @@ def install(home: Path) -> Store:
 
 
 def argv_for(tmp_path: Path, **rec) -> list[str]:
-    jobs = SimpleNamespace(dir=lambda n: tmp_path / "jobs" / str(n))
+    jobs = SimpleNamespace(
+        dir=lambda n: tmp_path / "jobs" / str(n),
+        set_run=lambda n, name: None,
+        append_log=lambda n, text: None,
+    )
     base = {"n": 1, "files": [], "args": [], "has_in": True, "kind": "command"}
-    return JobRunner(jobs, "/bin/dock")._argv({**base, **rec})[1:]  # type: ignore[arg-type]
+    return JobRunner(jobs, "/bin/dock")._argv({**base, **rec})[0][1:]  # type: ignore[arg-type]
 
 
 def test_the_command_a_job_runs_is_taken_by_dock_main_as_that_plugin_with_the_job_folders(

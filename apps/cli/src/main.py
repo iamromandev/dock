@@ -63,7 +63,9 @@ built-in:
                             exits 0 when the queue is done, even if jobs failed (see queue list);
                             --watch waits for new jobs instead of exiting
   queue cancel <id>         cancel a queued job (stop a running one with Ctrl-C in the runner)
-  queue retry <id>          queue a failed or cancelled job again, as a new job
+  queue retry [--fresh] <id>
+                            queue a failed or cancelled job again, as a new job; a flow resumes from the
+                            step that broke (--fresh starts it over)
   queue clear               delete done, failed and cancelled jobs and their logs
   mesh pair [--port 7900]   pair this machine with another on the LAN: shows a 6-digit code (valid 2 minutes)
                             and announces itself while it waits
@@ -106,6 +108,8 @@ built-in:
   jobs log <id> [--follow]  show a job's output (--follow waits for the end)
   jobs get <id> [--to DIR]  copy a finished job's output files to the --out folder it was sent with (or DIR)
   jobs cancel <id>          stop a job, or take it out of the peer's queue
+  jobs retry [--fresh] <id> run a failed or cancelled job again on its peer; a flow resumes from the step
+                            that broke (--fresh starts it over)
   jobs rm <id> [--force]    delete a finished job there and the record here (--force: even if the peer is down)
   host <folder> [--name <name>] [--port <port>] [--app mod:obj] [--cmd <command>] [--env K=V]... [--replace]
                 [--rebuild] [--allow-root] [--yes]

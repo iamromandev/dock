@@ -27,9 +27,11 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol
 
 from hostkit import isolation, pidstart
 from hostkit import queue as procs
+from hostkit.flowruns import RunError, check_name, new_name
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity as ident
 from hostkit.mesh.wire import MeshError
@@ -261,8 +263,13 @@ class JobStore:
         free: Callable[[], int] | None = None,
         reserve: int | None = None,
         create: bool = True,
+        forget_run: Callable[[str], object] | None = None,
     ):
+        """`forget_run(name)` deletes a flow run that belongs to a job being removed (or starting over); it is called
+        after the store lock is released, and what it raises is swallowed."""
         self.root = Path(root)
+        self._forget_run = forget_run
+        self._doomed: builtins.list[str] = []  # runs of deleted jobs, forgotten by _flush() outside the lock
         self._installed = installed or dict
         self.clock = clock
         self._free = free or (lambda: shutil.disk_usage(self.root).free)
@@ -288,6 +295,8 @@ class JobStore:
         return self.root / str(n)
 
     def _load(self, n: int) -> dict | None:
+        """The record of job `n`, None when it is missing or not a job. Fields this version added (`run`, `resume`,
+        `retries`) may be missing (an older record) or wrong: they then count as absent. Unknown keys are kept."""
         try:
             rec = json.loads((self.dir(n) / "job.json").read_text(encoding="utf-8"))
         except OSError, ValueError:
@@ -301,7 +310,19 @@ class JobStore:
             and isinstance(rec.get("args"), list)
             and isinstance(rec.get("baseline"), dict)
         )
-        return rec if ok else None
+        if not ok:
+            return None
+        try:
+            if rec.get("run") is not None:
+                check_name(rec["run"])
+        except RunError:
+            rec["run"] = None
+        rec.setdefault("run", None)
+        if type(rec.get("resume")) is not bool or (rec["resume"] and rec["run"] is None):
+            rec["resume"] = False
+        if not _int(rec.get("retries")) or rec["retries"] < 0:
+            rec["retries"] = 0
+        return rec
 
     def _save(self, rec: dict) -> None:
         ident.write_atomic(self.dir(rec["n"]) / "job.json", json.dumps(rec).encode("utf-8"), 0o600)
@@ -506,10 +527,14 @@ class JobStore:
                 "baseline": {},
                 "cancel": False,
                 "outs": None,
+                "run": None,  # the flow run this job's child creates (named by the runner, never by the sender)
+                "resume": False,
+                "retries": 0,
             }
             self._save(rec)
             ident.write_atomic(self.root / "next", str(n + 1).encode(), 0o600)
-            return n
+        self._flush()
+        return n
 
     def usage(self, n: int) -> int:
         """Bytes under job `n`'s folder (links counted as links, never followed)."""
@@ -532,8 +557,25 @@ class JobStore:
         for r in finished:
             if total + incoming <= MAX_KEPT_BYTES_PER_SENDER:
                 break
-            shutil.rmtree(self.dir(r["n"]), ignore_errors=True)
+            self._drop(r)
             total -= sizes[r["n"]]
+
+    def _drop(self, rec: dict) -> None:
+        """Delete a job's folder; the flow run it kept is queued to be forgotten by `_flush`. Lock held."""
+        shutil.rmtree(self.dir(rec["n"]), ignore_errors=True)
+        if rec.get("run") is not None:
+            self._doomed.append(rec["run"])
+
+    def _flush(self) -> None:
+        """Forget the flow runs of deleted jobs, outside the lock (a deep work folder takes seconds to delete). A
+        failure is the run's own business: it never reaches the caller."""
+        with self._lock:
+            names, self._doomed = self._doomed, []
+        if self._forget_run is None:
+            return
+        for name in names:
+            with contextlib.suppress(Exception):
+                self._forget_run(name)
 
     def _stale_upload(self, rec: dict, now: float, busy: set[int]) -> bool:
         return (
@@ -701,7 +743,55 @@ class JobStore:
             rec = self._owned(n, owner)
             if rec["status"] == "running":
                 raise JobRefused("running")
-            shutil.rmtree(self.dir(rec["n"]), ignore_errors=True)
+            self._drop(rec)
+        self._flush()
+
+    def set_run(self, n: int, name: str) -> None:
+        """Record the flow run job `n`'s child is about to create under `name` (the job no longer resumes anything).
+        The run it had before, if another, is forgotten after the lock is released. RunError for a bad name, OSError
+        when the job cannot be saved: nothing was changed and no child should start."""
+        check_name(name)
+        with self._lock:
+            rec = self._load(n)
+            if rec is None:
+                raise OSError(f"cannot save job {n}")
+            old = rec["run"]
+            rec.update(run=name, resume=False)
+            self._save(rec)
+            if old is not None and old != name:
+                self._doomed.append(old)
+        self._flush()
+
+    def retry(self, n, owner: str, fresh: bool) -> str:
+        """Queue a failed or cancelled job of `owner` again, as the same job: "resume" (a flow with a kept run, unless
+        `fresh`), "fresh" (a flow that starts over) or "command". JobRefused "no such job" for a job that is not the
+        caller's (or whose folder is gone), "job is <status>" unless it is failed or cancelled, "queue full" over the
+        same limits a new job is held to. What it wrote before stays an output; outputs are worked out again."""
+        with self._lock:
+            rec = self._owned(n, owner)
+            if rec["status"] not in ("failed", "cancelled"):
+                raise JobRefused(f"job is {rec['status']}")
+            if rec["started"] is None and not self._present(rec):  # cancelled before its files had arrived
+                raise JobRefused("missing files")
+            waiting = [r for r in self._all() if r["status"] in ("uploading", "queued")]
+            if (
+                len(waiting) >= MAX_QUEUED
+                or sum(r["owner"] == owner for r in waiting) >= MAX_QUEUED_PER_SENDER
+            ):
+                raise JobRefused("queue full")
+            if rec["kind"] != "flow":
+                mode = "command"
+            else:
+                mode = "resume" if not fresh and rec["run"] is not None else "fresh"
+            self.append_log(n, f"== retry ({mode})\n")
+            # a job that never started has no baseline yet: what its uploads put in out/ is not its output
+            fresh_baseline = {"baseline": self._scan(n)} if rec["started"] is None else {}
+            self._update(
+                n, **fresh_baseline, status="queued", started=None, ended=None, exit=None, error=None, pid=None, lstart=None,
+                cancel=False, outs=None, resume=mode == "resume", retries=rec["retries"] + 1,
+                touched=self.clock(),
+            )  # fmt: skip
+            return mode
 
     # outputs -----------------------------------------------------------------------------------------------------
     def _open_out(self, n: int, parts: tuple[str, ...]) -> int:
@@ -791,6 +881,7 @@ class JobStore:
                 raise JobRefused("no such job")
             if rec.get("outs") is not None:
                 return rec["outs"]
+            attempt = rec["retries"]  # a retry that lands while this hashes starts a new attempt
         outs = []
         for rel, meta in sorted(self._scan(n).items()):
             if len(outs) >= MAX_OUTPUTS:
@@ -814,7 +905,8 @@ class JobStore:
             now = self._load(n)
             if now is None:
                 raise JobRefused("no such job")
-            self._update(n, outs=outs)
+            if now["retries"] == attempt and now["status"] in ("done", "failed"):
+                self._update(n, outs=outs)  # else the list is for an attempt that is over: not kept
         return outs
 
     # retention and recovery --------------------------------------------------------------------------------------
@@ -861,8 +953,12 @@ class JobStore:
                 else:
                     stale = False
                 if stale:
-                    shutil.rmtree(self.dir(n), ignore_errors=True)
+                    if rec is not None:
+                        self._drop(rec)
+                    else:
+                        shutil.rmtree(self.dir(n), ignore_errors=True)
                     removed += 1
+        self._flush()
         return removed
 
 
@@ -904,7 +1000,21 @@ def stop_group(pid: int, grace: float, lstart: str | None = None) -> None:
             os.killpg(pid, signal.SIGKILL)
 
 
-Spawn = Callable[[list[str], str, Path, Callable[[int, "str | None"], None]], int]
+class Spawn(Protocol):
+    """Runs `argv` in `cwd`, output to `log`; its exit code. `env_extra` is only given for a flow job."""
+
+    def __call__(
+        self,
+        argv: list[str],
+        cwd: str,
+        log: Path,
+        on_start: Callable[[int, str | None], None],
+        env_extra: dict[str, str] | None = None,
+    ) -> int: ...
+
+
+# (flow path, its parameter args, in folder, out folder, run name) -> (step to run first, None) or (None, reason)
+RunCheck = Callable[[str, "list[str]", str, str, str], "tuple[int | None, str | None]"]
 
 
 def _pump(src: int, fd: int) -> None:
@@ -929,14 +1039,19 @@ def _pump(src: int, fd: int) -> None:
 
 
 def subprocess_spawn(
-    argv: list[str], cwd: str, log: Path, on_start: Callable[[int, str | None], None]
+    argv: list[str],
+    cwd: str,
+    log: Path,
+    on_start: Callable[[int, str | None], None],
+    env_extra: dict[str, str] | None = None,
 ) -> int:
     """Run argv with stdin closed, stdout and stderr appended to `log` (at most MAX_LOG_BYTES), no terminal; its
-    exit code."""
+    exit code. `env_extra` is added to the environment."""
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     try:
         env = {k: v for k, v in os.environ.items() if k != "TERM"}
         env["NO_COLOR"] = "1"
+        env.update(env_extra or {})
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
@@ -983,12 +1098,13 @@ class JobRunner:
         grants_for: Callable[[str], list[str]] | None = None,
         sharing: Callable[[], bool] | None = None,
         is_paired: Callable[[str], bool] | None = None,
+        run_check: RunCheck | None = None,
         emit: Callable[[str], None] | None = None,
         sweep_every: float = 3600.0,
         poll: float = 30.0,
     ):
         self.jobs, self.exe, self.spawn, self.grants_for = jobs, exe, spawn, grants_for
-        self.sharing, self.is_paired = sharing, is_paired
+        self.sharing, self.is_paired, self.run_check = sharing, is_paired, run_check
         self.emit = emit or (lambda _l: None)
         self.sweep_every, self.poll = sweep_every, poll
         self._wake = threading.Event()
@@ -1081,15 +1197,39 @@ class JobRunner:
                 continue
             self._run_one(rec)
 
-    def _argv(self, rec: dict) -> list[str]:
-        d = self.jobs.dir(rec["n"])
+    def _argv(self, rec: dict) -> tuple[list[str], dict[str, str] | None]:
+        """(argv, extra environment) of a claimed job. A flow job names its run before its child starts (the child
+        creates it under that name, so the job always knows which run to resume): a retried one resumes the run it
+        kept when `run_check` says it still can, else it starts over (the old run is forgotten) and says why in the
+        log. The run name comes only from this machine's own record. OSError when the name cannot be stored."""
+        n = rec["n"]
+        d = self.jobs.dir(n)
         paths = [str(d / f["root"] / f["rel"]) for f in rec["files"]]
         args = [paths[a["file"]] if isinstance(a, dict) else a for a in rec["args"]]
-        base = [self.exe, "--in", str(d / ("in" if rec["has_in"] else "out")), "--out", str(d / "out")]
-        if rec["kind"] == "flow":
-            flow = str(d / "flow.toml")
-            return [*base, "flow", "run", flow, "--yes", *args]
-        return [*base, *args]
+        in_dir = str(d / ("in" if rec["has_in"] else "out"))
+        base = [self.exe, "--in", in_dir, "--out", str(d / "out")]
+        if rec["kind"] != "flow":
+            return [*base, *args], None
+        flow = str(d / "flow.toml")
+        if rec.get("resume") and rec.get("run") is not None:
+            step, why = self._check_run(flow, args, in_dir, str(d / "out"), rec["run"])
+            if step is not None:
+                return [self.exe, "flow", "resume", "--yes", rec["run"]], None
+            self.jobs.append_log(n, f"starting over: {why}\n")
+        name = new_name()
+        self.jobs.set_run(n, name)
+        return [*base, "flow", "run", flow, "--yes", *args], {"DOCK_RUN_NAME": name}
+
+    def _check_run(
+        self, flow: str, args: list[str], in_dir: str, out_dir: str, run: str
+    ) -> tuple[int | None, str]:
+        if self.run_check is None:
+            return None, "this machine cannot check runs"
+        try:
+            step, why = self.run_check(flow, args, in_dir, out_dir, run)
+        except Exception:
+            return None, "the flow cannot be checked here"
+        return (step, "") if step is not None else (None, why or "its run cannot be resumed")
 
     def _recheck(self, rec: dict) -> str | None:
         """Why a flow job must not run: its grants here are not the ones that were approved."""
@@ -1140,11 +1280,13 @@ class JobRunner:
                     self.jobs.append_log(n, f"dock: {reason}\n")
                     error, code = reason, 1
                 else:
+                    argv, env = self._argv(rec)
                     code = self.spawn(
-                        self._argv(rec),
+                        argv,
                         str(self.jobs.dir(n) / "out"),
                         self.jobs.dir(n) / "log",
                         lambda pid, lstart: self._started(n, pid, lstart),
+                        **({"env_extra": env} if env else {}),
                     )
         except Exception as e:
             error = f"could not run: {type(e).__name__}: {str(e)[:150]}"

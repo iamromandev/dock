@@ -26,7 +26,7 @@ class Spawn:
         self.calls, self.codes, self.outputs, self.hold = [], list(codes), outputs or {}, hold
         self.running, self.overlap = 0, False
 
-    def __call__(self, argv, cwd, log, on_start):
+    def __call__(self, argv, cwd, log, on_start, **kw):
         self.running += 1
         self.overlap |= self.running > 1
         self.calls.append((argv, cwd, log))

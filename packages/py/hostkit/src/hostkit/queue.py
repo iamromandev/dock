@@ -13,11 +13,12 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from hostkit import pidstart
+from hostkit.flowruns import RunError, Runs, check_name
 
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 KILL_AFTER = 5.0  # seconds a left-over child gets after SIGTERM before SIGKILL
@@ -49,6 +50,9 @@ class Job:
     )
     lstart: str | None = None  # the child's start time (pidstart.fingerprint): a reused pid is never stopped
     label: str | None = None  # what to show instead of args (a flow job's args name its snapshot)
+    run: str | None = None  # the flow run its child created or resumes, named before the child starts
+    resume: bool = False  # run `dock flow resume --yes <run>` instead of `flow run`
+    resume_from: int | None = None  # the 1-based step a resumed job restarts at, set at retry
 
 
 _FIELDS = {f.name for f in dataclasses.fields(Job)}
@@ -106,7 +110,20 @@ def _load(path: Path) -> Job:
     for v in (job.lstart, job.label):
         if v is not None and not isinstance(v, str):
             raise ValueError("bad lstart or label")
+    if not _run_fields_ok(job):  # the job still loads: it just starts over
+        job.run, job.resume, job.resume_from = None, False, None
     return job
+
+
+def _run_fields_ok(job: Job) -> bool:
+    try:
+        if job.run is not None:
+            check_name(job.run)
+    except RunError:
+        return False
+    if type(job.resume) is not bool or (job.resume and job.run is None):
+        return False
+    return job.resume_from is None or (type(job.resume_from) is int and job.resume_from >= 0)
 
 
 def _warn(path: Path, e: Exception) -> None:
@@ -172,6 +189,8 @@ class Queue:
         grants: list[str] | None,
         snapshot: str | None,
         label: str | None,
+        run: str | None = None,
+        resume_from: int | None = None,
     ) -> Job:
         job_id = self._next_id()
         args = list(args)
@@ -187,6 +206,9 @@ class Queue:
             kind=kind,
             grants=list(grants) if grants is not None else None,
             label=label,
+            run=run,
+            resume=resume_from is not None,
+            resume_from=resume_from,
         )
         self._write(job)
         self._write_file(self.root / "next_id", str(job.id + 1))
@@ -235,13 +257,53 @@ class Queue:
                 self._write(dataclasses.replace(job, status="cancelled", ended=time.time()))
             return job
 
-    def retry(self, job_id: int) -> Job | None:
-        """A new queued job like a failed or cancelled one (same args, folders, kind, grants, label; a flow's
-        snapshot copied to the new job's own file); else None."""
+    def set_run(self, job_id: int, name: str) -> None:
+        """The run a job's child is about to create under `name`; the job no longer resumes anything. The run it
+        had before, if another one, is deleted (best effort, outside the lock) unless another job refers to it.
+        OSError when the job cannot be saved: nothing was changed and no child should start."""
+        check_name(name)
         with self._changing():
             job = self._get(job_id)
-            if job is None or job.status not in ("failed", "cancelled"):
-                return None
+            if job is None:
+                raise OSError(f"cannot save job {job_id}")
+            old = job.run
+            others = {j.run for j in self.jobs() if j.id != job_id}
+            self._write(dataclasses.replace(job, run=name, resume=False, resume_from=None))
+        if old is not None and old != name and old not in others:
+            Runs(self.root.parent).discard(old)
+
+    def retry(
+        self,
+        job_id: int,
+        *,
+        fresh: bool = False,
+        check: Callable[[Job], tuple[int | None, str | None]] | None = None,
+    ) -> tuple[Job | None, str | None]:
+        """A new queued job like a failed or cancelled one (same args, folders, kind, grants, label; a flow's
+        snapshot copied to the new job's own file), and why it starts over (None when it does not or no reason is
+        worth showing); (None, None) when there is no such job or it is not failed or cancelled.
+
+        A flow job with a kept run resumes it when `check(old job)` gives a step; `fresh`, no `check` or a check that
+        gives a reason (or raises) makes the new job start over."""
+        with self._changing():
+            job = self._get(job_id)
+        if job is None or job.status not in ("failed", "cancelled"):
+            return None, None
+        run, step, why = None, None, None
+        if job.kind == "flow" and job.run is not None and not fresh and check is not None:
+            try:  # without the lock: a check loads and checks the whole flow
+                step, why = check(job)
+            except Exception:  # a flow that cannot be loaded, a folder that cannot be read: start over
+                step, why = None, "its run cannot be checked"
+            run = job.run if step is not None else None
+        with self._changing():
+            job = self._get(job_id)  # it may have changed while it was checked
+            if (
+                job is None
+                or job.status not in ("failed", "cancelled")
+                or (run is not None and job.run != run)
+            ):
+                return None, None
             args, snapshot = job.args, None
             if args[-1] == str(self.snapshot_path(job.id)):
                 args = args[:-1]
@@ -249,19 +311,28 @@ class Queue:
                     snapshot = self.snapshot_path(job.id).read_text(encoding="utf-8")
                 except OSError, UnicodeError:
                     snapshot = ""  # gone or unreadable: the new job's empty copy is refused when it is run
-            return self._add(
-                args, job.cwd, job.in_dir, job.out_dir, job.kind, job.grants, snapshot, job.label
+            new = self._add(
+                args, job.cwd, job.in_dir, job.out_dir, job.kind, job.grants, snapshot, job.label, run, step
             )
+            return new, why
 
     def clear(self) -> int:
-        """Delete done, failed and cancelled jobs, their logs and snapshots; how many."""
+        """Delete done, failed and cancelled jobs, their logs and snapshots, and the flow runs they kept that no
+        remaining job refers to (a queued retry may resume one); how many jobs."""
         with self._changing():
-            gone = [j for j in self.jobs() if j.status in ("done", "failed", "cancelled")]
+            everything = self.jobs()
+            gone = [j for j in everything if j.status in ("done", "failed", "cancelled")]
             for j in gone:
                 self._path(j.id).unlink(missing_ok=True)
                 self.log_path(j.id).unlink(missing_ok=True)
                 self.snapshot_path(j.id).unlink(missing_ok=True)
-            return len(gone)
+            kept = {j.run for j in everything if j not in gone}
+            runs = {j.run for j in gone if j.run is not None and j.run not in kept}
+        if runs:  # outside the lock: a deep work folder can take seconds to delete
+            store = Runs(self.root.parent)
+            for name in sorted(runs):
+                store.discard(name)
+        return len(gone)
 
     def jobs(self) -> list[Job]:
         out = []
@@ -310,7 +381,10 @@ class Queue:
                     and pidstart.fingerprint(j.pid) == j.lstart
                 ):
                     _stop(j.pid, kill_after)
-                self.update(j.id, status="queued", started=None, pid=None, lstart=None)
+                # a flow job that had a run resumes it when it still can (checked again as it starts): else the
+                # interrupted run would be orphaned by the new one its restart creates
+                again = {"resume": True} if j.kind == "flow" and j.run is not None else {}
+                self.update(j.id, status="queued", started=None, pid=None, lstart=None, **again)
 
     @contextlib.contextmanager
     def lock(self) -> Iterator[None]:

@@ -127,7 +127,7 @@ def test_retry_makes_a_new_queued_job_with_the_same_fields(q):
     # bug: retry reuses the id (and old log), drops the grants a flow was approved with, or retries a live job
     a = q.add(["flow", "run", "/f.toml"], "/w", "/i", "/o", kind="flow", grants=["p 1 perm:network"])
     q.update(a.id, status="failed", exit=1, ended=1.0, error="x")
-    new = q.retry(a.id)
+    new = q.retry(a.id)[0]
     assert new is not None and new.id == 2
     assert (
         new.args,
@@ -142,11 +142,11 @@ def test_retry_makes_a_new_queued_job_with_the_same_fields(q):
     ) == (a.args, "/w", "/i", "/o", "flow", ["p 1 perm:network"], "queued", None, None)
     assert q.jobs()[1].grants == ["p 1 perm:network"]
     q.update(a.id, status="cancelled")
-    assert q.retry(a.id).id == 3
+    assert q.retry(a.id)[0].id == 3
     for status in ("queued", "running", "done"):
         q.update(a.id, status=status)
-        assert q.retry(a.id) is None
-    assert q.retry(99) is None and len(q.jobs()) == 3
+        assert q.retry(a.id)[0] is None
+    assert q.retry(99)[0] is None and len(q.jobs()) == 3
 
 
 def test_clear_removes_finished_jobs_and_logs_and_keeps_live_ones(q):
@@ -258,7 +258,7 @@ def test_a_flow_snapshot_is_saved_with_its_job_private_copied_on_retry_and_remov
     )
     assert stat.S_IMODE(snap.stat().st_mode) == 0o600 and q.jobs()[0].label == a.label
     q.update(a.id, status="failed")
-    new = q.retry(a.id)
+    new = q.retry(a.id)[0]
     assert new is not None and new.args == ["flow", "run", "--keep", str(q.snapshot_path(new.id))]
     assert (q.snapshot_path(new.id).read_text(), new.label, new.grants) == ("TEXT", a.label, ["g"])
     assert q.clear() == 1
