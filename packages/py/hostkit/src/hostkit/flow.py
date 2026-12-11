@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import shlex
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
@@ -423,6 +423,10 @@ def run(
     report: Callable[[str], None],
     store=None,
     cancelled: Callable[[], bool] | None = None,
+    *,
+    first: int = 1,
+    earlier: Sequence[dict] = (),
+    step_done: Callable[[int, dict], None] | None = None,
 ) -> FlowResult:
     """Run the steps strictly in order; stops at the first one that fails, is cancelled or raises PluginError or ManifestError.
 
@@ -430,11 +434,24 @@ def run(
     step starts. A command that declares no inputs gets None; without a store inputs are passed as they are.
     `cancelled` is asked before each step starts: True ends the flow as an interrupt (Ctrl-C) does, so a cancel
     that lands between two steps is not lost.
+    `first` is the 1-based step to start at; `earlier` holds the outputs of steps 1..first-1, which are reused as
+    they are (reported, never run). ValueError unless 1 <= first <= steps + 1 and len(earlier) == first - 1.
+    `step_done(n, outputs)` is called right after step n finishes with exit code 0, before the next one starts.
     """
+    total = len(f.steps)
+    if not 1 <= first <= total + 1 or len(earlier) != first - 1:
+        raise ValueError(
+            f"first must be between 1 and {total + 1} and earlier must hold first - 1 outputs, "
+            f"got first={first} and {len(earlier)} earlier"
+        )
     ctx: dict = {"params": params, "work": str(work), "steps": {}}
     outputs: list[dict] = []
-    total = len(f.steps)
     for n, s in enumerate(f.steps, 1):
+        if n < first:
+            outputs.append(earlier[n - 1])
+            ctx["steps"][n] = earlier[n - 1]
+            report(f"[{n}/{total}] reused {_what(s)}")
+            continue
         try:
             inputs: dict | None = fill(s.inputs, ctx)
             m: Manifest | None = store.get(s.plugin) if store is not None else None
@@ -468,4 +485,6 @@ def run(
             report(f"warning: step {n}: outputs is not an object; ignored")
         outputs.append(out if isinstance(out, dict) else {})
         ctx["steps"][n] = outputs[-1]
+        if step_done is not None:
+            step_done(n, outputs[-1])
     return FlowResult(True, total, None, None, outputs)

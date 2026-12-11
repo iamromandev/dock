@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import json
-import secrets
+import os
 import shutil
 import sys
-import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hostkit import approve, flow, isolation, templates, uimsg
+from hostkit import approve, flow, flowruns, isolation, templates, uimsg
 from hostkit.inputs import InputSpec, UsageError, check_values
 from hostkit.lifecycle import Session
 from hostkit.manifest import ManifestError
@@ -28,6 +27,9 @@ USAGE = """\
 usage: dock flow run [--yes] [--keep] <file|template> [name=value...]
        dock flow check <file|template>
        dock flow list
+       dock flow resume [--yes] [--keep] [--from N] [run]
+       dock flow runs
+       dock flow rm [--yes] <run> | --all
        dock do [--yes] [--keep] "<request>"
 """
 
@@ -149,10 +151,18 @@ def confirm(f: flow.Flow, source: Path, cwd: Path, yes: bool, interactive: bool 
 def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = None, interactive: bool | None = None,
              ask: Callable[[str], str | None] | None = None, cwd: Path | None = None, verbose: bool = False) -> int:
     """`runner` replaces the real Session (tests); `interactive` and `ask` replace the terminal."""
-    if not args or args[0] not in ("run", "check", "list"):
+    if not args or args[0] not in ("run", "check", "list", "resume", "runs", "rm"):
         print(USAGE, file=sys.stderr, end="")
         return 2
     sub = args[0]
+    if sub in ("resume", "runs", "rm"):
+        from src.commands import flow_runs  # imports this module: not at the top
+
+        if sub == "runs":
+            return flow_runs.cmd_runs(store, args[1:])
+        if sub == "rm":
+            return flow_runs.cmd_rm(store, args[1:], interactive, ask)
+        return flow_runs.cmd_resume(store, args[1:], runner, interactive, ask, verbose)
     if sub == "list":
         if len(args) != 1:
             print(USAGE, file=sys.stderr, end="")
@@ -172,7 +182,7 @@ def cmd_flow(store: Store, args: list[str], runner: flow.StepRunner | None = Non
     except KeyboardInterrupt:
         _err("")
         return 130
-    return _run(plan.f, plan.params, store, runner, verbose, plan.keep)
+    return _run(plan.f, plan.params, store, runner, verbose, plan.keep, _label(plan.rest))
 
 
 @dataclass
@@ -245,14 +255,70 @@ def show_plan(store: Store, plan: Plan) -> None:
     paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in plan.f.steps)])
 
 
-def _new_work_folder(store: Store) -> Path:
-    """A fresh private folder under <dock home>/flows, named by UTC time and a random suffix."""
-    name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{secrets.token_hex(4)}"
-    folder = store.home / "flows" / name
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    folder.mkdir(mode=0o700)
-    folder.chmod(0o700)  # whatever the umask
-    return folder
+def _hint(name: str) -> str:
+    return f"resume with: dock flow resume {name}"
+
+
+RECORD_ERRORS = (OSError, flowruns.RunError, ValueError, RecursionError)
+
+
+def _new_work_folder(store: Store) -> tuple[Path, flowruns.Lock]:
+    """A fresh private folder under <dock home>/flows, named by UTC time and a random suffix, and its held lock."""
+    return flowruns.Runs(store.home).new()
+
+
+def _label(rest: list[str]) -> str:
+    """The record's label: the file's base name (a queue or mesh job runs a snapshot under the dock home) or the
+    template name, then each param as `name=…` (a value may be a secret)."""
+    return " ".join([Path(rest[0]).name, *(f"{item.partition('=')[0]}=…" for item in rest[1:])])[: flowruns.MAX_LABEL]
+
+
+def _begin(store: Store, name: str, f: flow.Flow, params: dict, label: str, kind: str, keep: bool) -> bool:
+    """Write the run's record. False (and a warning) when it cannot be written: the run goes ahead, unresumable."""
+    dirs = store.dirs
+    try:
+        flowruns.Runs(store.home).begin(
+            name,
+            label=label,
+            kind=kind,
+            flow_text=flow.to_toml(f),
+            params=params,
+            in_dir=str(dirs.in_dir) if dirs is not None and dirs.in_dir is not None else None,
+            out_dir=str(dirs.out_dir) if dirs is not None else os.getcwd(),
+            in_source=dirs.in_source if dirs is not None else "current folder",
+            out_source=dirs.out_source if dirs is not None else "current folder",
+            start_dir=str(paths.start_of(store)),
+            keep=keep,
+        )
+    except RECORD_ERRORS as e:
+        _err(f"dock: flow: cannot record the run; it cannot be resumed: {uimsg.sanitize(str(e))}")
+        return False
+    return True
+
+
+def _finish(store: Store, name: str, status: str, step: int | None = None, reason: str | None = None) -> None:
+    try:
+        flowruns.Runs(store.home).finish(name, status, step, reason)
+    except RECORD_ERRORS as e:
+        _err(f"warning: the run could not be recorded as {status}: {uimsg.sanitize(str(e))}")
+
+
+def _discard(store: Store, work: Path) -> None:
+    """Remove a work folder that nothing was run in, and its record and lock file."""
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        flowruns.Runs(store.home).forget(work.name)
+    except RECORD_ERRORS:
+        pass  # an inert leftover file
+
+
+def _interrupted(store: Store, work: Path, recorded: bool) -> int:
+    if recorded:
+        _finish(store, work.name, "interrupted")
+    _err(f"work folder kept: {uimsg.sanitize(str(work))}")
+    if recorded:
+        _err(_hint(work.name))
+    return 130
 
 
 def _open(store: Store, runner: flow.StepRunner | None, verbose: bool, work: Path):
@@ -267,34 +333,59 @@ def _open(store: Store, runner: flow.StepRunner | None, verbose: bool, work: Pat
 
 
 def _run(f: flow.Flow, params: dict, store: Store, runner: flow.StepRunner | None, verbose: bool,
-         keep: bool = False) -> int:
+         keep: bool = False, label: str = "") -> int:
     try:
-        work = _new_work_folder(store)
-    except OSError as e:
+        work, lock = _new_work_folder(store)
+    except (OSError, flowruns.RunError) as e:
         _err(f"dock: flow: cannot create the work folder: {uimsg.sanitize(str(e))}")
         return 1
-    _err(f"work folder: {uimsg.sanitize(str(work))}")
     session: Session | None = None
+    recorded = False
     try:
+        _err(f"work folder: {uimsg.sanitize(str(work))}")
+        recorded = _begin(store, work.name, f, params, label, "run", keep)
         runner, session = _open(store, runner, verbose, work)
-        return _execute(f, params, store, runner, work, keep, session)
+        return _execute(f, params, store, runner, work, keep, session, recorded=recorded)
     except KeyboardInterrupt:
-        _err(f"work folder kept: {uimsg.sanitize(str(work))}")
-        return 130
+        return _interrupted(store, work, recorded)
     finally:
-        if session is not None:
-            session.close()
+        try:
+            if session is not None:
+                session.close()
+        finally:
+            lock.release()
 
 
 def _execute(f: flow.Flow, params: dict, store: Store, runner: flow.StepRunner, work: Path, keep: bool,
-             session: Session | None = None) -> int:
+             session: Session | None = None, *, recorded: bool = False, first: int = 1,
+             earlier: Sequence[dict] = ()) -> int:
     shown = uimsg.sanitize(str(work))
+    runs = flowruns.Runs(store.home)
+
+    def step_done(n: int, outputs: dict) -> None:
+        try:
+            warning = runs.step_done(work.name, n, outputs)
+        except RECORD_ERRORS as e:
+            _err(f"warning: step {n} was not recorded: {uimsg.sanitize(str(e))}")
+            return
+        if warning:
+            _err(uimsg.sanitize(warning))
+
     result = flow.run(f, params, runner, work, lambda line: _err(uimsg.sanitize(line)), store,
-                      (lambda: session.cancelled) if session is not None else None)
+                      (lambda: session.cancelled) if session is not None else None,
+                      first=first, earlier=earlier, step_done=step_done if recorded else None)
     if result.ok and not keep:
-        shutil.rmtree(work, ignore_errors=True)
-    elif not result.ok:
+        _discard(store, work)
+    elif recorded:
+        if result.ok:
+            _finish(store, work.name, "done")
+        else:
+            _finish(store, work.name, "interrupted" if result.interrupted else "failed", result.failed_step,
+                    result.reason)
+    if not result.ok:
         _err(f"kept {shown}")
+        if recorded:
+            _err(_hint(work.name))
     if result.ok and keep:
         _err(f"kept {shown}")
     if result.ok:
@@ -433,23 +524,31 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
         return 1
     if interactive is None:
         interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    lock: flowruns.Lock | None = None
+    made: Path | None = None
     try:
         found = templates.load_all(store, _warn)
-        work = _new_work_folder(store)
+        work, lock = _new_work_folder(store)
+        made = work
         catalog_file = write_catalog(store, work, found)
-    except (OSError, ManifestError) as e:
+    except (OSError, ManifestError, flowruns.RunError) as e:
+        if lock is not None:
+            lock.release()
+        if made is not None:
+            _discard(store, made)  # nothing ran: folder, lock file and record go
         _err(f"dock: do: cannot prepare the work folder: {uimsg.sanitize(str(e))}")
         return 1
-    shown = uimsg.sanitize(str(work))
-    _err(f"work folder: {shown}")
     session: Session | None = None
+    recorded = False
     try:
+        shown = uimsg.sanitize(str(work))
+        _err(f"work folder: {shown}")
         runner, session = _open(store, runner, verbose, work)
         try:
             f, params = _plan(store, runner, rest[0], catalog_file, found)
         except flow.FlowError as e:
             _stop_brain(session)
-            shutil.rmtree(work, ignore_errors=True)  # no step ran: it only held catalog.json
+            _discard(store, work)  # no step ran: it only held catalog.json
             _err(f"dock: do: brain could not make a flow: {uimsg.sanitize(str(e))}")
             return 1
         _stop_brain(session)  # it has the llm permission and the work mount: not while the steps run
@@ -457,22 +556,25 @@ def cmd_do(store: Store, args: list[str], runner: flow.StepRunner | None = None,
         if missing:  # dock only runs installed plugins: nothing is installed here
             for pid in missing:
                 _err(missing_message("do", pid))
-            shutil.rmtree(work, ignore_errors=True)
+            _discard(store, work)
             return 1
         errors = flow.check(f, store, params)
         if errors:
-            shutil.rmtree(work, ignore_errors=True)
+            _discard(store, work)
             _err(f"dock: do: the plugins changed since the plan: {uimsg.sanitize('; '.join(str(e) for e in errors))}")
             return 1
         _show(flow.render(f, store, params=params))
         paths.warn_if_in_unused(store, [store.get(pid) for pid in dict.fromkeys(s.plugin for s in f.steps)])
         if not confirm(f, Path("plan.flow.toml"), cwd or paths.start_of(store), yes, interactive, ask, params):
-            shutil.rmtree(work, ignore_errors=True)
+            _discard(store, work)
             return 1
-        return _execute(f, params, store, runner, work, keep, session)
+        recorded = _begin(store, work.name, f, params, "do: " + rest[0], "do", keep)  # only an approved plan
+        return _execute(f, params, store, runner, work, keep, session, recorded=recorded)
     except KeyboardInterrupt:
-        _err(f"work folder kept: {shown}")
-        return 130
+        return _interrupted(store, work, recorded)
     finally:
-        if session is not None:
-            session.close()
+        try:
+            if session is not None:
+                session.close()
+        finally:
+            lock.release()

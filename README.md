@@ -135,6 +135,25 @@ inputs = { file = "{steps.1.files[0]}" }
   there), `{steps.N.field}` and `{steps.N.field[i]}` an output of an earlier step (1-based).
 - At most 16 steps; the first failing step stops the flow. The work folder (under `$DOCK_HOME/flows`) is removed after
   a successful run unless you pass `--keep`; after a failure it is kept and its path is printed.
+- A failed or interrupted `dock flow run` or `dock do` can be continued with `dock flow resume [--yes] [--keep]
+  [--from N] [run]` (no name: the newest such run). Steps that finished are reused, not run again, when the output
+  files they recorded are unchanged (same size and modified time); the first step with a missing or changed file, and
+  every step after it, runs again, and dock says which file moved the starting point. `--from N` starts earlier than
+  that. Resume shows each step as `reused` or `run`, the permissions, and asks before it goes on. It uses the run's
+  own work, in and out folders (so `--in` and `--out` are refused), and the flow and params as they were.
+  `<run>` is the full name shown by `dock flow runs`. Input files are not checked: after changing an input, resume
+  with `--from 1`, or with `--from N` for the step that read it. Files a step writes but does not name in its outputs
+  are not checked either. `--keep` on resume keeps the work folder after a successful resume; a run that was started
+  with `--keep` stays kept. The failure message ends with `resume with: dock flow resume <run>`. Parameter values are
+  kept in the run's private record (mode 0600, under the dock home) so resume can run them again; `dock flow runs`
+  shows only `name=…` for each.
+- `dock flow runs` lists the kept runs, newest first: name, status (`failed`, `interrupted`, `running`, `done`,
+  `no record`, `unreadable`; `(no folder)` is added when the record is left but its work folder is gone), steps done,
+  age and label. Flow runs started by `dock queue` or by a mesh job are recorded too and show up here.
+  `dock flow rm <run>` deletes one run's folder and record; `dock flow rm --all` deletes every run that is not
+  running, after asking (`--yes` skips the question). A run started by an older dock has no lock file, so dock cannot
+  tell it is running: finish or stop it before `dock flow rm --all`. Nothing is deleted automatically.
+- `dock queue retry` and mesh jobs (`dock jobs send`) still start a flow from step 1; only `dock flow resume` reuses steps.
 
 ## Flow templates
 
