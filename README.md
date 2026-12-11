@@ -209,7 +209,11 @@ dock queue run
   stop it; it exits 0 when the queue is empty (see `dock queue list` for each job's status and exit code).
   `--watch` waits for new jobs instead of exiting. Only one runner works a queue at a time.
 - Ctrl-C (or SIGTERM / SIGHUP) stops the running job, marks it `cancelled`, leaves the rest queued and exits 130.
-- Each job's output is shown and also written to `$DOCK_HOME/queue/<id>.log` (default `~/.dock/queue`).
+- Each job's output is shown and also written to `$DOCK_HOME/queue/<id>.log` (default `~/.dock/queue`). A job ends
+  with a line, on the terminal and in its log: `== job 3 done in 12s`, or `== job 3 failed (exit 3): <last line>`.
+- Each finished job also posts a desktop notification (`dock queue: job 3 done|failed`, its label as the body), and
+  when the queue runs out one summary (`dock queue: 2 done, 1 failed`; under `--watch` after each busy period).
+  `dock queue run --quiet` turns the notifications off; the end lines stay. Jobs that finished before a Ctrl-C keep their notifications; a Ctrl-C or a closed stdout skips the summary and the stopped job's notification.
 - `dock queue cancel <id>` cancels a queued job; `dock queue retry [--fresh] <id>` queues a failed or cancelled one
   again as a new job (a flow with its own copy of the approved flow). A flow job's run is named before it starts and
   kept with the job, so a retry runs `dock flow resume` on it: finished steps are reused and `dock queue list` and the

@@ -59,9 +59,11 @@ built-in:
   queue add [--yes] flow run [--keep] <file|template> [name=value...]
                             queue a flow: checked, shown and approved now, re-checked before it runs
   queue list                list queued jobs with status and exit code
-  queue run [--watch]       run the queued jobs one at a time, in this terminal (Ctrl-C stops);
+  queue run [--watch] [--quiet]
+                            run the queued jobs one at a time, in this terminal (Ctrl-C stops);
                             exits 0 when the queue is done, even if jobs failed (see queue list);
-                            --watch waits for new jobs instead of exiting
+                            --watch waits for new jobs instead of exiting; each job ends with a line and a
+                            desktop notification, and an empty queue with a summary (--quiet: no notifications)
   queue cancel <id>         cancel a queued job (stop a running one with Ctrl-C in the runner)
   queue retry [--fresh] <id>
                             queue a failed or cancelled job again, as a new job; a flow resumes from the

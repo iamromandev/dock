@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from hostkit import flow, flowruns, pidstart, uimsg
+from hostkit import notify as notifier
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import ManifestError
 from hostkit.queue import Job, LockHeld, Queue
@@ -28,7 +29,7 @@ USAGE = """\
 usage: dock queue add <command> [args...]
        dock queue add [--yes] flow run [--keep] <file|template> [name=value...]
        dock queue list
-       dock queue run [--watch]
+       dock queue run [--watch] [--quiet]
        dock queue cancel <id>
        dock queue retry [--fresh] <id>
        dock queue clear
@@ -204,6 +205,55 @@ class _Echo:
                 devnull = os.open(os.devnull, os.O_WRONLY)
                 os.dup2(devnull, sys.stdout.fileno())
                 os.close(devnull)
+
+
+def _took(seconds: float) -> str:
+    s = max(0, int(seconds))
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if s >= size:
+            return f"{s // size}{unit}"
+    return f"{s}s"
+
+
+class _Ends:
+    """What happens when a job ends: its end line (terminal and log) and the done/failed tally."""
+
+    def __init__(self, q: Queue, echo: _Echo, *, quiet: bool = False, notify=None) -> None:
+        self.q = q
+        self.echo = echo
+        self.quiet = quiet
+        self.notify = notify
+        self.done = self.failed = 0
+
+    def job(self, job: Job, status: str, code: int | None, reason: str | None, logged: bool) -> None:
+        if status == "done":
+            took = "-" if job.started is None else _took(time.time() - job.started)
+            line = f"== job {job.id} done in {took}\n"
+            self.done += 1
+        else:
+            why = uimsg.sanitize(reason or "")[:200] or "no output"
+            line = f"== job {job.id} failed (exit {'?' if code is None else code}): {why}\n"
+            self.failed += 1
+        with contextlib.suppress(Exception):  # reporting never fails the job (a Ctrl-C still passes)
+            self.echo.write(line)
+        if logged:
+            with contextlib.suppress(OSError), open(self.q.log_path(job.id), "a", encoding="utf-8") as log:
+                log.write(line)
+        self._post(f"dock queue: job {job.id} {status}", _shown(job))
+
+    def _post(self, title: str, body: str) -> None:
+        """Best effort: a notifier that raises must not fail the queue (it already returns False on its own errors)."""
+        if self.quiet:
+            return
+        with contextlib.suppress(Exception):
+            (self.notify or notifier.desktop)(title, body)
+
+    def idle(self, watching: bool) -> None:
+        """The queue ran out: one summary of the jobs since the last one, if there were any."""
+        if self.done + self.failed:
+            parts = [f"{n} {word}" for n, word in ((self.done, "done"), (self.failed, "failed")) if n]
+            self._post(f"dock queue: {', '.join(parts)}", "queue empty, waiting" if watching else "queue empty")
+        self.done = self.failed = 0
 
 
 def _flag_dirs(store, resolved: bool = False) -> tuple[str | None, str | None]:
@@ -383,12 +433,13 @@ def _finish(q: Queue, job_id: int, **fields) -> None:
         q.update(job_id, only_if="running", ended=time.time(), **fields)
 
 
-def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool) -> bool:
+def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool, ends: _Ends) -> bool:
     """Claim the next queued job, re-check it (a flow), run it and record how it ended; False when none is queued.
 
     No way out leaves the job `running`: a Ctrl-C (SIGTERM, SIGHUP) cancels it and is raised again, any other
     error fails it and the queue goes on."""
     job = None
+    logged = False
     try:
         with _held():  # picked and marked running in one locked step: a cancel cannot slip in
             job = q.claim_next()
@@ -398,6 +449,7 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool)
         if reason is not None:
             _finish(q, job.id, status="failed", exit=1, error=reason[:200])
             _err(f"dock: queue: job {job.id}: {reason}")
+            ends.job(job, "failed", 1, reason, logged=False)
             return True
         try:
             job, step, note = _plan_run(q, store, job)
@@ -405,12 +457,16 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool)
             error = uimsg.sanitize(str(e))[:200]
             _finish(q, job.id, status="failed", exit=1, error=error)
             _err(f"dock: queue: job {job.id}: {error}")
+            ends.job(job, "failed", 1, error, logged=False)
             return True
+        logged = True
         code, last = _run_job(q, job, runner, exe, echo, verbose, step, note)
         if code == 0:
             _finish(q, job.id, status="done", exit=0)
+            ends.job(job, "done", 0, None, logged=True)
         else:
             _finish(q, job.id, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
+            ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True)
     except KeyboardInterrupt:
         if job is not None:
             _finish(q, job.id, status="cancelled")
@@ -422,6 +478,7 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool)
         error = uimsg.sanitize(e.strerror if oserror and e.strerror else f"{type(e).__name__}: {e}")[:200]
         _finish(q, job.id, status="failed", exit=127 if oserror else None, error=error)
         _err(f"dock: queue: job {job.id}: {error}")
+        ends.job(job, "failed", 127 if oserror else None, error, logged=logged)
     return True
 
 
@@ -501,7 +558,7 @@ def _plan_run(q: Queue, store, job: Job) -> tuple[Job, int | None, str | None]:
 
 
 def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bool = False,
-         sleep: Callable[[float], None] = time.sleep) -> int:
+         sleep: Callable[[float], None] = time.sleep, quiet: bool = False, notify=None) -> int:
     """Run the queued jobs in id order until none is left, then exit 0, even when some failed (their status says
     so); with `watch`, wait for more instead (polling every POLL seconds). Ctrl-C, SIGTERM and SIGHUP stop the
     child, cancel its job and exit 130 (the rest stay queued; while idle nothing is marked); 1 when another
@@ -515,6 +572,7 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
         _err("dock: queue: cannot find the dock executable")
         return 1
     echo = _Echo()
+    ends = _Ends(q, echo, quiet=quiet, notify=notify)
     old = _catch_stops()
     stopped: int | None = None
     try:
@@ -522,13 +580,15 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
             q.requeue_orphans()
             idle = False
             while echo.ok:
-                if _next(q, store, runner or subprocess_runner, exe, echo, verbose):
+                if _next(q, store, runner or subprocess_runner, exe, echo, verbose, ends):
                     idle = False
                     continue
                 if not watch:
+                    ends.idle(False)
                     break
                 if not idle:
                     echo.write("queue empty, waiting (Ctrl-C to stop)\n")
+                    ends.idle(True)
                     idle = True
                 sleep(POLL)
     except LockHeld as e:
@@ -549,8 +609,9 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
 
 def cmd_queue(store, args: list[str], runner: Runner | None = None, exe: str | None = None,
               verbose: bool = False, interactive: bool | None = None, ask=None,
-              sleep: Callable[[float], None] = time.sleep) -> int:
-    """`runner`, `exe` and `sleep` replace the subprocess, the dock executable and the idle wait (tests);
+              sleep: Callable[[float], None] = time.sleep, notify=None) -> int:
+    """`runner`, `exe`, `sleep` and `notify` replace the subprocess, the dock executable, the idle wait and the
+    desktop notifier (tests);
     `interactive` and `ask` replace the terminal for a flow's approval."""
     sub = args[0] if args else ""
     if sub == "add":
@@ -559,8 +620,9 @@ def cmd_queue(store, args: list[str], runner: Runner | None = None, exe: str | N
         return _list(store)
     if sub == "clear" and len(args) == 1:
         return _clear(store)
-    if sub == "run" and args[1:] in ([], ["--watch"]):
-        return _run(store, runner, exe, verbose, watch=len(args) == 2, sleep=sleep)
+    if sub == "run" and len(set(args[1:])) == len(args) - 1 and set(args[1:]) <= {"--watch", "--quiet"}:
+        return _run(store, runner, exe, verbose, watch="--watch" in args, sleep=sleep, quiet="--quiet" in args,
+                    notify=notify)
     if sub == "cancel" and len(args) == 2 and (job_id := _job_id(args[1])) is not None:
         return _cancel(store, job_id)
     if sub == "retry":
