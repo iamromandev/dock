@@ -23,7 +23,7 @@ import shutil
 import socket
 import stat
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
@@ -385,6 +385,7 @@ class Record:
     out_dir: str
     sent: float
     last: dict | None = None
+    fetched: float | None = None  # when the outputs were fetched, None before
 
 
 class Sent:
@@ -440,6 +441,15 @@ class Sent:
             for r in records:
                 if (r.peer_fp, r.n) in new:
                     r.last = new[(r.peer_fp, r.n)]
+            self._write(records)
+
+    def set_fetched(self, peer_fp: str, n: int, when: float | None) -> None:
+        """Set (or with None clear) the time the outputs of a job were fetched."""
+        with self._saving():
+            records = self.list()
+            for r in records:
+                if (r.peer_fp, r.n) == (peer_fp, n):
+                    r.fetched = when
             self._write(records)
 
     def remove(self, peer_fp: str, n: int) -> None:
@@ -554,6 +564,11 @@ def _lookup(store, job_id: str) -> tuple[Record, Peer | None]:
         if r.n == n and (peer.name if peer else r.peer_name) == name:
             return r, peer
     raise JobError(f"no job {uimsg.sanitize(job_id)[:80]} was sent from this machine (see: dock jobs)")
+
+
+def fetched_at(store, job_id: str) -> float | None:
+    """When the outputs of the job were fetched, None when they never were."""
+    return _lookup(store, job_id)[0].fetched
 
 
 def _paired(record: Record, peer: Peer | None) -> Peer:
@@ -706,6 +721,9 @@ class Row:
     error: str | None
     sent: float
     note: str | None = None
+    fetched: float | None = None
+    # "ok" | "unreachable" (the peer gave no usable answer) | "gone" (the job or the peer is no more)
+    reach: str = "ok"
 
 
 def _num(v) -> float | None:
@@ -749,12 +767,17 @@ def _fetch_list(me, peer: Peer, deadline: float) -> dict[int, dict]:
         raise JobError(f"{uimsg.sanitize(peer.name)} sent a list that can't be used") from None
 
 
-def list_jobs(store, *, deadline: float = LIST_SECONDS) -> list[Row]:
+def list_jobs(
+    store, *, deadline: float = LIST_SECONDS, only: Collection[tuple[str, int]] | None = None
+) -> list[Row]:
     """The jobs this machine sent, newest first, with their state as each peer reports it now. All peers are asked at
     once and the answer is ready within `deadline` seconds: one that is down, slow or refusing leaves its jobs at the
-    last known state with a note."""
+    last known state with a note. `only`: (peer fingerprint, number) pairs; when given, just those jobs are listed and
+    only their peers asked."""
     sent = Sent(store)
     records = sent.list()
+    if only is not None:
+        records = [r for r in records if (r.peer_fp, r.n) in only]
     if not records:
         return []
     peers = {p.fingerprint: p for p in _paired_peers(store)}
@@ -777,17 +800,17 @@ def list_jobs(store, *, deadline: float = LIST_SECONDS) -> list[Row]:
     for r in sorted(records, key=lambda r: r.sent, reverse=True):
         peer = peers.get(r.peer_fp)
         name = peer.name if peer else r.peer_name
-        got, note = r.last, None
+        got, note, reach = r.last, None, "ok"
         if peer is None:
-            note = "no longer paired: last known state"
+            note, reach = "no longer paired: last known state", "gone"
         elif r.peer_fp not in results:
-            note = f"{uimsg.sanitize(name)} did not answer in time: last known state"
+            note, reach = f"{uimsg.sanitize(name)} did not answer in time: last known state", "unreachable"
         elif isinstance(results[r.peer_fp], str):
-            note = f"{results[r.peer_fp]}: last known state"
+            note, reach = f"{results[r.peer_fp]}: last known state", "unreachable"
         else:
             fresh = results[r.peer_fp].get(r.n)
             if fresh is None:
-                note = f"no longer on {uimsg.sanitize(name)} (deleted there): last known state"
+                note, reach = f"no longer on {uimsg.sanitize(name)} (deleted there): last known state", "gone"
             else:
                 got = fresh
                 changes.append((r.peer_fp, r.n, fresh))
@@ -806,6 +829,8 @@ def list_jobs(store, *, deadline: float = LIST_SECONDS) -> list[Row]:
                 got.get("error"),
                 r.sent,
                 note,
+                r.fetched,
+                reach,
             )
         )
     if changes:
@@ -890,6 +915,7 @@ def retry(store, job_id: str, *, fresh: bool = False) -> str:
     queued = {**(record.last or {"n": record.n}), "status": "queued"}
     queued.update(started=None, ended=None, exit=None, error=None)  # the earlier attempt's outcome is over
     Sent(store).update([(record.peer_fp, record.n, queued)])
+    Sent(store).set_fetched(record.peer_fp, record.n, None)  # its new outputs are not fetched yet
     return mode
 
 
@@ -1111,4 +1137,6 @@ def get_outputs(
                 report(done[0], total, rel)
 
         written.append(_get_one(me, peer, record.n, index, spec, target, step))
+    with contextlib.suppress(OSError, JobError):
+        Sent(store).set_fetched(record.peer_fp, record.n, time.time())
     return written

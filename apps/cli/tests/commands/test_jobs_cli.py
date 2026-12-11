@@ -63,6 +63,7 @@ class Client:
         self.log_ends: BaseException | None = None
         for name in ("choose_peer", "send", "list_jobs", "follow_log", "get_outputs", "cancel", "remove"):
             monkeypatch.setattr(cli_jobs.jobclient, name, getattr(self, "_" + name))
+        monkeypatch.setattr(cli_jobs.jobclient, "fetched_at", lambda store, job_id: None)
 
     def _choose_peer(self, store, job, *, on=None, **kw):
         if self.raises is not None and not isinstance(self.raises, KeyboardInterrupt):

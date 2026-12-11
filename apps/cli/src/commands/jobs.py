@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 
 from hostkit import flow, uimsg
+from hostkit import notify as notifier
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import ManifestError
-from hostkit.mesh import jobclient, jobs
+from hostkit.mesh import jobclient, jobs, jobwatch
 from hostkit.mesh.jobclient import JobError
 
 from src.commands import flow as flow_cmd
@@ -24,6 +25,8 @@ USAGE = """\
 usage: dock jobs [list]
        dock jobs send [--on <peer>] [--in DIR] [--out DIR] <plugin command [args...]>
        dock jobs send [--on <peer>] [--in DIR] [--out DIR] flow run [--yes] <file|template> [name=value...]
+       dock jobs send [--on <peer>] [--in DIR] [--out DIR] --wait [--no-get] [--quiet] <command...>
+       dock jobs watch [--no-get] [--quiet] [<id>...]
        dock jobs log <id> [--follow]
        dock jobs get <id> [--to DIR]
        dock jobs cancel <id>
@@ -57,7 +60,7 @@ def _table(rows: list[jobclient.Row], now: float) -> list[str]:
             (
                 _say(r.id),
                 _say(r.peer),
-                _say(r.status),
+                _say(r.status) + (", fetched" if r.status == "done" and r.fetched else ""),
                 _ago(now - r.sent),
                 took,
                 "-" if r.exit is None else str(r.exit),
@@ -86,12 +89,19 @@ def _list(store) -> int:
     return 0
 
 
+_SWITCHES = ("--wait", "--no-get", "--quiet")
+
+
 def _flags(rest: list[str]) -> tuple[dict[str, str], list[str]] | None:
-    """The leading --on/--in/--out (also `--on=x`) of `send`; the first other word ends them. None: malformed."""
+    """The leading --on/--in/--out (also `--on=x`) and the valueless --wait/--no-get/--quiet (value "") of `send`;
+    the first other word ends them. None: malformed (--no-get and --quiet only go with --wait)."""
     found: dict[str, str] = {}
     items = list(rest)
     while items and items[0].startswith("-") and items[0] != "--":
         flag, eq, value = items.pop(0).partition("=")
+        if flag in _SWITCHES and not eq and flag not in found:
+            found[flag] = ""
+            continue
         if flag not in ("--on", "--in", "--out") or flag in found:
             return None
         if not eq:
@@ -101,6 +111,8 @@ def _flags(rest: list[str]) -> tuple[dict[str, str], list[str]] | None:
         if not value:
             return None
         found[flag] = value
+    if "--wait" not in found and ("--no-get" in found or "--quiet" in found):
+        return None
     return found, items
 
 
@@ -293,7 +305,115 @@ def _send(store, rest: list[str], tty: bool, ask) -> int:
     print(
         f"follow it with: dock jobs log {_say(job_id)} --follow; fetch the results with: dock jobs get {_say(job_id)}"
     )
+    if "--wait" in given:
+        return _watch(store, [job_id], get="--no-get" not in given, quiet="--quiet" in given, tty=tty)
     return 0
+
+
+class _Status:
+    """The counts of what is still watched, on one line of stderr, only on a terminal; cleared before any other print."""
+
+    def __init__(self, enabled: bool):
+        self.enabled, self.shown = enabled, False
+
+    def show(self, counts: dict[str, int]) -> None:
+        if not self.enabled:
+            return
+        parts = [f"{n} {status}" for status, n in counts.items()]
+        print(
+            f"\r\x1b[Kwatching {sum(counts.values())}: {', '.join(parts)}",
+            end="",
+            file=sys.stderr,
+            flush=True,
+        )
+        self.shown = True
+
+    def clear(self) -> None:
+        if self.shown:
+            print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+            self.shown = False
+
+
+def _fetch(store, job_id: str, tty: bool) -> bool:
+    """Fetch the outputs of a finished job and say what was written; False (and a line on stderr) when that failed."""
+    try:
+        before = jobclient.fetched_at(store, job_id)
+    except JobError, OSError:  # the record is gone (dock jobs rm elsewhere): not fetched
+        before = None
+    if before:
+        print(
+            f"{_say(job_id)} was already fetched {_ago(time.time() - before)} ago; not fetching again "
+            f"(dock jobs get {_say(job_id)} fetches new copies)"
+        )
+        return True
+    progress = _Progress(tty, "<-")
+    try:
+        written = jobclient.get_outputs(store, job_id, progress=progress)
+    except (JobError, OSError) as e:
+        progress.clear()
+        why = e.strerror or e if isinstance(e, OSError) else e
+        _err(f"dock: jobs: {_say(job_id)}: {_say(why)}")
+        return False
+    progress.clear()
+    if not written:
+        print(f"{_say(job_id)} produced no output files")
+    for path in written:
+        print(f"wrote {_say(path)}")
+    return True
+
+
+def _ended(store, row: jobclient.Row, *, get: bool, tty: bool) -> tuple[str, bool]:
+    """Print the line of a job that ended; (the word for the notification, whether all went well)."""
+    shown, label = _say(row.id), _say(row.label)
+    if row.reach == "gone":
+        print(f"{shown} is gone: {_say(row.note or 'no longer there')}")
+        return "gone", False
+    if row.status == "done":
+        took = "-" if row.started is None or row.ended is None else _ago(row.ended - row.started)
+        print(f"{shown} done in {took}: {label}")
+        if get and not _fetch(store, row.id, tty):
+            return "done, fetch failed", False
+        return "done", True
+    if row.status == "failed":
+        print(
+            f"{shown} failed (exit {'?' if row.exit is None else row.exit}): {_say(row.error or row.label)}"
+        )
+        return "failed", False
+    print(f"{shown} cancelled: {label}")
+    return "cancelled", False
+
+
+def _watch(store, ids: list[str], *, get: bool, quiet: bool, tty: bool, notify=None, sleep=time.sleep) -> int:
+    """Wait for the jobs `ids` (every unfinished one without), say how each ends, fetch what a done job made unless
+    `get` is off, and post a desktop notification per end unless `quiet`. 0 when every job is done and every fetch
+    worked, else 1. Ctrl-C leaves the jobs running (KeyboardInterrupt goes to the caller)."""
+    post = notify if notify is not None else notifier.desktop
+    keys = jobwatch.targets(store, ids)
+    if not keys:
+        print("no unfinished jobs to watch")
+        return 0
+    names = [_say(n) for n in jobwatch.job_ids(store, keys)]
+    more = ", …" if len(names) > 5 else ""
+    print(f"watching {len(names)} job{'' if len(names) == 1 else 's'}: {', '.join(names[:5])}{more}")
+    status, ok = _Status(tty), True
+    try:
+        for event in jobwatch.watch(store, keys, sleep=sleep):
+            status.clear()
+            if isinstance(event, jobwatch.Waiting):
+                status.show(event.counts)
+            elif isinstance(event, jobwatch.Reach):
+                if event.ok:
+                    print(f"{_say(event.peer)} is answering again")
+                else:
+                    print(f"{_say(event.peer)} can't be reached: {_say(event.note)}; still waiting")
+            else:
+                word, good = _ended(store, event.row, get=get, tty=tty)
+                ok = ok and good
+                if not quiet:
+                    post(f"dock: {_say(event.row.id)} {word}", _say(event.row.label))
+    finally:
+        status.clear()
+    return 0 if ok else 1
 
 
 class _Echo:
@@ -333,6 +453,11 @@ def _log(store, job_id: str, follow: bool) -> int:
 
 
 def _get(store, job_id: str, to: str | None, tty: bool) -> int:
+    before = jobclient.fetched_at(store, job_id)
+    if before:
+        print(
+            f"{_say(job_id)} was already fetched {_ago(time.time() - before)} ago; new copies get -1, -2 names"
+        )
     progress = _Progress(tty, "<-")
     try:
         written = jobclient.get_outputs(
@@ -399,6 +524,11 @@ def cmd_jobs(store, argv: list[str], *, verbose: bool = False, tty: bool | None 
             return _list(store)
         if sub == "send":
             return _send(store, rest, on_tty, ask)
+        if sub == "watch":
+            flags = [w for w in rest if w in ("--no-get", "--quiet")]
+            ids = [w for w in rest if w not in flags]
+            if not any(w.startswith("-") for w in ids):
+                return _watch(store, ids, get="--no-get" not in flags, quiet="--quiet" in flags, tty=on_tty)
         if sub in ("-h", "--help") and not rest:
             print(USAGE.rstrip())
             return 0

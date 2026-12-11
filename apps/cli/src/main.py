@@ -105,6 +105,12 @@ built-in:
                             run a command or flow on an idle paired machine that accepts jobs (--on picks it);
                             sends the files the arguments (or flow param values) name, plus all of --in DIR; the
                             flow is approved here
+  jobs send [--on <peer>] [--in DIR] [--out DIR] --wait [--no-get] [--quiet] <command...>
+                            also wait for the job, fetch its files and announce the end (see jobs watch)
+  jobs watch [--no-get] [--quiet] [id...]
+                            wait for jobs sent from here (all unfinished ones without ids); prints a line and posts
+                            a desktop notification per end, fetches a done job's files (--no-get: not; --quiet: no
+                            notification); exits 0 when all are done, 1 otherwise, 130 on Ctrl-C (nothing cancelled)
   jobs log <id> [--follow]  show a job's output (--follow waits for the end)
   jobs get <id> [--to DIR]  copy a finished job's output files to the --out folder it was sent with (or DIR)
   jobs cancel <id>          stop a job, or take it out of the peer's queue
