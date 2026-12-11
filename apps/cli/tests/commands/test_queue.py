@@ -405,7 +405,7 @@ def test_stops_and_errors_never_leave_a_job_running_and_a_live_runner_blocks_a_s
     if how == "boom":
         assert "dock: queue: job 1: RuntimeError" in err
     if how == "pipe":
-        assert q.log_path(1).read_text() == "x\n" and err == ""
+        assert q.log_path(1).read_text().startswith("x\n== job 1 done in ") and err == ""
     if how == "watch":
         assert len(naps) == 3 and all(0 < n <= 2 for n in naps)
         assert out.count("queue empty, waiting (Ctrl-C to stop)") == 2  # once per idle period
