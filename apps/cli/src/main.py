@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from hostkit import __version__, approve, catalog, isolation, lifecycle, server, uimsg
+from hostkit import __version__, approve, catalog, hubpins, isolation, lifecycle, server, uimsg
 from hostkit.inputs import UsageError, parse_for
 from hostkit.manifest import Manifest, ManifestError
 from hostkit.store import Store, staged
@@ -44,6 +44,10 @@ built-in:
                             runs, paired machines, sent jobs (--local: skip the network; --watch: redraw every 5 s)
   doctor [plugin-id...]     check the setup read-only: container runtime, config, disk, plugins (image, weights,
                             port), planner; a fix: line under each problem; exits 1 when a check failed
+  clean [weights|runs|logs|leftovers ...] [--dry-run] [--yes] [--older-than N{m,h,d}]
+                            show what dock keeps on disk (unpinned model weights, finished flow runs and queue
+                            jobs, logs, images and data of removed plugins) with sizes, then delete it once you
+                            agree (--yes: without asking; --older-than: only runs, jobs and logs older than that)
   server list               list the plugin servers dock started (id, port, pid, uptime, health)
   server stop <id>          stop a server dock started
   flow run [--yes] [--keep] <file|template> [name=value...]
@@ -155,6 +159,8 @@ built-in:
                             list running plugins with idle time, then machine, servers, hosted apps, queue,
                             flow runs, paired machines and sent jobs (--local: no network)
   doctor [plugin-id...]     check the setup read-only (runtime, config, disk, plugins, planner)
+  clean [weights|runs|logs|leftovers ...] [--dry-run] [--yes] [--older-than N{m,h,d}]
+                            show what dock keeps on disk with sizes; deletes only with --yes in the shell
   exit, quit                leave the shell (or press Ctrl-D)
   plugin list               list installed plugins
   plugin info <id|path>     show a plugin's manifest details
@@ -166,7 +172,7 @@ built-in:
                             update installed plugins from the catalog
 
 slash commands (the same as the built-ins, after a "/"):
-  /help /status /doctor /version /plugin /search /exit /quit    as above
+  /help /status /doctor /clean /version /plugin /search /exit /quit    as above
   /clear                    clear the screen
   /bg <command> [args...]   run a command in the background (at most 4)
   /servers                  list the plugin servers dock started
@@ -225,6 +231,7 @@ def search_line(m: catalog.Match) -> str:
 
 def install_from(store: Store, folder: Path, server_granted: bool = False) -> int:
     m = store.install(folder, server_granted)
+    hubpins.refresh(store)  # other dock homes' `clean` must keep what this plugin pins; never raises
     print(f"installed {m.id} {m.version}")
     if m.commands:
         print(f"  commands:    {', '.join(c.name for c in m.commands)}")
@@ -356,6 +363,7 @@ def cmd_plugin_update(store: Store, args: list[str], stop: Callable[[str], objec
                 print(f"dock: {c.plugin_id}: {e}", file=sys.stderr)
                 failed = True
                 continue
+            hubpins.refresh(store)
             print(f"updated {c.plugin_id} {old} → {m.version}")
             changed = True
         elif c.status == "current":
@@ -405,6 +413,7 @@ def cmd_plugin(store: Store, args: list[str]) -> int:
         return cmd_plugin_install(store, args[1:])
     if sub == "remove" and len(args) == 2:
         store.remove(args[1])
+        hubpins.refresh(store)  # its revisions stay in `seen`: clean may delete them once no home pins them
         print(f"removed {args[1]}")
         return 0
     if sub == "build" and len(args) == 2:
@@ -453,10 +462,10 @@ def main(argv: list[str] | None = None) -> int:
                 if new is not None and old is not None:
                     raise ManifestError(f"{flag} given more than once")
             flag_in, flag_out, argv = got_in or flag_in, got_out or flag_out, rest
-        if argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version", "doctor"):
+        if argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version", "doctor", "clean"):
             dirs = None  # these need no folders (doctor reports a bad [paths] itself), so it must not block them
-            if argv[0] == "doctor" and (flag_in or flag_out):
-                print("dock: doctor ignores --in/--out", file=sys.stderr)
+            if argv[0] in ("doctor", "clean") and (flag_in or flag_out):
+                print(f"dock: {argv[0]} ignores --in/--out", file=sys.stderr)
         else:
             dirs = paths.resolve(store, flag_in, flag_out)
     except ManifestError as e:
@@ -521,6 +530,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import doctor
 
             return doctor.cmd_doctor(store, argv[1:])
+        if argv[0] == "clean":
+            from src.commands import clean
+
+            return clean.cmd_clean(store, argv[1:])
 
         manifest, command = store.resolve(argv[0])
         parse_for(manifest, command, argv[1:])  # a bad invocation must start no process

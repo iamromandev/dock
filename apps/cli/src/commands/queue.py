@@ -37,7 +37,7 @@ usage: dock queue add [--retries N] <command> [args...]
 
 # Every name main() handles before the plugin lookup (a test checks main.py against it): these cannot be queued.
 BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "search", "shell", "serve",
-            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status", "doctor")
+            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status", "doctor", "clean")
 KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch
@@ -520,8 +520,8 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
         if job is None:
             return False
         reason = _recheck(store, job) if job.kind == "flow" else None
-        if reason is not None:
-            _finish(q, job.id, status="failed", exit=1, error=reason[:200])
+        if reason is not None:  # final: no retry (retries = attempt says so to `dock clean`)
+            _finish(q, job.id, status="failed", exit=1, error=reason[:200], retries=job.attempt)
             _err(f"dock: queue: job {job.id}: {reason}")
             ends.job(job, "failed", 1, reason, logged=False)
             return True
@@ -529,7 +529,7 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
             job, step, note = _plan_run(q, store, job)
         except _NotStarted as e:
             error = uimsg.sanitize(str(e))[:200]
-            _finish(q, job.id, status="failed", exit=1, error=error)
+            _finish(q, job.id, status="failed", exit=1, error=error, retries=job.attempt)
             _err(f"dock: queue: job {job.id}: {error}")
             ends.job(job, "failed", 1, error, logged=False)
             return True
@@ -541,6 +541,9 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
         else:
             _finish(q, job.id, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
             retry, why = _queue_retry(q, store, job)
+            if retry is None and job.attempt < job.retries:  # no retry was queued: the failure is final
+                with _held():
+                    q.update(job.id, only_if="failed", retries=job.attempt)
             ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True, retry=retry)
             if why:
                 echo.write(f"starting over: {uimsg.sanitize(why)}\n")
@@ -553,7 +556,7 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
             raise
         oserror = isinstance(e, OSError)
         error = uimsg.sanitize(e.strerror if oserror and e.strerror else f"{type(e).__name__}: {e}")[:200]
-        _finish(q, job.id, status="failed", exit=127 if oserror else None, error=error)
+        _finish(q, job.id, status="failed", exit=127 if oserror else None, error=error, retries=job.attempt)
         _err(f"dock: queue: job {job.id}: {error}")
         ends.job(job, "failed", 127 if oserror else None, error, logged=logged)
     return True

@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hostkit import uimsg, weights
+from hostkit import hubpins, uimsg, weights
 from hostkit.manifest import LockEntry, WeightsSpec
 from hostkit.mesh import identity as ident
 from hostkit.mesh import tlsctx, wire
@@ -201,6 +201,7 @@ def pull(
     spec = manifest.weights
     if spec is None:
         raise MeshError(f"{manifest.id} declares no weights")
+    hubpins.refresh(store, hub)  # what dock fetches is recorded as pinned by this home (never raises)
     result = Result(manifest.id)
     need = set(weights.missing(spec, hub))
     if not need:

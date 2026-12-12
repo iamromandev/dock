@@ -23,6 +23,8 @@ from hostkit import API_VERSION
 from hostkit.manifest import Manifest, ManifestError
 
 LABEL = "dev.dock.owner"  # value: <hostname>:<pid> of the dock process that owns the container
+# on a plugin image, value: the resolved dock home that built it (see dock clean)
+HOME_LABEL = "dev.dock.home"
 ENV_ALLOW = ("LANG", "TZ")  # the only host variables a container sees (never PATH: the image has its own)
 REMOVE_TIMEOUT = 10
 SWEEP_TIMEOUT = 5  # all of the startup sweep, so a stuck runtime cannot hold up every dock command
@@ -99,6 +101,14 @@ class Launch:
 
 def image_tag(m: Manifest) -> str:
     return f"dock/{m.id}:{m.version}"
+
+
+def build_argv(runtime: str, store, m: Manifest) -> list[str]:
+    """`<runtime> build` for the plugin's image, labelled with the dock home that builds it: images are shared by
+    every dock home on the machine, and `dock clean` only removes the ones its own home built."""
+    home = f"{HOME_LABEL}={Path(store.home).resolve()}"
+    dockerfile = str(m.root / m.container.dockerfile)
+    return [runtime, "build", "-t", image_tag(m), "--label", home, "-f", dockerfile, str(m.root)]
 
 
 def container_name(m: Manifest) -> str:
@@ -264,7 +274,7 @@ def ensure_image(cfg: Config, store, m: Manifest, force: bool = False) -> None:
         log.flush()
         try:
             code = subprocess.run(
-                [cfg.runtime, "build", "-t", tag, "-f", str(m.root / m.container.dockerfile), str(m.root)],
+                build_argv(cfg.runtime, store, m),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 check=False,

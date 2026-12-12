@@ -1,5 +1,16 @@
 """Guards for every CLI test: no real desktop notification is posted, and `dock status` reads no live machine state
-(free memory, Docker, peers) unless a test passes its own lookups."""
+(free memory, Docker, peers) unless a test passes its own lookups. No test writes under the real
+~/.cache/huggingface: DOCK_HF_HUB points dock's hub at a temp folder for this process and every dock subprocess it
+starts (set before hostkit is imported; HOME is left alone, Docker on macOS reads ~/.docker)."""
+
+import atexit
+import os
+import shutil
+import tempfile
+
+_HF_TMP = tempfile.mkdtemp(prefix="dock-test-hf-")
+os.environ["DOCK_HF_HUB"] = os.path.join(_HF_TMP, "hub")
+atexit.register(shutil.rmtree, _HF_TMP, True)
 
 import pytest
 from hostkit import notify
@@ -19,6 +30,17 @@ def notified(monkeypatch):
 
     monkeypatch.setattr(notify, "desktop", record)
     return seen
+
+
+@pytest.fixture(autouse=True)
+def scratch_hub(monkeypatch, tmp_path):
+    """The Hugging Face cache dock records pins beside (and `dock clean` cleans) is a temp folder: no test touches the
+    real ~/.cache/huggingface."""
+    from hostkit import weights
+
+    hub = tmp_path / "hf-cache" / "hub"
+    monkeypatch.setattr(weights, "HUB", hub)
+    return hub
 
 
 class _NoApps:

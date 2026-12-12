@@ -23,6 +23,16 @@ from hostkit.flowruns import RunError, Runs, check_name
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 KILL_AFTER = 5.0  # seconds a left-over child gets after SIGTERM before SIGKILL
 MAX_RETRIES = 5
+RETRY_GRACE = 600.0  # seconds after a failure with retries left during which its retry is still expected
+
+
+class UnreadableJob(Exception):
+    """A job file a strict read could not load (damaged, or written by a newer dock)."""
+
+    def __init__(self, path: Path, error: Exception):
+        super().__init__(f"{path.name}: {error}")
+        self.path = path
+        self.error = error
 
 
 class LockHeld(Exception):
@@ -360,25 +370,112 @@ class Queue:
             )
             return new, why
 
-    def clear(self) -> int:
+    def _ended(self, job: Job) -> float:
+        """When a finished job ended: its `ended`, else its file's last change."""
+        if job.ended is not None:
+            return job.ended
+        try:
+            return self._path(job.id).stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def _runner_active(self) -> bool:
+        """Whether a runner holds runner.lock now (probed without waiting; never creates the file)."""
+        try:
+            fd = os.open(self.root / "runner.lock", os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True  # cannot tell: as if one ran
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return True
+        finally:
+            os.close(fd)  # releases a lock the probe took
+        return False
+
+    def _cleanable(self, everything: list[Job], before: float | None) -> list[Job]:
+        pending: set[int] = set()  # chains (by first job) with an attempt queued, running or still to be made
+        latest: dict[int, Job] = {}
+        for j in everything:
+            chain = j.retry_of or j.id
+            if j.status in ("queued", "running"):
+                pending.add(chain)
+            if chain not in latest or j.attempt >= latest[chain].attempt:
+                latest[chain] = j
+        runner = None
+        for chain, j in latest.items():
+            if j.status == "failed" and j.attempt < j.retries:
+                # its automatic retry is not made yet: the runner makes it right after the failure. A failure older
+                # than RETRY_GRACE with no runner holding the queue was final (a crash, or a dock from before
+                # final failures set retries = attempt): it is not waited for
+                if runner is None:
+                    runner = self._runner_active()
+                if runner or time.time() - self._ended(j) < RETRY_GRACE:
+                    pending.add(chain)
+        return [
+            j
+            for j in everything
+            if j.status in ("done", "failed", "cancelled")
+            and (j.retry_of or j.id) not in pending
+            and (before is None or self._ended(j) < before)
+        ]
+
+    def cleanable(self, before: float | None = None, jobs: list[Job] | None = None) -> list[Job]:
+        """The finished jobs `dock clean` may delete: done, failed or cancelled, not in a retry chain with an attempt
+        still to come, and (with `before`) ended before that time (`ended`, else the job file's last change). `jobs`:
+        a list already read (e.g. strictly), else `jobs()`."""
+        return self._cleanable(self.jobs() if jobs is None else jobs, before)
+
+    def _delete(self, everything: list[Job], gone: list[Job]) -> tuple[set[int], set[str]]:
+        """Delete these jobs' files (lock held by the caller) and then, outside it, the runs no remaining job refers
+        to; (ids deleted, runs that could not be discarded)."""
+        for j in gone:
+            self._path(j.id).unlink(missing_ok=True)
+            self.log_path(j.id).unlink(missing_ok=True)
+            self.snapshot_path(j.id).unlink(missing_ok=True)
+        kept = {j.run for j in everything if j not in gone}
+        return {j.id for j in gone}, {j.run for j in gone if j.run is not None and j.run not in kept}
+
+    def _discard(self, runs: set[str]) -> set[str]:
+        """Discard runs outside the queue lock (a deep work folder can take seconds); those that are held or cannot
+        be removed."""
+        store = Runs(self.root.parent)
+        return {name for name in sorted(runs) if not store.discard(name)}
+
+    def remove_finished(self, only: set[int], before: float | None = None) -> tuple[set[int], set[str]]:
+        """dock clean: delete, in one locked step, the jobs of `only` that `cleanable(before)` still gives, read
+        strictly (UnreadableJob: nothing is deleted); (ids deleted, runs of theirs that were busy and kept)."""
+        with self._changing():
+            everything = self.jobs(strict=True)
+            gone = [j for j in self._cleanable(everything, before) if j.id in only]
+            ids, runs = self._delete(everything, gone)
+        return ids, self._discard(runs)
+
+    def clear(self, before: float | None = None, only: set[int] | None = None) -> int:
         """Delete done, failed and cancelled jobs, their logs and snapshots, and the flow runs they kept that no
-        remaining job refers to (a queued retry may resume one); how many jobs."""
+        remaining job refers to (a queued retry may resume one); how many jobs. With `before` or `only` (dock clean)
+        just the jobs `cleanable(before)` gives, of those only the ids in `only`; without them every finished job."""
+        if before is not None or only is not None:
+            with self._changing():
+                everything = self.jobs(strict=True)
+                gone = [j for j in self._cleanable(everything, before) if only is None or j.id in only]
+                ids, runs = self._delete(everything, gone)
+            self._discard(runs)
+            return len(ids)
         with self._changing():
             everything = self.jobs()
             gone = [j for j in everything if j.status in ("done", "failed", "cancelled")]
-            for j in gone:
-                self._path(j.id).unlink(missing_ok=True)
-                self.log_path(j.id).unlink(missing_ok=True)
-                self.snapshot_path(j.id).unlink(missing_ok=True)
-            kept = {j.run for j in everything if j not in gone}
-            runs = {j.run for j in gone if j.run is not None and j.run not in kept}
-        if runs:  # outside the lock: a deep work folder can take seconds to delete
-            store = Runs(self.root.parent)
-            for name in sorted(runs):
-                store.discard(name)
-        return len(gone)
+            ids, runs = self._delete(everything, gone)
+        self._discard(runs)
+        return len(ids)
 
-    def jobs(self) -> list[Job]:
+    def jobs(self, strict: bool = False) -> list[Job]:
+        """Every job; a file that cannot be read is warned about and skipped, or with `strict` raises
+        UnreadableJob (dock clean must not take an unknown job for none)."""
         out = []
         for p in sorted(self.jobs_dir.glob("*.json")):
             if _job_id(p) is None:
@@ -386,6 +483,8 @@ class Queue:
             try:
                 out.append(_load(p))
             except (OSError, ValueError, TypeError) as e:
+                if strict:
+                    raise UnreadableJob(p, e) from e
                 _warn(p, e)
         return out
 
