@@ -15,8 +15,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -33,6 +31,7 @@ from hostkit.mesh.wire import MeshError
 
 from src.config import paths
 from src.util.meshfiles import read_peers
+from src.util.proc import run_bounded
 from src.util.threads import spawn as _spawn_thread
 
 DAEMON_SECONDS = 5.0
@@ -133,30 +132,7 @@ def _guard(group: str, subject: str, fn: Callable[[], list[Check]]) -> list[Chec
 
 
 # probes -----------------------------------------------------------------------------------------------------------
-def _run(argv: list[str], timeout: float) -> tuple[int, str]:
-    """(exit code, output); a command that outlives `timeout` is killed with its whole process group (TimeoutError)."""
-    with subprocess.Popen(
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-    ) as proc:
-        try:
-            out, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
-            try:
-                proc.communicate(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                pass
-            raise TimeoutError(f"no answer in {timeout:g} s") from None
-        return proc.returncode, out or ""
+_run = run_bounded  # (exit code, output), killed with its process group past the timeout
 
 
 def _http_get(url: str, timeout: float) -> int:

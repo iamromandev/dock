@@ -12,7 +12,7 @@ import os
 import time
 from collections.abc import Callable
 
-from hostkit import API_VERSION, __version__, approve, isolation, server
+from hostkit import API_VERSION, __version__, approve, hubpins, isolation, server
 from hostkit.broker import LLM_ID, LlmBroker
 from hostkit.inputs import parse_for
 from hostkit.manifest import Manifest, ManifestError
@@ -411,6 +411,9 @@ class Session:
         self, manifest: Manifest, command: str, args: list[str], ui: UI, inputs: dict | None = None
     ) -> dict:
         """`inputs` given (a flow step): sent as they are, `args` are not parsed."""
+        # every plugin run records this home's pins (a home installed before records existed gets one now); cheap
+        # when nothing changed, and a failure is only a warning
+        hubpins.refresh(self.store, warn=ui.warn)
         try:
             return self._run(manifest, command, args, ui, inputs)
         finally:

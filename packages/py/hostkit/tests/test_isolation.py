@@ -129,6 +129,23 @@ CONTAINER = 'container = { cmd = "python3", args = ["/plugin/main.py"] }'
 SAMPLE_IMAGE = "dock/dev.dock.sample:1.2.3"
 
 
+class BuildArgv(unittest.TestCase):
+    """The build argv, without a runtime: `dock clean` tells this home's images from another home's by the label."""
+
+    def test_the_build_labels_the_image_with_the_resolved_dock_home(self):
+        # bug: the label is missing, or names the unresolved home, so dock clean keeps or misjudges its own images
+        tmp = temp_dir("dock-iso-argv-")
+        (tmp / "real").mkdir()
+        (tmp / "link").symlink_to(tmp / "real")
+        store = Store(tmp / "link")
+        m = Manifest.load(make_plugin(CONTAINER))
+        argv = isolation.build_argv("/usr/bin/docker", store, m)
+        self.assertEqual(argv[:4], ["/usr/bin/docker", "build", "-t", SAMPLE_IMAGE])
+        i = argv.index("--label")
+        self.assertEqual(argv[i + 1], f"dev.dock.home={(tmp / 'real').resolve()}")
+        self.assertEqual(argv[-3:], ["-f", str(m.root / m.container.dockerfile), str(m.root)])
+
+
 class RecordingRuntimeCase(unittest.TestCase):
     """A throwaway DOCK_HOME whose runtime is a recording wrapper around the real one, so a test reads exactly what
     dock asked it to do. Images of the throwaway plugins (never the shared fixture ones) are removed afterwards."""

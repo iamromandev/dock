@@ -27,9 +27,10 @@ from hostkit.manifest import (
     _weights_table,
 )
 
-HUB = (
-    Path.home() / ".cache/huggingface/hub"
-)  # the cache servers started by dock read (they never get HF_HOME)
+# The cache servers started by dock read (they never get HF_HOME). DOCK_HF_HUB is for tests only, read once at
+# import: it moves dock's view of the hub (and the dock-pins records beside it) to a temp folder, so no test, in
+# process or in a dock subprocess, writes under the real ~/.cache/huggingface. Unset, the path is unchanged.
+HUB = Path(os.environ.get("DOCK_HF_HUB") or Path.home() / ".cache/huggingface/hub")
 CHUNK = 1 << 20
 MAX_SHARED_FILES = (
     12000  # a lock with more entries cannot be offered: its wlist bitmap would not fit one reply
@@ -281,6 +282,20 @@ class Verified:
                 return
             for p in stale:
                 del self.memo[p]
+            self._save()
+
+    def forget(self, paths: Iterable[Path]) -> None:
+        """Forget the entries of these files once they are deleted (a named file still there keeps its entry)."""
+        with self._lock:
+            gone = [
+                key
+                for key in dict.fromkeys(str(Path(p).resolve(strict=False)) for p in paths)
+                if key in self.memo and not os.path.lexists(key)
+            ]
+            if not gone:
+                return
+            for key in gone:
+                del self.memo[key]
             self._save()
 
     def _save(self) -> None:

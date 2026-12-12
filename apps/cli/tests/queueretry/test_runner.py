@@ -64,10 +64,12 @@ def test_a_chain_that_always_fails_makes_exactly_n_plus_one_attempts_and_one_fai
         "oserror",
         "not started",
         "recheck failed",
+        "retry not saved",
     ],
 )
 def test_a_job_that_did_not_run_to_a_non_zero_exit_is_never_retried(store, monkeypatch, how):
-    # bug: a retries setting makes Ctrl-C, a missing folder, a refused flow or retries 0 spawn a retry
+    # bug: a retries setting makes Ctrl-C, a missing folder, a refused flow or retries 0 spawn a retry; or a failure
+    # that queues no retry is not marked final, so `dock clean` waits for a retry that never comes
     q = Queue(store.home)
     kind = {} if not how.startswith(("not", "recheck")) else {"kind": "flow", "grants": [], "snapshot": "x"}
     q.add(
@@ -88,10 +90,15 @@ def test_a_job_that_did_not_run_to_a_non_zero_exit_is_never_retried(store, monke
 
     if how == "not started":
         monkeypatch.setattr(cli_queue, "_plan_run", plan)
+    if how == "retry not saved":
+        monkeypatch.setattr(
+            Queue, "retry", lambda self, *a, **kw: (_ for _ in ()).throw(OSError("disk full"))
+        )
     sleeps = Sleeps()
     code, _, _ = call(store, ["run"], runner=runner, sleep=sleeps)
     assert code == (130 if how == "ctrl-c" else 0)
     assert len(q.jobs()) == 1 and sleeps.waits == []
+    assert [j.id for j in q.cleanable()] == [1]
 
 
 def test_a_retry_runs_before_older_queued_jobs(store):

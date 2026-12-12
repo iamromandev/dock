@@ -267,6 +267,52 @@ endpoint is shown as `scheme://host:port` only, never with a password, path or q
 2 on a usage error. In `dock shell`, use `/doctor`; it cannot be
 queued.
 
+## Cleaning up
+
+`dock clean [weights|runs|logs|leftovers ...] [--dry-run] [--yes|-y] [--older-than N{m,h,d}]` lists what dock keeps
+on disk, by kind and size (decimal units), asks `Delete these (…)? [y/N]`, and then deletes item by item with what was
+freed per kind and in total. Without a kind it covers every kind.
+
+- `weights`: revisions in the Hugging Face cache (`~/.cache/huggingface/hub`) that a dock home once pinned and no
+  dock home pins now, and the blobs only those revisions link to. The cache is shared by every dock home on the
+  machine (and by other tools), so each dock home keeps a record of what its plugins pin now and have ever pinned in
+  `~/.cache/huggingface/dock-pins/` (outside the hub, so Hugging Face's own tools ignore it). Dock writes it whenever
+  it runs a plugin, when it fetches weights for one, after a plugin is installed, updated or removed, and when
+  `dock clean` starts. A dock home with no record yet (plugins installed before records existed and not run since)
+  is not protected until it runs a plugin.
+  Revisions no record names, such as downloads from before dock kept records or by other tools, are kept and counted
+  in one line; they become cleanable once dock fetches them again. Repos no record names are never touched (listed
+  as kept, with their size), nor are blobs no snapshot links to, `.no_exist/`, `.locks/`, or a repo whose folder,
+  `snapshots/`, `blobs/` or `refs/` (or a kept revision's snapshot) is a link. A record of a dock home whose folder
+  is missing still protects its pins (the line names the record file to delete if that home is really gone); a
+  damaged record, or a home whose folder cannot be looked at, skips weights. Links are removed as links and never
+  followed. Weights are skipped while a plugin server of any recorded dock home runs, while a mesh gateway of one
+  runs with weights shared, when a `servers.json`, `mesh/serve.json` or `mesh/share.json` cannot be read, or when a
+  plugin's weights lock cannot be read; this is checked again after you
+  answer, and a change then only ever removes items. Deleted files also leave `mesh/weights-verified.json`.
+- `leftovers`: container images this dock home built (`dock/<id>:<version>`, `localhost/dock/…` with podman,
+  labelled `dev.dock.home=<home>`) for
+  plugins that are no longer installed or for versions no longer installed, removed with `image rm` (never `-f`: an
+  image a container uses stays and is reported as failed), and folders under `<home>/data/` of plugins that are no
+  longer installed. Images are shared by every dock home on the machine, so images another dock home built, or that
+  another recorded dock home has installed, are kept and only counted (an unreadable index of one skips images); so are images built before dock labelled them: rebuild one with `dock plugin build <id>`, or
+  remove old ones yourself with docker. When the container runtime is missing or does not answer, images are skipped
+  and the data folders are still cleaned.
+
+- `runs`: finished queue jobs (done, failed or cancelled, with their log and flow snapshot, as `dock queue clear`
+  removes them) and kept flow runs (as `dock flow rm` removes them). Never a running flow run, a queued or running
+  job, a failed job whose automatic retry is still to come, or a run a remaining job refers to. Your in/out folders
+  and fetched job outputs are never touched.
+- `logs`: files in `<home>/logs/`, except `mesh-gateway.log*` and the logs of plugin servers that are running (a
+  `servers.json` that cannot be read skips logs). Links are removed as links.
+
+`--older-than N{m,h,d}` (1 to 4 digits; minutes, hours or days) keeps runs, jobs and logs that ended or changed more
+recently; it does not apply to weights or leftovers, and naming only those with it is a usage error.
+
+`--dry-run` only lists. Answering anything but `y` deletes nothing and exits 0. With no terminal to ask on, it lists
+and exits 1 unless `--yes` is given. It exits 1 when anything failed or a kind was skipped, 2 on a usage error. In
+`dock shell`, `clean` and `/clean` never ask: they list, and delete only with `--yes`. It cannot be queued.
+
 ## Running jobs on another machine
 
 If you have paired another machine (`dock mesh pair` / `dock mesh join`), you can send it a long command and carry on:
