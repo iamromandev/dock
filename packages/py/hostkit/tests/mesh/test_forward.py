@@ -6,6 +6,7 @@ import asyncio
 import os
 import socket
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -199,6 +200,9 @@ def test_the_first_use_of_a_peer_by_a_plugin_needs_consent_which_is_kept(lan, in
     assert len(asked) == 1
 
 
+@pytest.mark.skipif(
+    sys.platform == "linux", reason="plain Docker on Linux has no host.docker.internal (see the README's DOCK_LLM_URL)"
+)
 def test_a_container_reaches_the_forwarder_through_host_docker_internal(lan):
     # bug: the forwarder is unreachable from a container (wrong bind), so every routed plugin fails
     rt = dockenv.runtime()

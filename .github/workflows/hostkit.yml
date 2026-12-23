@@ -1,0 +1,36 @@
+# Lints, type-checks and tests the host core (packages/py/hostkit/) on every push and pull request to dev and main. The
+# steps call uv directly, the same commands as packages/py/hostkit/moon.yml's check-ci and test.
+name: hostkit
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  hostkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/py/hostkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv installs Python 3.15.2 from packages/py/hostkit/.python-version. Same uv as .prototools.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.10"
+          enable-cache: false
+      # --locked fails the job when uv.lock is out of date with pyproject.toml.
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ty check .
+      # Some tests build and start real containers; the hosted-app ones are skipped unless this image is present.
+      - run: docker pull --quiet python:3.15.2-slim
+      - run: uv run pytest

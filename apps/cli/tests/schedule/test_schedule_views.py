@@ -34,6 +34,7 @@ MORNING = Timing("daily", minute=450)
 
 def status_lines(store, **kw):
     kw.setdefault("clock", lambda: NOW)
+    kw.setdefault("platform", "darwin")  # elsewhere the header adds that schedules need macOS
     return section(snap(store, **kw), "schedule")
 
 
