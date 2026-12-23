@@ -11,7 +11,6 @@ import fcntl
 import json
 import os
 import signal
-import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from pathlib import Path
 
 from hostkit import pidstart
 from hostkit.flowruns import RunError, Runs, check_name
+from hostkit.notice import default_notice
 
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 KILL_AFTER = 5.0  # seconds a left-over child gets after SIGTERM before SIGKILL
@@ -151,7 +151,7 @@ def _run_fields_ok(job: Job) -> bool:
 
 
 def _warn(path: Path, e: Exception) -> None:
-    print(f"dock: queue: skipping unreadable job file {path.name}: {type(e).__name__}", file=sys.stderr)
+    default_notice(f"dock: queue: skipping unreadable job file {path.name}: {type(e).__name__}")
 
 
 class Queue:

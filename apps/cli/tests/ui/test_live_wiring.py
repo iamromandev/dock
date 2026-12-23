@@ -156,6 +156,7 @@ class ShellStart(unittest.TestCase):
         term = DrawTerm()
         sh.dock.term = term
         sh.dock.state = "running echo"
+        sh.dock._cwd = lambda: "/w"  # a long folder would push the state off the line
         ui = sh.session.ui_factory("p")
         ui.term, ui._region = term, shell_live.LiveRegion(term.write, lambda: term.size()[0])
         ui.out_is_tty = True

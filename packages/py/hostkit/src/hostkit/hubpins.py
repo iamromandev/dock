@@ -16,11 +16,12 @@ import json
 import os
 import secrets
 import stat
-import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from hostkit.notice import default_notice
 
 DIR = "dock-pins"
 MAX_RECORD = 4 << 20  # bytes read from one record
@@ -212,10 +213,6 @@ def forget_seen(hub: Path, home: Path | str, removed: dict[str, set[str]]) -> No
             _save(hub, Record(old.home, old.pinned, seen))
 
 
-def _warn(text: str) -> None:
-    print(text, file=sys.stderr)
-
-
 def refresh(store, hub: Path | None = None, warn: Callable[[str], None] | None = None) -> Record | None:
     """Rewrite this home's record from its installed plugins' weights locks. Never raises: a failure is a warning.
     A plugin that cannot be read keeps the revisions the record pinned before (its pins are unknown, not gone)."""
@@ -239,5 +236,5 @@ def refresh(store, hub: Path | None = None, warn: Callable[[str], None] | None =
                     pinned.setdefault(repo, set()).update(revs)
             return _write(hub, store.home, pinned)
     except Exception as e:
-        (warn or _warn)(uimsg.sanitize(f"dock: could not record the pinned model weights: {e}"))
+        (warn or default_notice)(uimsg.sanitize(f"dock: could not record the pinned model weights: {e}"))
         return None

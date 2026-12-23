@@ -26,6 +26,7 @@ from hostkit.manifest import (
     _parse_lock,
     _weights_table,
 )
+from hostkit.notice import default_notice
 
 # The cache servers started by dock read (they never get HF_HOME). DOCK_HF_HUB is for tests only, read once at
 # import: it moves dock's view of the hub (and the dock-pins records beside it) to a temp folder, so no test, in
@@ -417,17 +418,14 @@ def write_lock(plugin_dir: Path, fetch_tree: Callable[[str, str], list[dict]] = 
             entries.append(entry)
             matched += 1
         if not matched:
-            print(
-                f"warning: no files in {h.repo}@{h.revision} match include {list(h.include)}", file=sys.stderr
-            )
+            default_notice(f"warning: no files in {h.repo}@{h.revision} match include {list(h.include)}")
     for f in spec.files:
         entries.append({"kind": "file", "root": f.root, "path": f.path, "size": f.size, "sha256": f.sha256})
     entries.sort(key=lambda e: (e["kind"], e.get("repo") or e["root"], e["path"]))
     if len(entries) > MAX_SHARED_FILES:
-        print(
+        default_notice(
             f"warning: {len(entries)} entries: more than {MAX_SHARED_FILES}, so peers cannot offer this lock "
-            "(narrow `include`)",
-            file=sys.stderr,
+            "(narrow `include`)"
         )
     text = json.dumps({"version": 1, "entries": entries}, indent=1) + "\n"
     _parse_lock(f"{path}: [weights] {LOCK_NAME}", text.encode(), spec)  # the same checks dock runs on load
@@ -444,12 +442,12 @@ def write_lock(plugin_dir: Path, fetch_tree: Callable[[str, str], list[dict]] = 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[0] != "lock":
-        print("usage: python -m hostkit.weights lock <plugin dir>", file=sys.stderr)
+        default_notice("usage: python -m hostkit.weights lock <plugin dir>")
         return 2
     try:
-        print(write_lock(Path(argv[1])))
+        default_notice(str(write_lock(Path(argv[1]))))
     except (ManifestError, WeightError, OSError, ValueError) as e:
-        print(f"error: {e}", file=sys.stderr)
+        default_notice(f"error: {e}")
         return 1
     return 0
 

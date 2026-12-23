@@ -31,7 +31,7 @@ class HistoryFile(unittest.TestCase):
     def session(self, lines):
         """One shell session: load the file, type `lines`, save; the history the next session loads."""
         rl = shell_mod._setup_readline(self.store)
-        sh = shell_mod.Shell(self.store, None, readline=rl)
+        sh = shell_mod.Shell(self.store, mock.Mock(), readline=rl)
         sh.dock = object()  # the inline editor: lines may hold newlines
         for line in lines:
             sh._remember(line)
@@ -49,7 +49,7 @@ class HistoryFile(unittest.TestCase):
             self.store.history_path.unlink()
             line = "plugin build C:\\new\\dir"
             rl = shell_mod._setup_readline(self.store)
-            sh = shell_mod.Shell(self.store, None, readline=rl)  # the plain shell: no dock
+            sh = shell_mod.Shell(self.store, mock.Mock(), readline=rl)  # the plain shell: no dock
             sh._remember(line)
             sh._remember("#dock-ml:x\\ny")  # a line that looks like a multi-line entry
             sh._save_history()

@@ -181,7 +181,9 @@ def test_the_first_word_a_job_keeps_is_one_dock_resolves_to_the_plugin_that_was_
         tmp_path / "jobs", installed=lambda: {m: e["version"] for m, e in store.index().items()}
     )
     n = js.create(OWNER, request())
-    manifest, command = store.resolve(js.get(n, OWNER)["args"][0])
+    job = js.get(n, OWNER)
+    assert job is not None
+    manifest, command = store.resolve(job["args"][0])
     assert (manifest.id, command) == (PLUGIN, COMMAND)
 
 

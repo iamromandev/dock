@@ -51,10 +51,11 @@ class FakeStore:
 def make_store(home=None):
     dm = Command("dm", "", [InputSpec("url", "string", True), InputSpec("dir", "string")])
     unzip = Command("unzip", "", [InputSpec("file", "string", True), InputSpec("count", "int")])
+    pack = Command("pack", "", [InputSpec("name", "string", True), InputSpec("files", "list", True)])
     free = Command("free")  # inputs undeclared
     return FakeStore(
         manifest("dev.dock.dm", [dm, free], ["network"], ["TOKEN"]),
-        manifest("dev.dock.unzip", [unzip]),
+        manifest("dev.dock.unzip", [unzip, pack]),
         home=home,
     )
 

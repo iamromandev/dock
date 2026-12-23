@@ -374,7 +374,8 @@ def test_a_job_does_not_run_when_a_plugin_it_needs_changed_or_went_since_it_was_
         wait_for(lambda: status(js, n) == "failed")
     finally:
         r.stop()
-    assert js.get(n, OWNER)["error"] == error and spawn.calls == []
+    job = js.get(n, OWNER)
+    assert job is not None and job["error"] == error and spawn.calls == []
 
 
 def test_a_job_log_is_capped_and_the_job_still_finishes(jobstore, tmp_path, monkeypatch):
