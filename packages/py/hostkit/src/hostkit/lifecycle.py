@@ -16,7 +16,7 @@ from hostkit import API_VERSION, __version__, approve, hubpins, isolation, serve
 from hostkit.broker import LLM_ID, LlmBroker
 from hostkit.inputs import parse_for
 from hostkit.manifest import Manifest, ManifestError
-from hostkit.mesh import forward, pull
+from hostkit.mesh import forward, localonly, pull
 from hostkit.mesh.peers import Peer, Peers
 from hostkit.mesh.routes import Routes, routed, server_name
 from hostkit.mesh.wire import MeshError
@@ -67,6 +67,7 @@ class Session:
     def start(self, manifest: Manifest, ui: UI, *, work_dir=SESSION_WORK_DIR) -> PluginProcess:
         """`work_dir` overrides the session's work folder for this plugin (None: no work folder, as for dev.dock.llm)."""
         # may build an image; raises before anything starts
+        self._refuse_peer_job(manifest)  # here too: llm.chat starts dev.dock.llm without a _run of its own
         work_dir = self.work_dir if work_dir is SESSION_WORK_DIR else work_dir
         extra_env = None
         if (
@@ -115,6 +116,36 @@ class Session:
         finally:
             self.hub.waiting = was_waiting
         return proc
+
+    # local_only servers -------------------------------------------------------------
+    def _refuse_peer_job(self, manifest: Manifest) -> None:
+        """MeshError when this process runs a paired machine's job and the plugin's server is `local_only`."""
+        if localonly.in_peer_job() and localonly.is_local_only(manifest):
+            raise MeshError(localonly.not_for_peers(manifest.id))
+
+    def _check_used(self, manifest: Manifest, plugin_id: str, dep: Manifest) -> None:
+        """MeshError when `manifest` may not use the server of `dep` because it is `local_only`: for a paired machine's
+        job, or with a route, which would send what is meant for this machine to a peer."""
+        if not localonly.is_local_only(dep):
+            return
+        if localonly.in_peer_job():
+            raise MeshError(localonly.not_for_peers(plugin_id, used_by=manifest.id))
+        short = server_name(plugin_id)
+        if short is not None and routed(self.store, short) is not None:
+            raise MeshError(
+                f"{localonly.stays_here(short)}, but it is routed to a paired machine; "
+                f"to remove the route: dock mesh use {short} --local"
+            )
+
+    def _check_local_only(self, manifest: Manifest) -> None:
+        """The two checks above for everything a run needs, before any of it starts."""
+        self._refuse_peer_job(manifest)
+        for pid in manifest.uses_servers:
+            try:
+                dep = self.store.get(pid)
+            except ManifestError:  # said, and the run stopped, when its turn comes
+                continue
+            self._check_used(manifest, pid, dep)
 
     # mesh routes -------------------------------------------------------------------
     def _forward(self, plugin_id: str | None, name: str, port: int) -> None:
@@ -441,6 +472,7 @@ class Session:
                 self.started_servers.add(server.identity(record))
 
             try:  # on every invoke (a server may have died since): the granted servers it calls, then its own
+                self._check_local_only(manifest)
                 self._prune_forwards()
                 self._consent_llm(manifest)
                 for pid in manifest.uses_servers:
@@ -456,6 +488,7 @@ class Session:
                     if dep.server is None:
                         ui.warn(f"{shown} has no server")
                         return {"exit_code": 1}
+                    self._check_used(manifest, pid, dep)  # again: it may have been reinstalled since
                     short = server_name(pid)  # the name a server is shared and routed by
                     if short is not None and routed(self.store, short) is not None:
                         self._forward(manifest.id, short, dep.server.port)  # not started or granted here
@@ -495,7 +528,7 @@ class Session:
             if proc is None:
                 try:
                     proc = self.start(manifest, ui)
-                except MeshError as e:  # dev.dock.llm itself, with a route that cannot be used
+                except MeshError as e:  # dev.dock.llm itself, with a route that cannot be used, or a refused job
                     ui.warn(str(e))
                     return {"exit_code": 1}
                 self.commands[manifest.id] = proc

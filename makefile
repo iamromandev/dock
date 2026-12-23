@@ -33,6 +33,7 @@ UV := uv
 	thumbnail-install thumbnail-check thumbnail-check-ci thumbnail-test thumbnail-clean \
 	clip-install clip-check clip-check-ci clip-test clip-test-docker clip-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
+	mac-install mac-check mac-check-ci mac-test mac-clean mac-server \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
 ## repo setup
@@ -42,7 +43,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -481,6 +482,25 @@ llm-test: # Run the llm plugin's tests (the test driver answers llm.chat; no Doc
 
 llm-clean: # Remove the llm plugin's Python caches
 	$(MOON) run llm:clean
+
+## mac - delegates to plugins/mac/moon.yml
+mac-install: # Install the mac plugin's dev tools
+	$(MOON) run mac:install
+
+mac-check: # Lint + typecheck the mac plugin (fixes what ruff can)
+	$(MOON) run mac:check
+
+mac-check-ci: # Lint + typecheck the mac plugin without fixing anything. For CI.
+	$(MOON) run mac:check-ci
+
+mac-test: # Run the mac plugin's tests (the real helper on a temporary home with a fake Trash; no Docker needed)
+	$(MOON) run mac:test
+
+mac-clean: # Remove the mac plugin's Python caches (not a cleanup of this Mac: that is `dock mac clean`)
+	$(MOON) run mac:clean
+
+mac-server: # Start the host-side helper the mac plugin calls (macOS 15 or later; Ctrl-C stops it)
+	plugins/mac/server/start.sh --data-dir "$${DOCK_HOME:-$$HOME/.dock}/data/dev.dock.mac"
 
 # help
 help:

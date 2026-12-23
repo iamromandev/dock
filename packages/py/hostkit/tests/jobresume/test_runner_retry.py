@@ -79,7 +79,7 @@ def test_a_retried_flow_job_resumes_its_run_with_the_check_given_what_the_child_
     rec = rig.go(n)
     d = rig.js.dir(n)
     assert rec["status"] == "done"
-    assert rig.spawn.calls == [(["/bin/dock", "flow", "resume", "--yes", run], {})]
+    assert rig.spawn.calls == [(["/bin/dock", "flow", "resume", "--yes", run], {"env_extra": {"DOCK_PEER_JOB": "1"}})]
     assert rig.checks == [(str(d / "flow.toml"), ["a=1"], str(d / "out"), str(d / "out"), run)]
     assert (rec["run"], rec["resume"], rig.gone) == (run, True, [])
 
@@ -156,7 +156,9 @@ def test_a_first_run_gets_a_run_name_for_a_flow_job_only(rig):
         runner.stop()
     by_kind = {("flow" if "flow" in argv else "command"): kw for argv, kw in spawn.calls}
     name = by_kind["flow"]["env_extra"]["DOCK_RUN_NAME"]
-    assert NAME.fullmatch(name) and rig.js._load(flow_job)["run"] == name and by_kind["command"] == {}
+    assert NAME.fullmatch(name) and rig.js._load(flow_job)["run"] == name and (
+        by_kind["command"] == {"env_extra": {"DOCK_PEER_JOB": "1"}}
+    )
     assert rig.checks == []
 
 

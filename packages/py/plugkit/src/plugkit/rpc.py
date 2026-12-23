@@ -29,6 +29,7 @@ replies: dict[str, queue.Queue] = {}  # request id -> where the reader puts the 
 request_ids = iter(range(1, 1 << 62))  # ids of our requests ("x1", ...), apart from the host's own ids
 commands: Mapping[str, Command] = {}
 plugin_name = "plugin"
+data_dir: str | None = None  # the plugin's private folder, from initialize
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Context:
     in_dir: str | None
     work: str | None
     call: Call  # this invoke's: register sockets and processes here so a cancel can stop them
+    data_dir: str | None = None  # the plugin's private folder, kept between runs
 
     def ask(self, method: str, params: dict | None = None) -> dict:
         """A request to the host; waits for its result. {"eof": True} when stdin closes first."""
@@ -112,7 +114,7 @@ def invoke(params: dict) -> dict:
     if any(v is not None and not isinstance(v, str) for v in (in_dir, work)):
         raise Failure("in_dir and work must be strings", -32602)
     try:
-        outputs: Any = command(inputs, Context(os.path.abspath(cwd), in_dir, work, Call()))
+        outputs: Any = command(inputs, Context(os.path.abspath(cwd), in_dir, work, Call(), data_dir))
     except Failure as e:
         if e.code is not None:
             raise
@@ -123,7 +125,7 @@ def invoke(params: dict) -> dict:
 
 def handle(msg: dict) -> bool:
     """Answers one request from the host; True after shutdown."""
-    global pending
+    global pending, data_dir
     method, msg_id, params = msg.get("method"), msg.get("id"), msg.get("params")
     if method is None or msg_id is None:
         return False
@@ -134,6 +136,8 @@ def handle(msg: dict) -> bool:
         if not isinstance(params, dict):
             raise Failure("params must be an object", -32602)
         if method == "initialize":
+            given = params.get("data_dir")
+            data_dir = given if isinstance(given, str) else None
             result = {"name": plugin_name}
         elif method == "invoke":
             result = invoke(params)

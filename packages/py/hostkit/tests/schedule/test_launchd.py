@@ -57,7 +57,7 @@ def test_only_settings_without_secrets_are_saved_and_left_out_dock_names_are_lis
         "DOCK_PASSWORD_FILE": "p",
         "DOCK_PROXY": "http://me:pw@host:3128/x",
     }
-    ignored = {"DOCK_RUN_NAME": "r", "DOCK_PLAIN": "1", "DOCK_SERVER_PORT": "1", "HOME": "/u", "HF_TOKEN": "h"}
+    ignored = {"DOCK_RUN_NAME": "r", "DOCK_PEER_JOB": "1", "DOCK_PLAIN": "1", "DOCK_SERVER_PORT": "1", "HOME": "/u", "HF_TOKEN": "h"}
     saved, left_out = split_env(kept | secret | ignored)
     assert saved == kept
     assert left_out == sorted(secret)

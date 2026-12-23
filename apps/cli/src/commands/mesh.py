@@ -397,6 +397,7 @@ def _forget_routes(store, peer: Peer) -> list[str]:
 def _check_known(store, server: str) -> None:
     known = runner.shareable(store)  # the plugin must be installed here too: dock reads its port from it
     if server not in known:
+        runner.refuse_local_only(store, [server], known)
         raise MeshError(f"'{uimsg.sanitize(server)}' is not an installed plugin with a server "
                         f"(known: {', '.join(sorted(known))}); the plugin has to be installed on both machines")
 

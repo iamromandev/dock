@@ -30,6 +30,7 @@ from hostkit.flowruns import Runs
 from hostkit.inputs import InputSpec, check_values
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity as ident
+from hostkit.mesh import localonly
 from hostkit.mesh.gateway import ENSURE_SECONDS, Gateway
 from hostkit.mesh.jobs import JobRunner, JobStore, LazyJobStore, jobs_root
 from hostkit.mesh.peers import Peers
@@ -61,7 +62,8 @@ def _log_path(store) -> Path:
 
 
 def shareable(store) -> dict[str, tuple[int, str | None]]:
-    """name -> (local port, plugin id or None for llm), for `llm` and every installed plugin with a [server].
+    """name -> (local port, plugin id or None for llm), for `llm` and every installed plugin with a [server] that is
+    not `local_only`.
     The name of a plugin is the last part of its id; MeshError when two plugins (or a plugin and llm) have the same."""
     out: dict[str, tuple[int, str | None]] = {LLM: (LLM_PORT, None)}
     for pid in store.index():
@@ -69,7 +71,7 @@ def shareable(store) -> dict[str, tuple[int, str | None]]:
             m = store.get(pid)
         except ManifestError:
             continue
-        if m.server is not None:
+        if m.server is not None and not m.server.local_only:
             short = server_name(pid)
             if short is None or short in out:
                 short = short or LLM
@@ -81,6 +83,18 @@ def shareable(store) -> dict[str, tuple[int, str | None]]:
     return out
 
 
+def refuse_local_only(store, servers: list[str], known: dict) -> None:
+    """MeshError when one of `servers` that is not in `known` (what `shareable` gives) is a `local_only` plugin."""
+    local = set()
+    for pid in store.index():
+        with contextlib.suppress(ManifestError):
+            if localonly.is_local_only(store.get(pid)):
+                local.add(server_name(pid))
+    bad = [s for s in servers if s not in known and s in local]
+    if bad:
+        raise MeshError(localonly.stays_here(bad[0]))
+
+
 def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
     if not servers:
         share = ShareSettings(store)
@@ -88,6 +102,7 @@ def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
             return {}
         raise MeshError("name at least one server to share")
     known = shareable(store)
+    refuse_local_only(store, servers, known)
     bad = [s for s in servers if s not in known]
     if bad:
         raise MeshError(
@@ -179,7 +194,8 @@ def _rotate_log(path: Path, fd: int, cap: int) -> None:
 
 
 def _resolver(store, plan: dict[str, tuple[int, str | None]]):
-    """The port of a shared name as the installed manifest has it now (None: gone, or no [server] any more)."""
+    """The port of a shared name as the installed manifest has it now (None: gone, no [server] any more, or
+    `local_only` now)."""
 
     def resolve(name: str) -> int | None:
         pid = plan[name][1]
@@ -189,7 +205,7 @@ def _resolver(store, plan: dict[str, tuple[int, str | None]]):
             m = store.get(pid)
         except ManifestError:
             return None
-        return None if m.server is None else m.server.port
+        return None if m.server is None or m.server.local_only else m.server.port
 
     return resolve
 
@@ -232,6 +248,34 @@ def _installed(store):
     return have
 
 
+def _barred(store):
+    """Why no job may run one of these plugins now, or None: it is `local_only`, uses the server of one that is, or
+    is installed but cannot be loaded (a reinstall may be swapping its folder), so nobody can tell. One that is not
+    installed is not judged here: the job's other checks and its run say so."""
+
+    def why(ids: set[str]) -> str | None:
+        index = store.index()
+        for pid in sorted(ids & index.keys()):
+            at = pid
+            try:
+                m = store.get(pid)
+                if localonly.is_local_only(m):
+                    return localonly.not_for_peers(pid)
+                for at in m.uses_servers:
+                    if at in index and localonly.is_local_only(store.get(at)):
+                        return localonly.not_for_peers(at, used_by=pid)
+            except ManifestError:
+                return f"plugin {at} cannot be loaded here now"
+        return None
+
+    return why
+
+
+def _steps_of(path: str) -> set[str]:
+    """The plugins the steps of a flow file run."""
+    return {step.plugin for step in flow.load_toml(Path(path)).steps}
+
+
 def _grants_for(store):
     """The grants summary of a flow file as this machine computes it, for the re-check before a flow job runs."""
 
@@ -266,11 +310,13 @@ def _run_check(store):
 
 
 def _job_runner(store, jobstore, exe: str, emit) -> JobRunner:
-    """The runner of the jobs peers send: it re-checks flow grants, pairing and (for a retry) the kept flow run."""
+    """The runner of the jobs peers send: it re-checks flow grants, the plugins a flow runs, pairing and (for a
+    retry) the kept flow run."""
     return JobRunner(
         jobstore,
         exe,
         grants_for=_grants_for(store),
+        steps_of=_steps_of,
         run_check=_run_check(store),
         sharing=ShareSettings(store).jobs,
         is_paired=lambda fp: Peers(store).by_fingerprint(fp) is not None,
@@ -317,6 +363,7 @@ def _lazy_jobs(store, emit) -> LazyJobStore:
         lambda: JobStore(
             jobs_root(store),
             installed=_installed(store),
+            barred=_barred(store),
             forget_run=lambda name: Runs(store.home).discard(
                 name
             ),  # the flow run of a deleted job goes with it

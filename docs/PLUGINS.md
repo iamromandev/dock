@@ -47,14 +47,14 @@ Every kit module is optional: `rpc` imports only `ui` and `cancel`, never `net` 
 A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit_code": 0, "outputs": ...}`.
 
 - `rpc.run(commands, name, label=None)`: serves `initialize`, `invoke`, `cancel` and `shutdown`. `name` is answered to `initialize` and is the progress bar id; `label` its label (default `name`). Closing stdin during an invoke cancels it. An unknown command is -32601.
-- `rpc.Context`: `cwd` (absolute), `in_dir`, `work`, `call` (a `cancel.Call` for this invoke), `ask(method, params)` (a request to the host; waits for its result by id; `{"eof": True}` when stdin closes; an error answer raises `Failure`).
+- `rpc.Context`: `cwd` (absolute), `in_dir`, `work`, `call` (a `cancel.Call` for this invoke), `data_dir` (the plugin's private folder, kept between runs; `None` when the host gave none), `ask(method, params)` (a request to the host; waits for its result by id; `{"eof": True}` when stdin closes; an error answer raises `Failure`).
 - `rpc.Failure(message, code=None)`: no code logs the message as an error and answers `{"exit_code": 1}`; a code (such as -32602) answers a JSON-RPC error. `rpc.Cancelled` answers -32800. Any other exception answers -32603.
 - `rpc.require_str(inputs, name)`, `rpc.optional_str(inputs, name)`: -32602 when missing or not a string.
 - `ui`: `say(level, text)`, `bar(percent, **extra)`, `table(id, title, columns, rows)`, `notify(method, **params)`, `send(msg)`.
 - `cancel`: `Call` (`register(sock)`, `track(proc)`, `stop()`, `cancelled()`; the lock is never held across I/O), `open_socket(host, port, call, timeout, read_timeout=None)`, `run_worker(target, args, call, name)` (runs in a thread, returns the result, raises `Cancelled` fast on a cancel).
 - `files`: `resolve_source(name, in_dir, work, who)` (inside the in or work folder, regular file, no escaping link, no FIFO), `plain_name(name, what, max_bytes=200)`, `Outputs` (`check(targets)` before the work; `publish(files, call)` takes `(path, content)` pairs, content `str` (UTF-8) or `bytes` (as is), writes `.name.part` and links it, never replacing; `with Outputs() as out:` discards what the run made when the block raises, a cancel included).
 - `llm`: `chat(ctx, system, text, *, model=None, num_ctx=None, format=None, timeout=None)` asks the model once through the host's `llm.chat` and returns `{content, done_reason, prompt_tokens, answer_tokens}`. A cancel (or the host going away) raises `Cancelled`; any error answer raises `Failure(message)`. The manifest needs the `llm` permission, and `dev.dock.llm` must be installed: a plugin never needs `network` to use a model.
-- `net`: `check_url(base, var)`, `request(base, path, body, call, service=, var=, start=, read_timeout=, max_reply=)` returns `(status, data)` and raises `Failure` with a message that names the service and how to start it.
+- `net`: `check_url(base, var)`, `request(base, path, body, call, service=, var=, start=, read_timeout=, max_reply=, headers=None)` (`headers` are sent besides `Content-Type`) returns `(status, data)` and raises `Failure` with a message that names the service and how to start it.
 - `env`: `positive_int(var, default)`.
 
 ## The llm permission
@@ -75,6 +75,15 @@ does. It must listen on that port on `127.0.0.1` and answer `/health` with 200 w
 is in `~/.dock/servers.json`. The shell stops the servers it started when it ends; a one-shot `dock <command>`
 leaves its server running. `dock server list` and `dock server stop <id>` (in the shell `/servers`) manage them. See
 the CLI README, "Plugin servers".
+
+Set `local_only = true` in `[server]` (default `false`) for a server that must only ever work for the machine it runs
+on, for example one that changes the user's files. `dock mesh serve` and `dock mesh use` then refuse the plugin, a
+gateway that is already running stops connecting peers to it. Jobs from paired machines that run the plugin, as a
+command or as a step of a flow, are refused, and so are jobs that run a plugin listing it in `uses_servers`: when the
+job arrives, before it starts, and again in the job's own process before each plugin starts. On this machine other
+plugins can still use the server, but never through a route: if one is set for its name, their runs stop with exit 1
+until `dock mesh use <server> --local` removes it. Changing the key asks for no new approval. A dock from before this
+key refuses to install the plugin (unknown key).
 
 A plugin that calls other plugins' servers lists their ids in a top-level `uses_servers = ["dev.dock.image"]` (plugin ids, no duplicates, not its own). Before the plugin runs, dock starts those plugins' granted servers, in order, as for its own `[server]`. It asks for no new grant: a plugin that is not installed, has no server, or whose server was never approved stops the run with exit 1 and a `dock plugin install <id>` hint.
 

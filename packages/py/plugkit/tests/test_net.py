@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import pytest
 from sample_plugin import Plugin
@@ -11,7 +12,7 @@ from sample_plugin import Plugin
 from plugkit import net
 from plugkit.cancel import Call, Failure
 
-ARGS = {"service": "svc", "var": "SVC_URL", "start": "run-svc", "read_timeout": 30, "max_reply": 100}
+ARGS: dict[str, Any] = {"service": "svc", "var": "SVC_URL", "start": "run-svc", "read_timeout": 30, "max_reply": 100}
 
 
 class Server:
@@ -20,12 +21,14 @@ class Server:
     def __init__(self, **reply):
         self.release = threading.Event()
         self.seen: list[tuple[str, str | None, bytes]] = []
+        self.headers: list[dict[str, str]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 outer.seen.append((self.path, self.headers.get("Content-Type"), body))
+                outer.headers.append(dict(self.headers))
                 if reply.get("drop"):
                     return  # closes the connection without an answer
                 if reply.get("block"):
@@ -89,6 +92,16 @@ def test_a_request_sends_the_body_and_returns_status_and_data(serve):
     assert s.seen == [("/base/go?x=1", "application/octet-stream", b"body")]
 
 
+def test_extra_headers_are_sent_besides_the_content_type_and_only_when_given(serve):
+    s = serve()
+    net.request(s.url, "/go", b"body", Call(), **ARGS)
+    net.request(s.url, "/go", b"body", Call(), headers={"X-Token": "abc"}, **ARGS)
+    plain, extra = s.headers
+    assert plain == {"Host": s.url.removeprefix("http://"), "Accept-Encoding": "identity", "Content-Length": "4",
+                     "Content-Type": "application/octet-stream"}
+    assert extra == {**plain, "X-Token": "abc"}
+
+
 def test_an_unreachable_server_names_the_url_how_to_start_it_and_the_variable():
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -103,9 +116,10 @@ def test_an_unreachable_server_names_the_url_how_to_start_it_and_the_variable():
 
 def test_a_server_that_never_answers_times_out_with_its_own_message(serve):
     s = serve(block=True)
+    args: dict[str, Any] = {**ARGS, "read_timeout": 0.3}
     started = time.monotonic()
     with pytest.raises(Failure) as caught:
-        net.request(s.url, "/go", b"", Call(), **{**ARGS, "read_timeout": 0.3})
+        net.request(s.url, "/go", b"", Call(), **args)
     assert str(caught.value) == "timed out after 0.3 s waiting for the svc server"
     assert time.monotonic() - started < 5  # the 10 s connect timeout does not apply to the answer
 

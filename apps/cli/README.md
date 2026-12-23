@@ -420,6 +420,12 @@ runs fail until you run `dock mesh use <server> <peer>` again. A plugin that is 
 If `mesh/routes.json` is damaged every run that uses a server fails (it never reads as "no routes"): repair the file, or
 delete it and set the routes again.
 
+**Servers that stay here.** A plugin with `local_only = true` in its `[server]` is never shared or routed:
+`dock mesh serve` and `dock mesh use` say that it only works on this machine. A route that already exists for its name
+(set before the plugin became `local_only`, or for another plugin with the same short name) is not followed: a plugin
+that uses the server stops with that message until you run `dock mesh use <server> --local`. Jobs from paired machines
+that run it, or a plugin that uses its server, are refused too (see "Running jobs").
+
 **Details.** `dock mesh peers` shows, under each online peer, what it reports: GPU (cuda, mps or none, its name and
 memory), free and total memory, cpus, OS and architecture, its dock version, and for each server it shares whether it
 is running and how many mesh sessions use it (`idle`, `n sessions`, `stopped`). A value a peer cannot detect shows as
@@ -520,11 +526,16 @@ This section is the machine that **receives** jobs.
 - A job is only accepted when every plugin it needs is installed here **at the same version**; it fails (`plugin X is now
   1.2`) if that changes before it starts. A sender sees and controls only its own jobs. If the gateway stops while one
   runs, it ends as `failed` (`interrupted`) after the restart; queued jobs still run.
-- **Security.** A paired machine can make yours run any installed plugin command with arguments and files it chooses, in
-  the plugin's normal sandbox and with your plugins' permissions, unattended. Only pair and turn this on for machines
-  you trust. Senders are identified by the pinned certificate of the pairing, not by name; `dock mesh forget <peer>`
-  makes its queued jobs fail (`sender is no longer paired`). File names are checked (no `..`, absolute paths
-  or links), sizes and hashes are checked on both sides, and `jobs log`, `get` and `list` only show a sender its own jobs.
+- A job that runs a plugin whose server is `local_only`, or a plugin that uses such a server, is refused (`plugin X only
+  runs on its own machine`), as a command or as a step of a flow. This is checked when it arrives, before every start (a
+  retry included) and again before each plugin starts. A job is also refused while a plugin it runs cannot be loaded,
+  for example during a reinstall; retry it then.
+- **Security.** A paired machine can make yours run any installed plugin command (except those of a `local_only`
+  plugin or of one that uses its server) with arguments and files it chooses, in the plugin's normal sandbox and with
+  your plugins' permissions, unattended. Only pair and turn this on for machines you trust. Senders are identified by the
+  pinned certificate of the pairing, not by name; `dock mesh forget <peer>` makes its queued jobs fail (`sender is no
+  longer paired`). File names are checked (no `..`, absolute paths or links), sizes and hashes are checked on both
+  sides, and `jobs log`, `get` and `list` only show a sender its own jobs.
 
 **Security.**
 - A paired machine gets **full access to everything it is shared**; for `llm` that is the whole Ollama API, pull and

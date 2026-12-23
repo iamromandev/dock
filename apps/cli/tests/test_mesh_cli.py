@@ -272,6 +272,23 @@ def test_help_lists_the_commands_and_a_bad_command_line_prints_the_usage_and_exi
     assert "--yes" in capsys.readouterr().err and "build" not in rt.verbs
 
 
+@pytest.mark.parametrize("where", ["up", "--auto"])
+def test_use_refuses_a_local_only_server_with_its_own_reason(stores, capsys, tmp_path, where):
+    # bug: an installed local_only plugin is called "not an installed plugin", with advice to install it on both machines
+    root = tmp_path / "helper"
+    root.mkdir()
+    (root / "plugin.toml").write_text(
+        'id = "dev.dock.helper"\nversion = "1.0"\napi_version = "2"\ndescription = "x"\n\n'
+        '[run]\ncontainer = { cmd = "python3", args = ["/plugin/main.py"] }\n\n'
+        '[server]\ncmd = "true"\nport = 7999\nlocal_only = true\n\n[[commands]]\nname = "helper"\n')
+    (root / "Dockerfile").write_text("FROM scratch\n")
+    stores[0].install(root)
+    Peers(stores[0]).add(_peer("up"))
+    assert cmd_mesh(stores[0], ["use", "helper", where]) == 1
+    assert "'helper' only works on this machine (its plugin sets local_only)" in capsys.readouterr().err
+    assert Routes(stores[0]).all() == {} and AutoRoutes(stores[0]).all() == []
+
+
 def test_peers_lists_online_and_servers_forget_removes_one_and_serve_and_stop_call_the_runner(stores, capsys, tmp_path):
     # bug: online decided from anything but the probe, servers not from the list op, an unprintable name forging table lines,
     # forget removing the wrong peer, serve dropping its flags or names, or stop reporting success when nothing ran

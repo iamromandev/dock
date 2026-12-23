@@ -50,7 +50,7 @@ class Rig:
         have = dict(INSTALLED if installed is None else installed)
         js = JobStore(jobs_root(store), installed=lambda: dict(have))
 
-        def default_spawn(argv, cwd, log, on_start):
+        def default_spawn(argv, cwd, log, on_start, **_kw):
             on_start(os.getpid(), None)
             (Path(cwd) / "out.wav").write_bytes(b"wav " + name.encode())
             log.write_text("dubbed\n")
@@ -105,7 +105,7 @@ class Rig:
 def writing_spawn(files: dict[str, bytes], log: bytes = b"done\n"):
     """A job that writes `files` (relative names, folders made) below its working folder and the log, then succeeds."""
 
-    def spawn(argv, cwd, log_path, on_start):
+    def spawn(argv, cwd, log_path, on_start, **_kw):
         import os
         from pathlib import Path
 
@@ -123,7 +123,7 @@ def writing_spawn(files: dict[str, bytes], log: bytes = b"done\n"):
 def blocking_spawn(go, lines=("first\n",)):
     """A job that logs `lines`, waits for the event `go`, then logs "last" and succeeds."""
 
-    def spawn(argv, cwd, log, on_start):
+    def spawn(argv, cwd, log, on_start, **_kw):
         import os
 
         on_start(os.getpid(), None)

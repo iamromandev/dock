@@ -40,7 +40,7 @@ def run(store):
         events = []
         session = Session(store, lambda pid: RecordingUI(pid, events))
         manifest = mock.Mock(id="p", permissions=[], uses_servers=(DEP,), server=None)
-        dep = mock.Mock(server=mock.Mock(port=8123))
+        dep = mock.Mock(server=mock.Mock(port=8123, local_only=False))
         fwd = mock.Mock(alive=True)
         with (
             mock.patch.object(Session, "start", return_value=FakeProc()),
@@ -205,7 +205,7 @@ def test_a_forwarder_of_a_route_that_changed_is_stopped_before_the_next_run(lan,
     free_when_ensured = []
     with (
         mock.patch.object(Session, "start", return_value=FakeProc()),
-        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=port))),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=port, local_only=False))),
         mock.patch.object(store, "server_granted", return_value=True),
         mock.patch.object(
             server, "ensure", side_effect=lambda *a, **k: free_when_ensured.append(_closed(port))
@@ -236,7 +236,7 @@ def test_a_plugin_whose_name_ends_in_llm_is_not_routed_as_the_llm(store):
     manifest = mock.Mock(id="p", permissions=[], uses_servers=("dev.example.llm",), server=None)
     with (
         mock.patch.object(Session, "start", return_value=FakeProc()),
-        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123))),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123, local_only=False))),
         mock.patch.object(store, "server_granted", return_value=True),
         mock.patch.object(server, "ensure") as ensure,
         mock.patch.object(forward, "ensure_forward") as fwd,

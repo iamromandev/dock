@@ -2,6 +2,7 @@
 
 import http.client
 import urllib.parse
+from collections.abc import Mapping
 
 from .cancel import Cancelled, Failure, open_socket
 
@@ -26,12 +27,12 @@ def check_url(base, var):
 
 
 def request(base, path, body, call, *, service, var, start, read_timeout, max_reply, connect_timeout=10,
-            content_type="application/octet-stream", method="POST"):
+            content_type="application/octet-stream", method="POST", headers: Mapping[str, str] | None = None):
     """One request to base + path; returns (status, data) with at most max_reply bytes of data. Raises Failure
     with a message to show, Cancelled after a cancel. `service` names the server, `var` the environment variable
-    holding its URL and `start` the command that starts it. The call's lock is never held while sending or
-    waiting: a cancel closes the registered socket, which ends the send or the read at once. A request is never
-    sent once the call is stopped."""
+    holding its URL and `start` the command that starts it. `headers` are sent besides Content-Type.
+    The call's lock is never held while sending or waiting: a cancel closes the registered socket, which ends the
+    send or the read at once. A request is never sent once the call is stopped."""
     where = shown(base)
     parts = urllib.parse.urlsplit(base)
     conn = http.client.HTTPConnection(parts.hostname or "", parts.port)
@@ -43,7 +44,8 @@ def request(base, path, body, call, *, service, var, start, read_timeout, max_re
             if call.cancelled():
                 raise Cancelled()
         reaching = False
-        conn.request(method, f"{parts.path.rstrip('/')}{path}", body, {"Content-Type": content_type})
+        conn.request(method, f"{parts.path.rstrip('/')}{path}", body,
+                     {**(headers or {}), "Content-Type": content_type})
         resp = conn.getresponse()
         data = resp.read(max_reply + 1)
         status = resp.status

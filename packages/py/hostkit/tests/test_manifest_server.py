@@ -39,6 +39,12 @@ class ServerTable(unittest.TestCase):
         self.assertEqual(m.server.key(), "uv run 'a b' :7864")
         self.assertIsNone(load("").server)
 
+    def test_local_only_is_read_defaults_to_false_and_is_not_part_of_the_approved_key(self):
+        plain = load('cmd = "a"\nport = 2000\n').server
+        local = load('cmd = "a"\nport = 2000\nlocal_only = true\n').server
+        self.assertEqual((plain.local_only, local.local_only), (False, True))
+        self.assertEqual(local.key(), plain.key())
+
     def test_relative_cmd_path_is_valid(self):
         self.assertEqual(load('cmd = "bin/serve"\nport = 2000\n').server.cmd, "bin/serve")
 
@@ -63,6 +69,7 @@ class ServerTable(unittest.TestCase):
             ("timeout zero", 'cmd = "a"\nport = 2000\nstart_timeout = 0\n', "start_timeout"),
             ("timeout bool", 'cmd = "a"\nport = 2000\nstart_timeout = true\n', "start_timeout"),
             ("timeout huge", 'cmd = "a"\nport = 2000\nstart_timeout = 1801\n', "start_timeout"),
+            ("local_only not bool", 'cmd = "a"\nport = 2000\nlocal_only = 1\n', "'local_only' must be true or false"),
         )
         for name, text, field in cases:
             with self.subTest(name), self.assertRaises(ManifestError) as cm:
