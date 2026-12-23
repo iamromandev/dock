@@ -8,7 +8,7 @@ from src.commands import status
 CLEAR = "\x1b[H\x1b[2J"
 
 
-def test_local_on_an_empty_home_prints_the_seven_sections_in_order_and_exits_0():
+def test_local_on_an_empty_home_prints_the_eight_sections_in_order_and_exits_0():
     # catches: a missing or misordered section, or a non-zero exit on an idle machine (AC1)
     code, out, err = run_cmd(new_store(), ["--local"])
     heads = [line.split(":")[0] for line in out.splitlines() if not line.startswith(" ")]

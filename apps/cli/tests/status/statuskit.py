@@ -16,7 +16,7 @@ from hostkit.host.runtime import Result
 from src.commands import status
 
 FACTS = {"gpu": {"kind": "mps", "name": "Apple M3", "memory_mb": 32768}, "memory_total_mb": 32768}
-ORDER = ["machine", "servers", "hosted apps", "queue", "flow runs", "mesh peers", "sent jobs"]
+ORDER = ["machine", "servers", "hosted apps", "queue", "schedule", "flow runs", "mesh peers", "sent jobs"]
 
 
 def new_store() -> FakeStore:

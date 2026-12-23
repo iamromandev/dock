@@ -119,6 +119,8 @@ code is printed as `exit <n>`. Every plugin is stopped on exit.
 `dock shell` also works without a terminal: lines are read from stdin, so
 `printf 'plugin list\nstatus\n' | uv run dock shell` runs them in one session.
 
+`/schedule ...` does the same as `dock schedule ...` (see Schedule below).
+
 #### Live and plain output
 
 dock draws in one of two ways, chosen once per process:
@@ -238,6 +240,36 @@ version in place. In the shell, a running copy of the plugin is stopped just bef
 date` for a named current plugin. A named id that is not installed or not in the catalog is an error. Plugins are
 processed in id order and one failure does not stop the others. Exit 0 when all went well, 1 when any failed, 2 for an
 unknown option.
+
+### Schedule
+
+`dock schedule` runs a command or flow at a set time or on a repeat, with no terminal open (macOS only):
+
+```
+dock schedule add --daily 07:30 dm url=https://example.com/a.zip
+dock schedule add --weekly mon,fri 18:00 --retries 2 dm url=https://example.com/a.zip
+dock schedule add --every 6h --yes flow run backup.flow.toml
+dock schedule add --at 02:00 --yes flow run reel topic="baby story"
+dock schedule list
+dock schedule rm 2
+dock schedule on
+dock schedule off
+```
+
+- `add` saves a schedule; `list` shows each one with its next run and last result; `rm` deletes one (a job already
+  queued or running stays). `on` starts the agent that runs them, and `off` stops it.
+- If the Mac slept or was shut down past one or more times, each schedule runs once, late.
+- `off` keeps the schedules. Times that pass while it is off do not run later. A job the agent is running is cancelled,
+  and queued ones stay.
+- `on` saves your `PATH`, `LANG`, `LC_*`, `TZ` and `DOCK_*` settings, but leaves out secrets. Run it again after you
+  change one.
+- macOS may ask to let Python use your folders, and may ask again after a Python upgrade.
+- Docker (or Podman) must be running.
+- After `dock plugin update`, scheduled flows that use the updated plugin fail until you remove and add them again.
+- `dock status` has a `schedule` section, and `dock doctor` checks that the agent is on, that its dock path exists and
+  that it checked lately.
+
+See Schedule in the [root README](../../README.md#schedule) for the details.
 
 ### Choosing the folders: `--out`, `--in` and `[paths]`
 

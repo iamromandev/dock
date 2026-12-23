@@ -1,4 +1,4 @@
-"""dock status inside `dock shell`: the shell's own section first, then the seven sections."""
+"""dock status inside `dock shell`: the shell's own section first, then the eight sections."""
 
 import contextlib
 import io
@@ -19,7 +19,7 @@ def _run(line: str, **seams) -> tuple[str, str]:
     return out.getvalue(), err.getvalue()
 
 
-def test_status_and_slash_status_print_the_shell_section_then_the_seven_sections():
+def test_status_and_slash_status_print_the_shell_section_then_the_eight_sections():
     # catches: the shell keeping its old two-line status, or dropping the shell section (AC10)
     for line in ("status --local", "/status --local"):
         out, _ = _run(line)
