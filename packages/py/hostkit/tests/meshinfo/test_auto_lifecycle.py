@@ -56,7 +56,7 @@ def test_an_auto_routed_server_is_chosen_per_run_forwarded_to_that_peer_and_neve
     fwd = mock.Mock(alive=True, peer=peer)
     with (
         mock.patch.object(Session, "start", return_value=FakeProc()),
-        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123))),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123, local_only=False))),
         mock.patch.object(store, "server_granted", return_value=True),
         mock.patch.object(server, "ensure") as ensure,
         mock.patch.object(
@@ -140,7 +140,7 @@ def test_an_auto_route_with_no_usable_peer_stops_the_run_with_the_reason(store):
     manifest = mock.Mock(id="p", permissions=[], uses_servers=(DEP,), server=None)
     with (
         mock.patch.object(Session, "start", return_value=FakeProc()),
-        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123))),
+        mock.patch.object(store, "get", return_value=mock.Mock(server=mock.Mock(port=8123, local_only=False))),
         mock.patch.object(server, "ensure") as ensure,
         mock.patch.object(forward, "choose", side_effect=MeshError("no paired machine can run news now")),
     ):

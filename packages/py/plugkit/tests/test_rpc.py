@@ -94,6 +94,13 @@ def test_the_context_has_an_absolute_cwd_and_the_folders(plugin):
     assert (out["in_dir"], out["work"]) == ("/i", "/w")
 
 
+@pytest.mark.parametrize(("params", "expected"), [({"data_dir": "/d"}, "/d"), ({}, None), ({"data_dir": 5}, None)])
+def test_the_context_has_the_data_dir_the_host_gave_at_initialize(plugin, params, expected):
+    plugin.send(id="i", method="initialize", params=params)
+    plugin.answer("i")
+    assert plugin.invoke("where")["result"]["outputs"]["data_dir"] == expected
+
+
 def test_bar_uses_the_plugins_id_and_label_and_table_is_sent(plugin):
     plugin.invoke("show")
     assert [(m["method"], m["params"]) for m in plugin.seen] == [

@@ -49,6 +49,8 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ dub/         re-voices a video in another language: Whisper transcript, local-model translation, narrate server voice mixed over the original audio (moon project `dub`)
 │  ├─ thumbnail/   makes a YouTube, square or vertical thumbnail PNG: a picture from the local image server with a title drawn on it in the bundled DejaVu Sans Bold (moon project `thumbnail`)
 │  ├─ clip/        cuts the best moments of a video into short vertical clips: Whisper transcript, moments picked by the local model, ffmpeg crop and captions, a notes file (moon project `clip`; phase 1 picks and writes the notes only)
+│  ├─ mac/         finds developer caches, app caches, logs and large or old files on this Mac and moves the ones you choose to the Trash, through a helper on the host (moon project `mac`)
+│  │  └─ server/   the host-side helper the plugin calls; macOS 15 or later
 │  └─ llm/         the only plugin that talks to Ollama: one chat call that story, brain, summarize and translate reach through the host's `llm.chat` (moon project `llm`)
 └─ protocol/         PROTOCOL.md, the plugin protocol every host and plugin follows
 ```
@@ -100,6 +102,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make thumbnail-install`, `thumbnail-check`, `thumbnail-check-ci`, `thumbnail-test`, `thumbnail-clean` | The same for the thumbnail plugin (its tests use a fake image server and need no Docker, GPU or model) |
 | `make clip-install`, `clip-check`, `clip-check-ci`, `clip-test`, `clip-clean` | The same for the clip plugin (its tests use a fake Whisper server and a stand-in host, and need ffmpeg on PATH, no Docker); `make clip-test-docker` runs them in an image with libass, where the caption tests must run |
 | `make llm-install`, `llm-check`, `llm-check-ci`, `llm-test`, `llm-clean` | The same for the llm plugin (its tests need no Docker or model) |
+| `make mac-install`, `mac-check`, `mac-check-ci`, `mac-test`, `mac-clean`, `mac-server` | The same for the mac plugin (its tests use a temporary home folder and a fake Trash, no Docker; `mac-server` starts the host helper). `mac-clean` removes Python caches only: `dock mac clean` cleans the Mac |
 | `make plugkit-install`, `plugkit-check`, `plugkit-check-ci`, `plugkit-test`, `plugkit-clean` | The same for the plugin kit; how to build a plugin: [docs/PLUGINS.md](docs/PLUGINS.md) |
 | `make transcribe-server` | Start the host-side Whisper server the transcribe plugin calls (Apple Silicon only) |
 | `make install-hooks` | Install pre-commit and its git hook (runs `cli:check` on staged `apps/cli/**/*.py`, `dm:check` on staged `plugins/dm/**/*.py`); once per clone |

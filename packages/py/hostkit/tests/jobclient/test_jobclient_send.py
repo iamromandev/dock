@@ -157,7 +157,7 @@ def test_processes_writing_the_sent_file_at_once_lose_nothing(rig):
     assert stat.S_IMODE(Sent(rig.store).path.stat().st_mode) == 0o600
 
 
-def sleeper(argv, cwd, log, on_start):
+def sleeper(argv, cwd, log, on_start, **_kw):
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     on_start(proc.pid, None)
     return proc.wait()

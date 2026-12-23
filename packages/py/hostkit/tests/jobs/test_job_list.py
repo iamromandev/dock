@@ -14,7 +14,7 @@ from jobdata import make_job, wait_for
 def blocking_spawn(go, lines=("first\n",)):
     """A job that logs `lines`, waits for `go`, then logs "last" and succeeds."""
 
-    def spawn(argv, cwd, log, on_start):
+    def spawn(argv, cwd, log, on_start, **_kw):
         import os
 
         on_start(os.getpid(), None)

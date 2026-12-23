@@ -120,7 +120,7 @@ def test_a_failing_job_records_its_exit_code_and_a_spawn_that_raises_fails_it_wi
     bad, boom, good = queue_job(jobstore), queue_job(jobstore, name="b"), queue_job(jobstore, name="c")
     codes = [3]
 
-    def spawn(argv, cwd, log, on_start):
+    def spawn(argv, cwd, log, on_start, **_kw):
         if argv[-1].endswith("/b"):
             raise OSError("no such exe")
         return codes.pop(0) if codes else 0

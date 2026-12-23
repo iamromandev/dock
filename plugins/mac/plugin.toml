@@ -1,0 +1,30 @@
+kit = "plugkit"
+id = "dev.dock.mac"
+version = "0.1.0"
+api_version = "2"
+description = "Find and remove developer caches, app caches, logs and large or old files on a Mac through a helper on the host, to the Trash by default and only after a yes"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network"]
+
+[server]
+cmd = "server/start.sh"
+port = 7870
+start_timeout = 300  # the first start may download Python
+local_only = true
+
+[[commands]]
+name = "mac"
+summary = "Free disk space on this Mac: list caches and logs, remove the ones you choose, or find large and old files: mac scan|clean [dev|brew|xcode|apps|logs ...] [--permanent] | mac large <folder> ... [--min-mb N] [--days N] [--list]"
+keywords = ["mac", "macos", "clean", "cache", "logs", "disk", "space", "trash", "large files", "old files"]
+inputs = [
+  { name = "action", type = "string", required = true },
+  { name = "permanent", type = "bool", flag = "--permanent" },
+  { name = "min_mb", type = "int", flag = "--min-mb" },  # no defaults: an option that does not fit is refused
+  { name = "days", type = "int", flag = "--days" },
+  { name = "list", type = "bool", flag = "--list" },
+  { name = "targets", type = "list" },
+]

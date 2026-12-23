@@ -36,6 +36,7 @@ SAVED_PREFIXES = ("LC_", "DOCK_")
 # set by dock for one run, or describing one terminal: never saved
 PER_RUN = (
     "DOCK_RUN_NAME",
+    "DOCK_PEER_JOB",
     "DOCK_SERVER_PORT",
     "DOCK_PLUGIN_ID",
     "DOCK_API_VERSION",

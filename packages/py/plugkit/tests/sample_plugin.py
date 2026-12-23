@@ -32,7 +32,7 @@ def hold(inputs, ctx):
 
 
 def where(inputs, ctx):
-    return {"cwd": ctx.cwd, "in_dir": ctx.in_dir, "work": ctx.work}
+    return {"cwd": ctx.cwd, "in_dir": ctx.in_dir, "work": ctx.work, "data_dir": ctx.data_dir}
 
 
 def ask(inputs, ctx):

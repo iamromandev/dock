@@ -32,7 +32,7 @@ class FakeStore:
         if pid not in self.ports:
             raise ManifestError(f"{pid} is not installed")
         port = self.ports[pid]
-        return type("M", (), {"server": None if port is None else type("S", (), {"port": port})()})()
+        return type("M", (), {"server": None if port is None else type("S", (), {"port": port, "local_only": False})()})()
 
 
 @pytest.mark.parametrize("servers", [[], ["bogus"], ["image", "plain"], ["llm", "nope"]])

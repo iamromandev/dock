@@ -34,6 +34,7 @@ from hostkit import queue as procs
 from hostkit.flowruns import RunError, check_name, new_name
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity as ident
+from hostkit.mesh import localonly
 from hostkit.mesh.wire import MeshError
 
 MAX_INPUT_BYTES = 2 * 1024**3
@@ -252,13 +253,15 @@ class LazyJobStore:
 
 class JobStore:
     """The jobs under `root` (see `jobs_root`; the `next` counter lives there too). `installed()` gives {plugin id:
-    version} of what runs here. `clock` is injectable for tests."""
+    version} of what runs here, `barred(ids)` why no job may run one of those plugins now (None: all may).
+    `clock` is injectable for tests."""
 
     def __init__(
         self,
         root,
         *,
         installed: Callable[[], dict[str, str]] | None = None,
+        barred: Callable[[set[str]], str | None] | None = None,
         clock: Callable[[], float] = time.time,
         free: Callable[[], int] | None = None,
         reserve: int | None = None,
@@ -271,6 +274,7 @@ class JobStore:
         self._forget_run = forget_run
         self._doomed: builtins.list[str] = []  # runs of deleted jobs, forgotten by _flush() outside the lock
         self._installed = installed or dict
+        self.barred = barred
         self.clock = clock
         self._free = free or (lambda: shutil.disk_usage(self.root).free)
         self._reserve = reserve
@@ -387,6 +391,9 @@ class JobStore:
             raise JobRefused("too big")
         if nfiles > MAX_FILES:
             raise JobRefused("too many files")
+        reason = self.barred({pid for pid, _version in needs}) if self.barred is not None else None
+        if reason is not None:
+            raise JobRefused(reason)
         have = self._installed()
         for pid, version in needs:
             if pid not in have:
@@ -1001,7 +1008,7 @@ def stop_group(pid: int, grace: float, lstart: str | None = None) -> None:
 
 
 class Spawn(Protocol):
-    """Runs `argv` in `cwd`, output to `log`; its exit code. `env_extra` is only given for a flow job."""
+    """Runs `argv` in `cwd`, output to `log`; its exit code. `env_extra` is added to the environment."""
 
     def __call__(
         self,
@@ -1085,7 +1092,8 @@ def subprocess_spawn(
 
 class JobRunner:
     """Runs queued jobs one at a time on its own thread. `grants_for(path)` gives the grants summary of the flow
-    snapshot at `path` as this machine computes it (a flow job runs only when it equals what the sender approved).
+    snapshot at `path` as this machine computes it (a flow job runs only when it equals what the sender approved);
+    `steps_of(path)` the plugins its steps run (none may be barred, see `JobStore`).
     `sharing()` says whether job sharing is on (jobs stay queued while it is off); `is_paired(fp)` whether the
     sender is still a paired machine (a job of one that is not fails instead of running)."""
 
@@ -1096,6 +1104,7 @@ class JobRunner:
         *,
         spawn: Spawn = subprocess_spawn,
         grants_for: Callable[[str], list[str]] | None = None,
+        steps_of: Callable[[str], set[str]] | None = None,
         sharing: Callable[[], bool] | None = None,
         is_paired: Callable[[str], bool] | None = None,
         run_check: RunCheck | None = None,
@@ -1105,6 +1114,7 @@ class JobRunner:
     ):
         self.jobs, self.exe, self.spawn, self.grants_for = jobs, exe, spawn, grants_for
         self.sharing, self.is_paired, self.run_check = sharing, is_paired, run_check
+        self.steps_of = steps_of
         self.emit = emit or (lambda _l: None)
         self.sweep_every, self.poll = sweep_every, poll
         self._wake = threading.Event()
@@ -1197,28 +1207,30 @@ class JobRunner:
                 continue
             self._run_one(rec)
 
-    def _argv(self, rec: dict) -> tuple[list[str], dict[str, str] | None]:
-        """(argv, extra environment) of a claimed job. A flow job names its run before its child starts (the child
+    def _argv(self, rec: dict) -> tuple[list[str], dict[str, str]]:
+        """(argv, extra environment) of a claimed job. The environment always says that a paired machine sent the job
+        (see `localonly`), and nothing in it comes from the sender. A flow job names its run before its child starts (the child
         creates it under that name, so the job always knows which run to resume): a retried one resumes the run it
         kept when `run_check` says it still can, else it starts over (the old run is forgotten) and says why in the
         log. The run name comes only from this machine's own record. OSError when the name cannot be stored."""
         n = rec["n"]
+        env = {localonly.PEER_JOB_ENV: "1"}
         d = self.jobs.dir(n)
         paths = [str(d / f["root"] / f["rel"]) for f in rec["files"]]
         args = [paths[a["file"]] if isinstance(a, dict) else a for a in rec["args"]]
         in_dir = str(d / ("in" if rec["has_in"] else "out"))
         base = [self.exe, "--in", in_dir, "--out", str(d / "out")]
         if rec["kind"] != "flow":
-            return [*base, *args], None
+            return [*base, *args], env
         flow = str(d / "flow.toml")
         if rec.get("resume") and rec.get("run") is not None:
             step, why = self._check_run(flow, args, in_dir, str(d / "out"), rec["run"])
             if step is not None:
-                return [self.exe, "flow", "resume", "--yes", rec["run"]], None
+                return [self.exe, "flow", "resume", "--yes", rec["run"]], env
             self.jobs.append_log(n, f"starting over: {why}\n")
         name = new_name()
         self.jobs.set_run(n, name)
-        return [*base, "flow", "run", flow, "--yes", *args], {"DOCK_RUN_NAME": name}
+        return [*base, "flow", "run", flow, "--yes", *args], {**env, "DOCK_RUN_NAME": name}
 
     def _check_run(
         self, flow: str, args: list[str], in_dir: str, out_dir: str, run: str
@@ -1249,6 +1261,23 @@ class JobRunner:
             return ("grants differ: " + "; ".join(p for p in parts if p))[:300]
         return None
 
+    def _barred(self, rec: dict) -> str | None:
+        """Why a job must not run: a plugin it runs is one no job may run here. The sender wrote `needs`, so what the
+        job really runs is looked at too: the command's plugin, or the plugin of every step of the flow."""
+        if self.jobs.barred is None:
+            return None
+        used = {pid for pid, _version in rec["needs"]}
+        if rec["kind"] != "flow":
+            used.add(rec["args"][0].partition(":")[0])
+        elif self.steps_of is None:
+            return "this machine cannot check the flow's steps"
+        else:
+            try:
+                used |= self.steps_of(str(self.jobs.dir(rec["n"]) / "flow.toml"))
+            except Exception as e:
+                return f"the flow cannot be checked here: {type(e).__name__}: {str(e)[:150]}"
+        return self.jobs.barred(used)
+
     def _refusal(self, rec: dict) -> str | None:
         """Why a claimed job must not run any more: what was true when it was accepted is not true now."""
         if self.is_paired is not None:
@@ -1258,6 +1287,9 @@ class JobRunner:
                 return "the sender cannot be checked here"
             if not paired:
                 return "sender is no longer paired"
+        reason = self._barred(rec)
+        if reason is not None:
+            return reason
         have = self.jobs.installed_now()
         for pid, version in rec["needs"]:
             if pid not in have:
@@ -1286,7 +1318,7 @@ class JobRunner:
                         str(self.jobs.dir(n) / "out"),
                         self.jobs.dir(n) / "log",
                         lambda pid, lstart: self._started(n, pid, lstart),
-                        **({"env_extra": env} if env else {}),
+                        env_extra=env,
                     )
         except Exception as e:
             error = f"could not run: {type(e).__name__}: {str(e)[:150]}"

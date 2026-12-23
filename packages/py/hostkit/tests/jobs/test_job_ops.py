@@ -96,7 +96,7 @@ def ops(make_machine, tmp_path, request):
     opts = getattr(request, "param", {})
     js = JobStore(jobs_root(a_store), installed=lambda: dict(INSTALLED))
 
-    def spawn(argv, cwd, log, on_start):
+    def spawn(argv, cwd, log, on_start, **_kw):
         on_start(os.getpid(), None)
         (Path(cwd) / "result.wav").write_bytes(b"wav")
         log.write_text("dubbed\n")

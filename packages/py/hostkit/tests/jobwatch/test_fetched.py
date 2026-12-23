@@ -11,7 +11,7 @@ from jobdata import make_job, wait_for
 from jobrig import finished
 
 
-def failing_spawn(argv, cwd, log, on_start):
+def failing_spawn(argv, cwd, log, on_start, **_kw):
     import os
 
     on_start(os.getpid(), None)

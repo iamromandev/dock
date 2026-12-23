@@ -222,7 +222,7 @@ class InvokeInputs(unittest.TestCase):
 
     def test_used_servers_are_ensured_in_order_before_the_own_server(self):
         # bug: a plugin starts before the servers it calls, or they start in the wrong order
-        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        d1, d2 = mock.Mock(server=mock.Mock(local_only=False)), mock.Mock(server=mock.Mock(local_only=False))
         session, manifest = self.with_deps({"d1": d1, "d2": d2})
         with mock.patch.object(server, "ensure") as ensure, mock.patch.object(pull, "prefetch") as prefetch:
             result = session.invoke_inputs(manifest, "go", {})
@@ -252,7 +252,7 @@ class InvokeInputs(unittest.TestCase):
             ("no server", mock.Mock(server=None), True, "d1 has no server"),
             (
                 "ungranted",
-                mock.Mock(server=object()),
+                mock.Mock(server=mock.Mock(local_only=False)),
                 False,
                 "d1's server is not approved; reinstall it: dock plugin install d1",
             ),
@@ -296,7 +296,7 @@ class InvokeInputs(unittest.TestCase):
 
     def test_a_reused_live_process_still_gets_its_servers_ensured(self):
         # bug: a dep or own server that died after the first run is not restarted while the plugin process lives
-        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        d1, d2 = mock.Mock(server=mock.Mock(local_only=False)), mock.Mock(server=mock.Mock(local_only=False))
         session, manifest = self.with_deps({"d1": d1, "d2": d2})
         session.commands["p"] = self.FakeProc({"exit_code": 0})
         with mock.patch.object(server, "ensure") as ensure:
@@ -308,7 +308,7 @@ class InvokeInputs(unittest.TestCase):
     def test_a_dependency_server_error_is_exit_1_and_the_plugin_is_not_started(self):
         # bug: the plugin runs although a server it calls failed to start
         session, manifest = self.with_deps(
-            {"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())}
+            {"d1": mock.Mock(server=mock.Mock(local_only=False)), "d2": mock.Mock(server=mock.Mock(local_only=False))}
         )
         with mock.patch.object(server, "ensure", side_effect=server.ServerError("no d1 server")) as ensure:
             result = session.invoke_inputs(manifest, "go", {})
@@ -319,7 +319,7 @@ class InvokeInputs(unittest.TestCase):
 
     def test_a_dependency_server_started_is_remembered(self):
         # bug: a dep server started by this session is not recorded, so it is never stopped
-        d1, d2 = mock.Mock(server=object()), mock.Mock(server=object())
+        d1, d2 = mock.Mock(server=mock.Mock(local_only=False)), mock.Mock(server=mock.Mock(local_only=False))
         session, manifest = self.with_deps({"d1": d1, "d2": d2})
         record = {"id": "d1", "pid": 7, "lstart": "Mon Jan  1 00:00:00 2026"}
 
@@ -334,7 +334,7 @@ class InvokeInputs(unittest.TestCase):
     def test_interrupt_during_a_dependency_ensure_stops_before_the_plugin_starts(self):
         # bug: Ctrl-C while a dep server starts still launches the plugin
         session, manifest = self.with_deps(
-            {"d1": mock.Mock(server=object()), "d2": mock.Mock(server=object())}
+            {"d1": mock.Mock(server=mock.Mock(local_only=False)), "d2": mock.Mock(server=mock.Mock(local_only=False))}
         )
         with mock.patch.object(server, "ensure", side_effect=KeyboardInterrupt):
             result = session.invoke_inputs(manifest, "go", {})

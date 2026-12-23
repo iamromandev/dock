@@ -99,7 +99,7 @@ def _container_run(path: Path, root: Path, spec) -> ContainerRun:
 
 
 _BARE_CMD = re.compile(r"[A-Za-z0-9._+-]+")
-_SERVER_KEYS = ("cmd", "args", "port", "health", "start_timeout")
+_SERVER_KEYS = ("cmd", "args", "port", "health", "start_timeout", "local_only")
 
 
 @dataclass(frozen=True)
@@ -111,6 +111,7 @@ class ServerSpec:
     port: int
     health: str = "/health"
     start_timeout: int = 60
+    local_only: bool = False  # never shared over the mesh, and jobs from paired machines may not run the plugin
 
     def key(self) -> str:
         """What the user approves: the command line and the port. A change to either is a new grant."""
@@ -161,7 +162,10 @@ def _server_spec(path: Path, root: Path, spec) -> ServerSpec:
             f"{where} 'health' must be a path starting with '/', ascii, without ?, # or spaces"
         )
     timeout = _int_in(where, "start_timeout", spec.get("start_timeout", 60), 1, 1800)
-    return ServerSpec(cmd, tuple(args), port, health, timeout)
+    local_only = spec.get("local_only", False)
+    if not isinstance(local_only, bool):
+        raise ManifestError(f"{where} 'local_only' must be true or false")
+    return ServerSpec(cmd, tuple(args), port, health, timeout, local_only)
 
 
 _WEIGHTS_KEYS = ("hf", "roots", "files")
