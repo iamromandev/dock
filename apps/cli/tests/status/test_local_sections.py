@@ -41,6 +41,7 @@ def test_local_status_writes_nothing_not_even_a_file_mode(populated):
         "servers",
         "hosted apps",
         "queue",
+        "schedule",
         "flow runs",
         "mesh peers",
         "sent jobs",

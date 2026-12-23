@@ -233,12 +233,56 @@ dock queue run
   kept (a run a remaining job still refers to stays).
 - In `dock shell`, `/queue ...` does the same.
 
+## Schedule
+
+`dock schedule` runs a command or flow at a set time or on a repeat, with no terminal open. It works on macOS only.
+
+```
+dock schedule add --daily 07:30 dm url=https://example.com/a.zip
+dock schedule add --weekly mon,fri 18:00 --retries 2 dm url=https://example.com/a.zip
+dock schedule add --every 6h --yes flow run backup.flow.toml
+dock schedule add --at 02:00 --yes flow run reel topic="baby story"
+dock schedule on
+dock schedule list
+dock schedule rm 2
+dock schedule off
+```
+
+- `add` takes one time, before the command: `--at HH:MM` (once), `--daily HH:MM`, `--weekly DAYS HH:MM` (`mon` to
+  `sun`, comma-separated) or `--every N{m,h,d}` (5 minutes to 30 days, counted from when you add it). It checks the
+  command as `dock queue add` does, and saves the folder you are in, `--in` / `--out` and `--retries`.
+- A flow is shown and asks `Schedule this flow? [y/N]` when you add it (`--yes` skips it; without a terminal it needs
+  `--yes`). Its own copy is kept, so later edits to the file do not change what runs.
+- `on` starts an agent that checks every minute, also after you log in again. A due schedule becomes a queue job,
+  marked `(schedule N)` in `dock queue list`. The agent runs only those jobs: jobs you queued by hand wait for
+  `dock queue run`. If a `dock queue run` is already open, it runs the scheduled job.
+- The Mac must be awake and you must be logged in. If times were missed while the Mac slept or was shut down, each
+  schedule runs once, late. If the last job of a schedule is still queued or running, the next turn is skipped.
+- A scheduled run never waits for an answer: anything that would ask fails the job. Notifications are the same as for
+  `dock queue run`. Docker (or Podman) must be running.
+- `list` shows whether the agent is on and, for each schedule, its next run and last result. `rm` deletes a schedule; a
+  job already queued or running stays.
+- `off` stops the agent and keeps the schedules. Times that pass while it is off do not run later (an `--at` one shows
+  `missed`). A job the agent is running is cancelled. Queued jobs stay, and run at the next `dock schedule on` or
+  `dock queue run`.
+- `on` saves `PATH`, `LANG`, `LC_*`, `TZ` and your `DOCK_*` settings for scheduled runs. It leaves out anything that may
+  hold a secret: a name with `TOKEN`, `KEY`, `SECRET` or `PASSWORD`, or a URL with a user name or password. `add`
+  refuses a command whose plugin uses a variable that is set but would not be saved. Run `dock schedule on` again after
+  you change a setting, or move or reinstall dock.
+- macOS may ask to let Python use a folder such as Desktop, Documents or Downloads. The agent opens the folders of a new
+  schedule at its next check (about a minute after `add` when it is on), so answer the prompt then. macOS may ask again
+  after a Python upgrade.
+- After `dock plugin update`, scheduled flows that use the updated plugin fail until you remove and add them again.
+- The agent's own messages are in `$DOCK_HOME/schedule/agent.log`. `dock status` shows the next runs and `dock doctor`
+  checks the agent.
+- In `dock shell`, `/schedule ...` does the same.
+
 ## Status
 
-`dock status` prints one read-only screen of what dock is doing, in seven sections: this machine (free and total
-memory, GPU), servers dock started, hosted apps, the queue, flow runs you can resume, paired machines and the jobs
-you sent to them. A section lists at most five rows and ends with `… N more: <command>` for the rest; a section that
-cannot be read shows an error line and the others still print.
+`dock status` prints one read-only screen of what dock is doing, in eight sections: this machine (free and total
+memory, GPU), servers dock started, hosted apps, the queue, the schedule (agent on or off and the next runs), flow
+runs you can resume, paired machines and the jobs you sent to them. A section lists at most five rows and ends with
+`… N more: <command>` for the rest; a section that cannot be read shows an error line and the others still print.
 
 - `--local` skips the network: paired machines show `not checked` and sent jobs show their last known state.
   Without it the peers are asked at once and the answer is ready within about 2 s, however many are down; a job whose
@@ -263,7 +307,9 @@ endpoint is shown as `scheme://host:port` only, never with a password, path or q
 `<home>/mesh` as it is and change nothing: no folder yet prints `mesh: not set up`; otherwise the key and certificate
 (`fail` when damaged, mismatched or expired, `warn` under 30 days left), the gateway (a `warn` with
 `dock mesh serve`, or `--background`, when jobs or model weights are shared and none runs), and each paired machine
-(`warn` when it does not answer within 2 s). It exits 1 when a check failed,
+(`warn` when it does not answer within 2 s). With a schedule or an agent there is also a `schedule` group: it warns
+when the agent is off or not loaded, and fails when its dock path is gone or it has not checked for 5 minutes while no
+scheduled job runs. It exits 1 when a check failed,
 2 on a usage error. In `dock shell`, use `/doctor`; it cannot be
 queued.
 

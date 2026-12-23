@@ -28,7 +28,7 @@ from src.ui.ui import live_mode, make_ui
 PROMPT = "dock> "
 BUILTINS = ["help", "version", "plugin", "search", "status", "doctor", "clean", "exit", "quit"]
 SLASH = ["help", "exit", "quit", "clear", "status", "doctor", "clean", "version", "plugin", "search",  # the same handlers, after a "/"
-         "bg", "tasks", "cancel", "fg", "do", "servers", "queue"]                          # and the ones only a "/" has
+         "bg", "tasks", "cancel", "fg", "do", "servers", "queue", "schedule"]                          # and the ones only a "/" has
 NO_TASKS = "background tasks need the interactive terminal"
 PLUGIN_SUBS = ["list", "info", "install", "build", "remove", "update"]
 
@@ -270,6 +270,8 @@ class Shell:
                 self._servers(main, args)
             elif slash and name == "queue":
                 self._queue(args)
+            elif slash and name == "schedule":
+                self._schedule(args)
             elif slash and name == "do":
                 self._do(main, line.lstrip()[3:].strip())
             elif self.dock is not None and self._unknown(name):
@@ -321,6 +323,19 @@ class Shell:
         self._hide()
         try:  # its messages say what went wrong: no "exit N" line
             queue.cmd_queue(self.store, args, verbose=self.verbose, interactive=self.interactive, ask=self.ask)
+        except KeyboardInterrupt:  # Ctrl-C: back to the prompt
+            print()
+
+    def _schedule(self, args: list[str]) -> None:
+        """`/schedule …`: the same as `dock schedule …`, but for the agent's own `check`, which would load the saved
+        settings into this shell and run jobs in it: it only gets the usage text."""
+        from src.commands import schedule
+
+        self._hide()
+        if args[:1] == ["check"]:
+            args = []
+        try:
+            schedule.cmd_schedule(self.store, args, interactive=self.interactive, ask=self.ask)
         except KeyboardInterrupt:  # Ctrl-C: back to the prompt
             print()
 

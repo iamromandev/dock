@@ -36,9 +36,10 @@ class UnreadableJob(Exception):
 
 
 class LockHeld(Exception):
-    def __init__(self, pid: int):
+    def __init__(self, pid: int, scheduled: bool = False):
         super().__init__(f"already running (pid {pid})")
         self.pid = pid
+        self.scheduled = scheduled  # the holder runs scheduled jobs only (`dock schedule check`)
 
 
 @dataclass
@@ -69,6 +70,8 @@ class Job:
     attempt: int = 0  # 0 for an added job, k for the k-th automatic retry
     retry_of: int | None = None  # the first job of a chain of automatic retries
     ahead: bool = False  # runs before other queued jobs (an automatic retry)
+    schedule: int | None = None  # the schedule that added it, kept by automatic retries only
+    turn: int | None = None  # that schedule's number for it: one job per (schedule, turn)
 
 
 _FIELDS = {f.name for f in dataclasses.fields(Job)}
@@ -94,6 +97,17 @@ def _stop(pid: int, kill_after: float) -> None:
     if _alive(pid):
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGKILL)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace path with text, mode 0600, through a temporary file beside it."""
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def _job_id(path: Path) -> int | None:
@@ -134,6 +148,10 @@ def _load(path: Path) -> Job:
         or type(job.ahead) is not bool
     ):
         raise ValueError("bad retry fields")
+    if (job.schedule is None) != (job.turn is None) or any(
+        v is not None and (type(v) is not int or v < 1) for v in (job.schedule, job.turn)
+    ):
+        raise ValueError("bad schedule fields")
     if not _run_fields_ok(job):  # the job still loads: it just starts over
         job.run, job.resume, job.resume_from = None, False, None
     return job
@@ -173,13 +191,7 @@ class Queue:
         return self.jobs_dir / f"{job_id:08d}.json"
 
     def _write_file(self, path: Path, text: str) -> None:
-        tmp = path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        write_private(path, text)
 
     def _write(self, job: Job) -> None:
         self._write_file(self._path(job.id), json.dumps(dataclasses.asdict(job)))
@@ -219,6 +231,8 @@ class Queue:
         attempt: int = 0,
         retry_of: int | None = None,
         ahead: bool = False,
+        schedule: int | None = None,
+        turn: int | None = None,
     ) -> Job:
         job_id = self._next_id()
         args = list(args)
@@ -241,6 +255,8 @@ class Queue:
             attempt=attempt,
             retry_of=retry_of,
             ahead=ahead,
+            schedule=schedule,
+            turn=turn,
         )
         self._write(job)
         self._write_file(self.root / "next_id", str(job.id + 1))
@@ -257,14 +273,37 @@ class Queue:
         snapshot: str | None = None,
         label: str | None = None,
         retries: int = 0,
+        schedule: int | None = None,
+        turn: int | None = None,
+        jobs: list[Job] | None = None,
     ) -> Job:
         """A new queued job. With `snapshot` (a flow's text), that text is saved as the job's snapshot_path, 0600,
         and its path is appended to args, in the same locked step as the job itself. `retries` (0..MAX_RETRIES) is
-        how often a failed run is retried automatically; ValueError outside it."""
+        how often a failed run is retried automatically; ValueError outside it. With `schedule` and `turn`, a job that
+        already has that pair is returned and nothing is added; it is looked for in `jobs`, a list already read by a
+        caller that lets nobody else add the pair meanwhile, else in `jobs()`."""
         if type(retries) is not int or not 0 <= retries <= MAX_RETRIES:
             raise ValueError(f"retries must be 0 to {MAX_RETRIES}")
+        if (schedule is None) != (turn is None):
+            raise ValueError("schedule and turn go together")
         with self._changing():
-            return self._add(args, cwd, in_dir, out_dir, kind, grants, snapshot, label, retries=retries)
+            if schedule is not None:
+                for job in self.jobs() if jobs is None else jobs:
+                    if (job.schedule, job.turn) == (schedule, turn):
+                        return job
+            return self._add(
+                args,
+                cwd,
+                in_dir,
+                out_dir,
+                kind,
+                grants,
+                snapshot,
+                label,
+                retries=retries,
+                schedule=schedule,
+                turn=turn,
+            )
 
     def _get(self, job_id: int) -> Job | None:
         path = self._path(job_id)
@@ -276,10 +315,10 @@ class Queue:
             _warn(path, e)
             return None
 
-    def claim_next(self) -> Job | None:
-        """The lowest queued job, marked running in the same locked step (so a cancel cannot slip in between)."""
+    def claim_next(self, scheduled: bool = False) -> Job | None:
+        """The next_queued job, marked running in the same locked step (so a cancel cannot slip in between)."""
         with self._changing():
-            job = self.next_queued()
+            job = self.next_queued(scheduled)
             if job is not None:
                 job.status, job.started, job.pid = "running", time.time(), None
                 self._write(job)
@@ -324,7 +363,8 @@ class Queue:
         gives a reason (or raises) makes the new job start over.
 
         With `auto` the new job is the next automatic attempt of the job's chain: it runs ahead of the other queued
-        jobs, and there is none (None, None) when the job has no retries left."""
+        jobs, and there is none (None, None) when the job has no retries left. Only such an attempt stays a job of
+        its schedule."""
         with self._changing():
             job = self._get(job_id)
         if job is None or job.status not in ("failed", "cancelled") or (auto and job.attempt >= job.retries):
@@ -367,6 +407,8 @@ class Queue:
                 attempt=job.attempt + 1 if auto else 0,
                 retry_of=(job.retry_of or job.id) if auto else None,
                 ahead=auto,
+                schedule=job.schedule if auto else None,
+                turn=job.turn if auto else None,
             )
             return new, why
 
@@ -397,8 +439,18 @@ class Queue:
             os.close(fd)  # releases a lock the probe took
         return False
 
-    def _cleanable(self, everything: list[Job], before: float | None) -> list[Job]:
-        pending: set[int] = set()  # chains (by first job) with an attempt queued, running or still to be made
+    def scheduled_runner(self) -> bool:
+        """Whether a runner of scheduled jobs (`lock(scheduled=True)`) has the queue now."""
+        if not self._runner_active():
+            return False
+        try:
+            return (self.root / "runner.lock").read_text(errors="replace").split()[1:] == ["schedule"]
+        except OSError:
+            return False
+
+    def _pending(self, everything: list[Job]) -> set[int]:
+        """The retry chains (by first job) with an attempt queued, running or still to be made."""
+        pending: set[int] = set()
         latest: dict[int, Job] = {}
         for j in everything:
             chain = j.retry_of or j.id
@@ -416,6 +468,17 @@ class Queue:
                     runner = self._runner_active()
                 if runner or time.time() - self._ended(j) < RETRY_GRACE:
                     pending.add(chain)
+        return pending
+
+    def unfinished(self, schedule: int, jobs: list[Job] | None = None) -> bool:
+        """Whether a job of this schedule, or an automatic retry of it, is queued, running or still to be made.
+        `jobs`: a list already read, else `jobs()`."""
+        everything = self.jobs() if jobs is None else jobs
+        pending = self._pending(everything)
+        return any(j.schedule == schedule and (j.retry_of or j.id) in pending for j in everything)
+
+    def _cleanable(self, everything: list[Job], before: float | None) -> list[Job]:
+        pending = self._pending(everything)
         return [
             j
             for j in everything
@@ -488,9 +551,10 @@ class Queue:
                 _warn(p, e)
         return out
 
-    def next_queued(self) -> Job | None:
-        """The lowest queued job that runs ahead (an automatic retry), else the lowest queued job."""
-        queued = [j for j in self.jobs() if j.status == "queued"]
+    def next_queued(self, scheduled: bool = False) -> Job | None:
+        """The lowest queued job that runs ahead (an automatic retry), else the lowest queued job. With `scheduled`,
+        only jobs a schedule added."""
+        queued = [j for j in self.jobs() if j.status == "queued" and not (scheduled and j.schedule is None)]
         return next((j for j in queued if j.ahead), queued[0] if queued else None)
 
     def update(self, job_id: int, only_if: str | None = None, **fields) -> Job | None:
@@ -532,23 +596,24 @@ class Queue:
                 self.update(j.id, status="queued", started=None, pid=None, lstart=None, **again)
 
     @contextlib.contextmanager
-    def lock(self) -> Iterator[None]:
+    def lock(self, scheduled: bool = False) -> Iterator[None]:
         """The runner lock: an flock on runner.lock held for the runner's whole life (the kernel drops it on any
         death, so a reused pid never blocks the queue); raises LockHeld when another runner has it. The pid in
-        the file is only for the message."""
+        the file, and the word `schedule` after it for a `scheduled` runner, are only for the message."""
         path = self.root / "runner.lock"
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)  # not inheritable: children never hold it
         try:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                words = os.read(fd, 32).decode(errors="replace").split()
                 try:
-                    pid = int(os.read(fd, 32).decode().strip() or 0)
+                    pid = int(words[0]) if words else 0
                 except ValueError:
                     pid = 0
-                raise LockHeld(pid) from None
+                raise LockHeld(pid, words[1:] == ["schedule"]) from None
             os.ftruncate(fd, 0)
-            os.write(fd, str(os.getpid()).encode())
+            os.write(fd, f"{os.getpid()}{' schedule' if scheduled else ''}".encode())
             try:
                 yield
             finally:

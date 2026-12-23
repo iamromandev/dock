@@ -1,4 +1,4 @@
-"""dock doctor: a read-only check of the setup (core, plugins, planner) with a `fix:` line under each problem.
+"""dock doctor: a read-only check of the setup (core, plugins, planner, schedule, mesh) with a `fix:` line under each problem.
 
 Each check is a small function that returns Check results and runs under a guard, so one that raises shows as a
 `fail ... error:` line and the others still run. The slow probes (the runtime daemon, port probes, the LLM
@@ -24,11 +24,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from hostkit import isolation, server, uimsg, weights
+from hostkit.launchd import Agent
 from hostkit.manifest import ManifestError
 from hostkit.mesh import identity, runner, tlsctx
 from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import MeshError
+from hostkit.queue import Queue
+from hostkit.schedule import Schedules
 
+from src.commands import schedule
 from src.config import paths
 from src.util.meshfiles import read_peers
 from src.util.proc import run_bounded
@@ -38,6 +42,8 @@ DAEMON_SECONDS = 5.0
 IMAGE_SECONDS = 5.0
 LLM_SECONDS = 3.0
 PEER_SECONDS = 2.0
+LAUNCHD_SECONDS = 3.0
+STALE_SECONDS = 300  # the agent checks every minute
 CERT_WARN_DAYS = 30
 OVERALL_SECONDS = 9.5  # every probe is awaited against one deadline this long from the start
 IMAGE_PARALLEL = 8
@@ -51,12 +57,12 @@ GB = 1024**3
 DEFAULT_LLM = "http://127.0.0.1:11434"
 LLM_VAR = "DOCK_LLM_URL"
 USAGE = "usage: dock doctor [plugin-id...]\n"
-GROUPS = ("core", "plugins", "planner", "mesh")
+GROUPS = ("core", "plugins", "planner", "schedule", "mesh")
 
 
 @dataclass
 class Check:
-    group: str  # "core" | "plugins" | "planner" | "mesh"
+    group: str  # one of GROUPS
     level: str  # "ok" | "warn" | "fail"
     subject: str
     detail: str
@@ -371,6 +377,95 @@ def _llm_check(get: Future | None, url: str, source: str, deadline: float, probl
     return Check("planner", "ok", "llm endpoint", f"answering at {url} ({source})")
 
 
+# schedule ---------------------------------------------------------------------------------------------------------
+@dataclass
+class _Scheduled:
+    schedules: Schedules
+    agent: Agent
+    damaged: list[int]  # ids whose schedule file cannot be read
+    loaded: Future | None = None  # launchd's answer, when there is one to ask for
+
+
+def _schedule_begin(store, launch_agent: Callable) -> _Scheduled | None:
+    """Read the schedule files and ask launchd about the agent; None with no schedule and no agent."""
+    schedules = Schedules(store.home)  # reading creates nothing
+    agent = launch_agent(store.home)
+    found, damaged = schedules.read()
+    if not found and not damaged and not schedule.installed(schedules, agent):
+        return None
+    s = _Scheduled(schedules, agent, damaged)
+    if agent.supported() and schedules.agent().on:
+        s.loaded = _spawn(agent.loaded)  # `launchctl print`: it changes nothing
+    return s
+
+
+def _ago(seconds: float) -> str:
+    return f"{int(seconds)} s ago" if seconds < 120 else f"{int(seconds // 60)} min ago"
+
+
+def _loaded_check(loaded: Future, deadline: float) -> list[Check]:
+    again = "run dock doctor again"
+    try:
+        if _await(loaded, deadline):
+            return []
+    except _Busy:
+        return [Check("schedule", "warn", "agent", BUSY, again)]
+    except TimeoutError:
+        return [Check("schedule", "warn", "agent", "launchd not checked in time", again)]
+    except Exception as e:
+        return [Check("schedule", "warn", "agent", f"cannot ask launchd: {_reason(e)[:200]}", again)]
+    return [Check("schedule", "warn", "agent", "on, but not loaded in launchd", "dock schedule on")]
+
+
+def _job_running(home: Path) -> bool:
+    """Whether the agent is running a job now: it holds the queue's runner lock (probed without waiting)."""
+    return (home / "queue" / "jobs").is_dir() and Queue(home).scheduled_runner()
+
+
+def _agent_checks(store, s: _Scheduled, now: float, deadline: float) -> list[Check]:
+    if not s.agent.supported():
+        fix = "use schedules on a Mac, or remove each one: dock schedule rm <id>"
+        return [Check("schedule", "warn", "agent", "schedules need macOS (launchd)", fix)]
+    if s.schedules.agent_damaged():
+        detail = "agent.json cannot be read, so the agent counts as off"
+        return [Check("schedule", "warn", "agent", detail, "dock schedule on")]
+    state = s.schedules.agent()
+    if not state.on:
+        return [Check("schedule", "warn", "agent", "off: schedules do not run", "dock schedule on")]
+    out = _loaded_check(s.loaded, deadline) if s.loaded is not None else []
+    if not os.path.exists(state.exe):
+        fix = "run `dock schedule on` with the dock you use now"
+        out.append(Check("schedule", "fail", "dock path", f"{state.exe} does not exist", fix))
+    # `schedule on` writes env.json: until the first check after it is due, an old or no last check is no problem
+    try:
+        saved = s.agent.env.stat().st_mtime
+    except FileNotFoundError:
+        saved = None
+    seen = max((t for t in (state.last_check, saved) if t is not None), default=None)
+    if (seen is None or now - seen > STALE_SECONDS) and not _job_running(Path(store.home)):
+        detail = "never" if state.last_check is None else _ago(now - state.last_check)
+        fix = (
+            "if the Mac just woke, run dock doctor again in a minute; "
+            f"else see {s.agent.log} and run dock schedule on"
+        )
+        out.append(Check("schedule", "fail", "last check", detail, fix))
+    if not out:
+        last = state.last_check
+        checked = "not checked yet" if last is None else f"last check {_ago(max(0.0, now - last))}"
+        out = [Check("schedule", "ok", "agent", f"on, {checked}")]
+    return out
+
+
+def _schedule_checks(store, s: _Scheduled | None, now: Callable, deadline: float) -> list[Check]:
+    if s is None:
+        return []
+    out = [
+        Check("schedule", "warn", f"schedule {id}", "its file cannot be read; it does not run", f"dock schedule rm {id}")
+        for id in s.damaged
+    ]
+    return out + _agent_checks(store, s, now().timestamp(), deadline)
+
+
 # mesh -------------------------------------------------------------------------------------------------------------
 @dataclass
 class _Mesh:
@@ -516,6 +611,7 @@ def run_checks(
     probe: Callable = tlsctx.probe,
     now: Callable = lambda: datetime.datetime.now(datetime.UTC),
     peek: Callable = runner.peek,
+    launch_agent: Callable = Agent,
     **_seams,
 ) -> list[Check]:
     t0 = time.monotonic()
@@ -595,6 +691,12 @@ def run_checks(
     ports = {pid: _spawn(probe_port, pid, m) for pid, m in plan if getattr(m, "server", None) is not None}
 
     try:
+        scheduled = _schedule_begin(store, launch_agent)
+        schedule_error: Exception | None = None
+    except Exception as e:
+        scheduled, schedule_error = None, e
+
+    try:
         mesh = _mesh_begin(store, probe)
         mesh_error: Exception | None = None
     except Exception as e:
@@ -653,6 +755,14 @@ def run_checks(
         "llm endpoint",
         lambda: [_llm_check(llm, shown, source, min(overall, t0 + LLM_SECONDS + SLACK), problem)],
     )
+    if schedule_error is not None:
+        out.append(Check("schedule", "fail", "schedule", f"error: {_reason(schedule_error)[:200]}"))
+    else:
+        out += _guard(
+            "schedule",
+            "schedule",
+            lambda: _schedule_checks(store, scheduled, now, min(overall, t0 + LAUNCHD_SECONDS + SLACK)),
+        )
     if mesh_error is not None:
         out.append(Check("mesh", "fail", "mesh", f"error: {_reason(mesh_error)[:200]}"))
     else:

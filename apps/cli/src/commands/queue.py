@@ -12,15 +12,16 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol, TextIO
 
 from hostkit import flow, flowruns, pidstart, uimsg
 from hostkit import notify as notifier
 from hostkit.inputs import UsageError, parse_for
-from hostkit.manifest import ManifestError
+from hostkit.manifest import Manifest, ManifestError
 from hostkit.queue import MAX_RETRIES, Job, LockHeld, Queue
+from hostkit.schedule import Schedules
 
 from src.commands import flow as flow_cmd
 from src.config import paths
@@ -37,7 +38,8 @@ usage: dock queue add [--retries N] <command> [args...]
 
 # Every name main() handles before the plugin lookup (a test checks main.py against it): these cannot be queued.
 BUILTINS = ("help", "-h", "--help", "version", "--version", "-v", "--verbose", "search", "shell", "serve",
-            "plugin", "server", "do", "queue", "flow", "mesh", "jobs", "host", "status", "doctor", "clean")
+            "plugin", "server", "do", "queue", "schedule", "flow", "mesh", "jobs", "host", "status", "doctor",
+            "clean")
 KILL_AFTER = 5.0  # seconds between SIGTERM and SIGKILL of a child
 INT_GRACE = 10.0  # seconds a child gets after Ctrl-C to clean up and exit on its own
 POLL = 2.0  # seconds between looks at an empty queue under --watch
@@ -259,11 +261,11 @@ class _Ends:
         with contextlib.suppress(Exception):
             (self.notify or notifier.desktop)(title, body)
 
-    def idle(self, watching: bool) -> None:
-        """The queue ran out: one summary of the jobs since the last one, if there were any."""
+    def idle(self, body: str) -> None:
+        """No job is left to run: one summary (with `body`) of the jobs since the last one, if there were any."""
         if self.done + self.failed:
             parts = [f"{n} {word}" for n, word in ((self.done, "done"), (self.failed, "failed")) if n]
-            self._post(f"dock queue: {', '.join(parts)}", "queue empty, waiting" if watching else "queue empty")
+            self._post(f"dock queue: {', '.join(parts)}", body)
         self.done = self.failed = 0
 
 
@@ -287,45 +289,19 @@ def _marker(step: int | None) -> str:
 
 
 def _markers(job: Job, resume: int | None = None) -> str:
-    """What follows a job's label: its retry setting or place in a retry chain, then where a resume starts."""
+    """What follows a job's label: its schedule, its retry setting or place in a retry chain, then where a resume
+    starts."""
+    schedule = "" if job.schedule is None else f" (schedule {job.schedule})"
     if job.attempt:
         text = f" (retry {job.attempt} of {job.retries} of job {job.retry_of})"
     else:
         text = f" (retries {job.retries})" if job.retries else ""
-    return text + _marker(resume)
+    return schedule + text + _marker(resume)
 
 
 def describe(job: Job) -> str:
     """A job's label (sanitized) and its markers: the text `queue list` and `dock status` show for it."""
     return f"{_shown(job)}{_markers(job, job.resume_from if job.resume else None)}"
-
-
-def _add_flow(store, args: list[str], yes: bool, interactive: bool | None, ask, retries: int = 0) -> int:
-    """`flow run …`: everything a direct `dock flow run` does before it runs (load, bind, check, show the plan,
-    ask), then the job is saved with what was approved: the flow with its params put in (a plain flow, no
-    [template] table) as the job's snapshot, which is what runs; later edits of the file or template do not
-    count."""
-    plan = flow_cmd.prepare(store, "run", args)
-    if isinstance(plan, int):
-        return plan
-    flow_cmd.show_plan(store, plan)
-    try:
-        if not flow_cmd.confirm(plan.f, plan.path, paths.start_of(store), yes or plan.yes, interactive, ask,
-                                plan.params, question="Queue this flow? [y/N] ", declined="not queued", save=False):
-            return 1
-    except KeyboardInterrupt:
-        _err("")
-        return 130
-    keep = ["--keep"] if plan.keep else []
-    # shown in list and run: the file made absolute (it says which one was approved), a template's name as given
-    target = plan.rest[0] if plan.template else os.path.abspath(plan.path)
-    label = " ".join(["flow", "run", *keep, target, *plan.rest[1:]])
-    job = Queue(store.home).add(["flow", "run", *keep], str(paths.start_of(store)), *_flag_dirs(store, resolved=True),
-                                kind="flow", grants=flow.grants_summary(plan.f, store),
-                                snapshot=flow.to_toml(flow.bind(plan.f, plan.params)), label=label,
-                                retries=retries)
-    print(f"queued {job.id}: {uimsg.sanitize(label)}{_markers(job)}")
-    return 0
 
 
 def _leading_options(args: list[str]) -> tuple[bool, int | None, list[str]] | None:
@@ -351,22 +327,60 @@ def _leading_options(args: list[str]) -> tuple[bool, int | None, list[str]] | No
     return yes, retries, args
 
 
-def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> int:
-    options = _leading_options(args)
-    if options is None:
-        _err(USAGE.rstrip())
-        return 2
-    yes, retries, args = options
-    if not args:
-        _err(USAGE.rstrip())
-        return 2
+@dataclass
+class Prepared:
+    """What `Queue.add` takes for an accepted command or approved flow, and the manifests of the plugins it runs."""
+
+    args: list[str]
+    cwd: str
+    in_dir: str | None
+    out_dir: str | None
+    label: str | None
+    retries: int
+    manifests: list[Manifest]
+    kind: str = "command"
+    grants: list[str] | None = None
+    snapshot: str | None = None
+
+
+def prepare_job(store, args: list[str], *, yes: bool, retries: int, interactive: bool | None, ask,
+                name: str = "queue", question: str = "Queue this flow? [y/N] ", declined: str = "not queued",
+                check: Callable[[list[Manifest]], int | None] | None = None) -> Prepared | int:
+    """Everything `queue add` (and `schedule add`, as `name`) does before it saves: what to save, or the exit code.
+
+    A command is resolved and its args parsed. A flow gets what a direct `dock flow run` does before it runs (load,
+    bind, check, show the plan, ask); what was approved, the flow with its params put in (a plain flow, no
+    [template] table), is the snapshot that runs, so later edits of the file or template do not count. `check` sees
+    the manifests before a flow's approval is asked; an exit code from it refuses."""
     if args[:2] == ["flow", "run"]:
-        return _add_flow(store, args[2:], yes, interactive, ask, retries or 0)
+        plan = flow_cmd.prepare(store, "run", args[2:])
+        if isinstance(plan, int):
+            return plan
+        manifests = [store.get(pid) for pid in dict.fromkeys(step.plugin for step in plan.f.steps)]
+        if check is not None and (code := check(manifests)) is not None:
+            return code
+        flow_cmd.show_plan(store, plan)
+        try:
+            if not flow_cmd.confirm(plan.f, plan.path, paths.start_of(store), yes or plan.yes, interactive, ask,
+                                    plan.params, question=question, declined=declined, save=False):
+                return 1
+        except KeyboardInterrupt:
+            _err("")
+            return 130
+        keep = ["--keep"] if plan.keep else []
+        # shown in list and run: the file made absolute (it says which one was approved), a template's name as given
+        target = plan.rest[0] if plan.template else os.path.abspath(plan.path)
+        in_dir, out_dir = _flag_dirs(store, resolved=True)
+        return Prepared(["flow", "run", *keep], str(paths.start_of(store)), in_dir, out_dir,
+                        " ".join(["flow", "run", *keep, target, *plan.rest[1:]]), retries, manifests,
+                        kind="flow", grants=flow.grants_summary(plan.f, store),
+                        snapshot=flow.to_toml(flow.bind(plan.f, plan.params)))
     if yes:
-        _err("dock: queue: --yes is only for flows")
+        _err(f"dock: {name}: --yes is only for flows")
         return 2
     if args[0] in BUILTINS or args[0].startswith("-"):
-        _err(f"dock: queue: '{uimsg.sanitize(args[0])}' cannot be queued")
+        done = "queued" if name == "queue" else "scheduled"
+        _err(f"dock: {name}: '{uimsg.sanitize(args[0])}' cannot be {done}")
         return 2
     command = args[0]
     try:
@@ -378,8 +392,28 @@ def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> i
     except UsageError as e:
         _err(f"dock: {command}: {e}")
         return 2
-    job = Queue(store.home).add(args, str(paths.start_of(store)), *_flag_dirs(store), retries=retries or 0)
-    print(f"queued {job.id}: {uimsg.sanitize(' '.join(args))}{_markers(job)}")
+    if check is not None and (code := check([manifest])) is not None:
+        return code
+    in_dir, out_dir = _flag_dirs(store)
+    return Prepared(args, str(paths.start_of(store)), in_dir, out_dir, None, retries, [manifest])
+
+
+def _add(store, args: list[str], interactive: bool | None = None, ask=None) -> int:
+    options = _leading_options(args)
+    if options is None:
+        _err(USAGE.rstrip())
+        return 2
+    yes, retries, args = options
+    if not args:
+        _err(USAGE.rstrip())
+        return 2
+    p = prepare_job(store, args, yes=yes, retries=retries or 0, interactive=interactive, ask=ask)
+    if isinstance(p, int):
+        return p
+    job = Queue(store.home).add(p.args, p.cwd, p.in_dir, p.out_dir, kind=p.kind, grants=p.grants,
+                                snapshot=p.snapshot, label=p.label, retries=p.retries)
+    label = p.label if p.label is not None else " ".join(p.args)
+    print(f"queued {job.id}: {uimsg.sanitize(label)}{_markers(job)}")
     return 0
 
 
@@ -388,7 +422,11 @@ def _job_id(text: str) -> int | None:
 
 
 def _cancel(store, job_id: int) -> int:
-    job = Queue(store.home).cancel(job_id)
+    q = Queue(store.home)
+    with _held():
+        job = q.cancel(job_id)
+        if job is not None and job.status == "queued":
+            _record(q, job, "cancelled")
     if job is None:
         _err(f"dock: queue: no job {job_id}")
         return 1
@@ -477,11 +515,24 @@ def _run_job(q: Queue, job: Job, runner: Runner, exe: str, echo: _Echo, verbose:
     return code, last
 
 
-def _finish(q: Queue, job_id: int, **fields) -> None:
+def _record(q: Queue, job: Job, status: str) -> None:
+    """Keep a scheduled job's result with its schedule (`schedule list` shows it after the job is cleared). Called with
+    no queue lock held: the schedules lock is always taken first."""
+    if job.schedule is not None:
+        with contextlib.suppress(Exception):  # recording never fails or changes the job
+            Schedules(q.root.parent).record_result(job.schedule, job.id, status)
+
+
+def _finish(q: Queue, job_id: int, before: Callable[[], None] | None = None, **fields) -> None:
     """Record how a running job ended, with Ctrl-C, SIGTERM and SIGHUP held until it is written; a job no longer
-    running (already recorded) is left as it is."""
+    running (already recorded) is left as it is. `before` is called first, in the same held step, while the job still
+    counts as running; it must be short and not raise."""
     with _held():
-        q.update(job_id, only_if="running", ended=time.time(), **fields)
+        if before is not None:
+            before()
+        job = q.update(job_id, only_if="running", ended=time.time(), **fields)
+        if job is not None:
+            _record(q, job, job.status)
 
 
 def _queue_retry(q: Queue, store, job: Job) -> tuple[tuple[int, int, int] | None, str | None]:
@@ -499,28 +550,36 @@ def _queue_retry(q: Queue, store, job: Job) -> tuple[tuple[int, int, int] | None
 
 
 def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool, ends: _Ends,
-          sleep: Callable[[float], None] = time.sleep) -> bool:
+          sleep: Callable[[float], None] = time.sleep, scheduled: bool = False,
+          before_finish: Callable[[], None] | None = None) -> bool:
     """Claim the next queued job, re-check it (a flow), run it and record how it ended; False when none is queued.
     A job that runs ahead (an automatic retry) is claimed RETRY_WAIT seconds after it was seen first in line.
+    With `scheduled`, only a job a schedule added is claimed, and none once the schedule agent is off.
+    `before_finish` is called when a job's child has ended, just before that is recorded (see _finish); a stop then
+    waits until the job's retry is queued and its end reported too.
 
     No way out leaves the job `running`: a Ctrl-C (SIGTERM, SIGHUP) cancels it and is raised again, any other
     error fails it and the queue goes on."""
     job = None
     logged = False
     try:
-        nxt = q.next_queued()
+        nxt = q.next_queued(scheduled)
         if nxt is not None and nxt.ahead:
             if nxt.id not in ends.announced:  # e.g. found after a runner restart: the end line did not say it
                 echo.write(f"== waiting {RETRY_WAIT:.0f}s before retry job {nxt.id}\n")
             # claim_next below may take another job (the retry was cancelled meanwhile): harmless, it just ran
             # after a wait it did not need
             sleep(RETRY_WAIT)  # no lock held and nothing running: add, list and cancel go on, Ctrl-C ends it
+        if scheduled and not Schedules(q.root.parent).agent().on:  # `schedule off` is about to stop this runner
+            return False
         with _held():  # picked and marked running in one locked step: a cancel cannot slip in
-            job = q.claim_next()
+            job = q.claim_next(scheduled)
         if job is None:
             return False
         reason = _recheck(store, job) if job.kind == "flow" else None
         if reason is not None:  # final: no retry (retries = attempt says so to `dock clean`)
+            if job.schedule is not None:  # queueing the job again would not help the next turn
+                reason = f"{reason.removesuffix(ADD_AGAIN)[:200 - len(SCHEDULE_AGAIN)]}{SCHEDULE_AGAIN}"
             _finish(q, job.id, status="failed", exit=1, error=reason[:200], retries=job.attempt)
             _err(f"dock: queue: job {job.id}: {reason}")
             ends.job(job, "failed", 1, reason, logged=False)
@@ -535,18 +594,19 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
             return True
         logged = True
         code, last = _run_job(q, job, runner, exe, echo, verbose, step, note)
-        if code == 0:
-            _finish(q, job.id, status="done", exit=0)
-            ends.job(job, "done", 0, None, logged=True)
-        else:
-            _finish(q, job.id, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
-            retry, why = _queue_retry(q, store, job)
-            if retry is None and job.attempt < job.retries:  # no retry was queued: the failure is final
-                with _held():
-                    q.update(job.id, only_if="failed", retries=job.attempt)
-            ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True, retry=retry)
-            if why:
-                echo.write(f"starting over: {uimsg.sanitize(why)}\n")
+        with _held() if before_finish is not None else contextlib.nullcontext():
+            if code == 0:
+                _finish(q, job.id, before_finish, status="done", exit=0)
+                ends.job(job, "done", 0, None, logged=True)
+            else:
+                _finish(q, job.id, before_finish, status="failed", exit=code, error=uimsg.sanitize(last)[:200])
+                retry, why = _queue_retry(q, store, job)
+                if retry is None and job.attempt < job.retries:  # no retry was queued: the failure is final
+                    with _held():
+                        q.update(job.id, only_if="failed", retries=job.attempt)
+                ends.job(job, "failed", code, uimsg.sanitize(last) or None, logged=True, retry=retry)
+                if why:
+                    echo.write(f"starting over: {uimsg.sanitize(why)}\n")
     except KeyboardInterrupt:
         if job is not None:
             _finish(q, job.id, status="cancelled")
@@ -555,10 +615,15 @@ def _next(q: Queue, store, runner: Runner, exe: str, echo: _Echo, verbose: bool,
         if job is None:
             raise
         oserror = isinstance(e, OSError)
-        error = uimsg.sanitize(e.strerror if oserror and e.strerror else f"{type(e).__name__}: {e}")[:200]
-        _finish(q, job.id, status="failed", exit=127 if oserror else None, error=error, retries=job.attempt)
-        _err(f"dock: queue: job {job.id}: {error}")
-        ends.job(job, "failed", 127 if oserror else None, error, logged=logged)
+        error = e.strerror if oserror and e.strerror else f"{type(e).__name__}: {e}"
+        if oserror and e.strerror and e.filename is not None:  # the folder or program that is missing or denied
+            error = f"{error}: {os.fsdecode(e.filename) if isinstance(e.filename, bytes) else e.filename}"
+        error = uimsg.sanitize(error)[:200]
+        with _held() if before_finish is not None else contextlib.nullcontext():
+            _finish(q, job.id, before_finish, status="failed", exit=127 if oserror else None, error=error,
+                    retries=job.attempt)
+            _err(f"dock: queue: job {job.id}: {error}")
+            ends.job(job, "failed", 127 if oserror else None, error, logged=logged)
     return True
 
 
@@ -569,8 +634,10 @@ def _catch_stops() -> dict:
     return {s: signal.signal(s, _stopped) for s in (signal.SIGTERM, signal.SIGHUP)}
 
 
-CHANGED = "the flow's plugins or permissions changed since it was queued; add it again"
-NOT_SNAPSHOT = "the job does not run its approved copy of the flow; add it again"
+ADD_AGAIN = "; add it again"
+SCHEDULE_AGAIN = "; add the schedule again"  # the same for a job of a schedule, after any reason
+CHANGED = f"the flow's plugins or permissions changed since it was queued{ADD_AGAIN}"
+NOT_SNAPSHOT = f"the job does not run its approved copy of the flow{ADD_AGAIN}"
 
 
 def _recheck(store, job: Job) -> str | None:
@@ -638,11 +705,15 @@ def _plan_run(q: Queue, store, job: Job) -> tuple[Job, int | None, str | None]:
 
 
 def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bool = False,
-         sleep: Callable[[float], None] = time.sleep, quiet: bool = False, notify=None) -> int:
+         sleep: Callable[[float], None] = time.sleep, quiet: bool = False, notify=None,
+         scheduled: bool = False, before_finish: Callable[[], None] | None = None) -> int:
     """Run the queued jobs in id order until none is left, then exit 0, even when some failed (their status says
     so); with `watch`, wait for more instead (polling every POLL seconds). Ctrl-C, SIGTERM and SIGHUP stop the
     child, cancel its job and exit 130 (the rest stay queued; while idle nothing is marked); 1 when another
     runner has the queue. With stdout closed the current job finishes into its log and the runner stops.
+
+    With `scheduled` (the schedule agent) only jobs that schedules added run, and another runner having the queue is
+    no error: 0, and nothing is said. It ends once the agent is off. `before_finish`: see _next.
 
     A SIGTERM or SIGHUP is then passed to the handler it replaced when that is a Python one (`dock shell`'s way
     out); with the default handler (`dock queue run`) the exit code stays 130."""
@@ -656,23 +727,29 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
     old = _catch_stops()
     stopped: int | None = None
     try:
-        with q.lock():
+        with q.lock(scheduled):
             q.requeue_orphans()
             idle = False
             while echo.ok:
-                if _next(q, store, runner or subprocess_runner, exe, echo, verbose, ends, sleep):
+                if _next(q, store, runner or subprocess_runner, exe, echo, verbose, ends, sleep, scheduled,
+                         before_finish):
                     idle = False
                     continue
                 if not watch:
-                    ends.idle(False)
+                    ends.idle("scheduled jobs finished" if scheduled else "queue empty")
                     break
                 if not idle:
                     echo.write("queue empty, waiting (Ctrl-C to stop)\n")
-                    ends.idle(True)
+                    ends.idle("queue empty, waiting")
                     idle = True
                 sleep(POLL)
     except LockHeld as e:
-        _err(f"dock: queue: already running (pid {e.pid})")
+        if scheduled:
+            return 0
+        if e.scheduled:
+            _err(f"dock: queue: scheduled jobs are running (pid {e.pid}); try again when they are done")
+        else:
+            _err(f"dock: queue: already running (pid {e.pid})")
         return 1
     except KeyboardInterrupt as e:
         if isinstance(e, Stopped):

@@ -10,8 +10,12 @@ HOST_SRC = SRC.parents[2] / "packages" / "py" / "hostkit" / "src" / "hostkit"
 HOST = {p.stem for p in HOST_SRC.glob("*.py")} - {"__init__"}
 # The CLI's own modules that happen to share a name with a host module: they hold real code (and are
 # imported as `src.commands.flow` / `src.ui`); anything else with a host name is a copy or a shim.
-OWN = {"src/commands/flow.py", "src/commands/queue.py", "src/ui/ui.py"}
-OWN_DOTTED = {"src.commands.flow", "src.commands.queue", "src.ui", "src.ui.ui"}
+OWN = {
+    "src/commands/flow.py", "src/commands/queue.py", "src/commands/schedule.py", "src/ui/ui.py", "src/util/threads.py",
+}
+OWN_DOTTED = {
+    "src.commands.flow", "src.commands.queue", "src.commands.schedule", "src.ui", "src.ui.ui", "src.util.threads",
+}
 
 
 def _py(root: Path) -> list[Path]:
@@ -107,8 +111,10 @@ def test_planted_violations_are_flagged(tmp_path):
     (host / "flow.py").write_text('"""doc"""\n\ndef run():\n    return 1\n', encoding="utf-8")
     (host / "ui.py").write_text("class UI: ...\n", encoding="utf-8")
     (host / "queue.py").write_text("class Q: ...\n", encoding="utf-8")
-    src = _plant(tmp_path / "a", {"commands/flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "commands/queue.py": "class Q: ...\n", "ui/ui.py": "class UI: ...\n"})
-    assert len(_own_copies(src, host)) == 3
+    (host / "schedule.py").write_text("class S: ...\n", encoding="utf-8")
+    (host / "threads.py").write_text("class T: ...\n", encoding="utf-8")
+    src = _plant(tmp_path / "a", {"commands/flow.py": '"""other doc"""\n\ndef run():\n    return 1\n', "commands/queue.py": "class Q: ...\n", "commands/schedule.py": "class S: ...\n", "ui/ui.py": "class UI: ...\n", "util/threads.py": "class T: ...\n"})
+    assert len(_own_copies(src, host)) == 5
     src = _plant(tmp_path / "b", {"store/__init__.py": "X = 1\n", "ui/__init__.py": ""})
     assert _moved_back(src) == ["src/store"]
     src = _plant(tmp_path / "c", {"a.py": "try:\n    from hostkit.store import *\nexcept ImportError:\n    pass\n"})

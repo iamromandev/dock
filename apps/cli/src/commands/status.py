@@ -1,5 +1,5 @@
-"""dock status: one read-only screen of what dock is doing (this machine, servers, hosted apps, queue, flow runs,
-mesh peers, sent jobs). Each section has its own collector and its own error guard."""
+"""dock status: one read-only screen of what dock is doing (this machine, servers, hosted apps, queue, schedule,
+flow runs, mesh peers, sent jobs). Each section has its own collector and its own error guard."""
 
 from __future__ import annotations
 
@@ -13,13 +13,16 @@ from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hostkit import flowruns, server, uimsg
+from hostkit import flowruns, server, timing, uimsg
 from hostkit.host import apps
 from hostkit.host.runtime import for_store
+from hostkit.launchd import Agent
 from hostkit.mesh import hostinfo, identity, jobclient, tlsctx
 from hostkit.mesh.wire import MeshError
 from hostkit.queue import Queue
+from hostkit.schedule import Schedules
 
+from src.commands import schedule
 from src.commands.queue import describe
 from src.util.meshfiles import read_json, read_peers
 from src.util.threads import spawn
@@ -136,6 +139,30 @@ def _queue(store, now: float) -> Section:
     )
     rows = [_clean(f"job {j.id} {j.status} {_age(now - j.created)}  ") + describe(j) for j in shown]
     return Section("queue", header, rows, "dock queue list")
+
+
+def _schedule(store, now: float, platform: str) -> Section:
+    schedules = Schedules(store.home)  # reading creates nothing
+    agent = Agent(store.home, platform=platform)
+    found, damaged = schedules.read()
+    if not found and not damaged and not schedule.installed(schedules, agent):
+        return Section("schedule", "none")
+    on = schedules.agent().on
+    header = [f"agent {'on' if on else 'off'}"]
+    if schedules.agent_damaged():
+        header.append("agent.json cannot be read")
+    if damaged:
+        header.append(f"{len(damaged)} unreadable schedule file{'s' if len(damaged) != 1 else ''}")
+    if not agent.supported():
+        header.append("schedules need macOS")
+    due = [(schedule.next_run(s, on, now), s) for s in found]
+    due.sort(key=lambda d: (d[0] is None, d[0] or 0, d[1].id))  # missed ones last
+    rows = [
+        _clean(f"{'missed' if at is None else schedule.when(at)}  schedule {s.id}  {timing.describe(s.timing)}  ")
+        + schedule.shown(s)
+        for at, s in due
+    ]
+    return Section("schedule", ", ".join(header), rows, "dock schedule list")
 
 
 def _runs(store, now: float) -> Section:
@@ -270,6 +297,7 @@ def snapshot(
     clock: Callable[[], float] = time.time,
     probe: Callable | None = None,
     list_jobs: Callable | None = None,
+    platform: str = sys.platform,
     **_seams,
 ) -> list[str]:
     now = clock()
@@ -287,6 +315,7 @@ def snapshot(
         _guard("servers", lambda: _servers(started, now, deadline)),
         _guard("hosted apps", lambda: _hosted(store, runner)),
         _guard("queue", lambda: _queue(store, now)),
+        _guard("schedule", lambda: _schedule(store, now, platform)),
         _guard("flow runs", lambda: _runs(store, now)),
         *net_sections,
     ]

@@ -40,8 +40,9 @@ built-in:
   plugin update [--dry-run] [--yes] [<id>...]
                             update installed plugins from the catalog
   status [--local] [--watch]
-                            one screen of what dock is doing: this machine, servers, hosted apps, queue, flow
-                            runs, paired machines, sent jobs (--local: skip the network; --watch: redraw every 5 s)
+                            one screen of what dock is doing: this machine, servers, hosted apps, queue,
+                            schedule, flow runs, paired machines, sent jobs (--local: skip the network;
+                            --watch: redraw every 5 s)
   doctor [plugin-id...]     check the setup read-only: container runtime, config, disk, plugins (image, weights,
                             port), planner; a fix: line under each problem; exits 1 when a check failed
   clean [weights|runs|logs|leftovers ...] [--dry-run] [--yes] [--older-than N{m,h,d}]
@@ -79,6 +80,13 @@ built-in:
                             queue a failed or cancelled job again, as a new job; a flow resumes from the
                             step that broke (--fresh starts it over)
   queue clear               delete done, failed and cancelled jobs and their logs
+  schedule add (--at HH:MM | --daily HH:MM | --weekly DAYS HH:MM | --every N{m,h,d}) [--retries N] <command> [args...]
+                            queue a command at a set time or on a repeat (macOS only)
+  schedule add <timing> [--yes] [--retries N] flow run [--keep] <file|template> [name=value...]
+                            schedule a flow: checked, shown and approved now, its own copy runs
+  schedule list             list the schedules, their next run and last result, and whether the agent is on
+  schedule rm <id>          delete a schedule (a job already queued or running stays)
+  schedule on|off           start or stop the agent that runs due schedules with no terminal open
   mesh pair [--port 7900]   pair this machine with another on the LAN: shows a 6-digit code (valid 2 minutes)
                             and announces itself while it waits
   mesh join [--address host[:port]] [--name <name>]
@@ -157,7 +165,7 @@ built-in:
   search <word>...          find installed commands by name, summary or keyword
   status [--local] [--watch]
                             list running plugins with idle time, then machine, servers, hosted apps, queue,
-                            flow runs, paired machines and sent jobs (--local: no network)
+                            schedule, flow runs, paired machines and sent jobs (--local: no network)
   doctor [plugin-id...]     check the setup read-only (runtime, config, disk, plugins, planner)
   clean [weights|runs|logs|leftovers ...] [--dry-run] [--yes] [--older-than N{m,h,d}]
                             show what dock keeps on disk with sizes; deletes only with --yes in the shell
@@ -187,6 +195,11 @@ slash commands (the same as the built-ins, after a "/"):
   /queue run [--watch]      run the queued jobs here, one at a time (Ctrl-C stops)
   /queue cancel|retry <id>  cancel a queued job, or queue a failed or cancelled one again
   /queue clear              delete finished jobs and their logs
+  /schedule add <timing> <command> [args...]
+                            queue a command (or [--yes] flow run ...) at a set time or on a repeat
+  /schedule list            list the schedules and whether the agent is on
+  /schedule rm <id>         delete a schedule
+  /schedule on|off          start or stop the agent
 
 anything else runs a plugin command: <command> [args...]
 """
@@ -462,7 +475,9 @@ def main(argv: list[str] | None = None) -> int:
                 if new is not None and old is not None:
                     raise ManifestError(f"{flag} given more than once")
             flag_in, flag_out, argv = got_in or flag_in, got_out or flag_out, rest
-        if argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version", "doctor", "clean"):
+        if argv in (["schedule", "check"], ["schedule", "list"], ["schedule", "off"]):
+            dirs = None  # schedules have their own folders: a bad [paths] must not stop the agent, or stopping it
+        elif argv[:1] and argv[0] in ("help", "-h", "--help", "version", "--version", "doctor", "clean"):
             dirs = None  # these need no folders (doctor reports a bad [paths] itself), so it must not block them
             if argv[0] in ("doctor", "clean") and (flag_in or flag_out):
                 print(f"dock: {argv[0]} ignores --in/--out", file=sys.stderr)
@@ -510,6 +525,10 @@ def main(argv: list[str] | None = None) -> int:
             from src.commands import queue
 
             return queue.cmd_queue(store, argv[1:], verbose=verbose)
+        if argv[0] == "schedule":
+            from src.commands import schedule
+
+            return schedule.cmd_schedule(store, argv[1:])
         if argv[0] == "mesh":
             from src.commands import mesh
 

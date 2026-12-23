@@ -43,6 +43,19 @@ def scratch_hub(monkeypatch, tmp_path):
     return hub
 
 
+@pytest.fixture(autouse=True)
+def no_launchd(monkeypatch, tmp_path):
+    """`dock schedule on|off` never reaches the user's launchd: the default LaunchAgents folder is a temporary one and
+    a real launchctl call fails the test."""
+    from hostkit import launchd
+
+    def refuse(argv, timeout):
+        pytest.fail(f"a real launchctl call: {argv}")
+
+    monkeypatch.setattr(launchd, "AGENTS_DIR", tmp_path / "LaunchAgents")
+    monkeypatch.setattr(launchd, "run_bounded", refuse)
+
+
 class _NoApps:
     def run(self, args: list[str]) -> Result:
         return Result(0, "")
