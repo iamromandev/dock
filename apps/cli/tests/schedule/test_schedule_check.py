@@ -448,6 +448,7 @@ def test_a_check_of_100_schedules_with_none_due_is_quick_and_starts_nothing(stor
 
 
 def test_main_runs_a_check_without_the_configured_folders(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)  # restored at the end: the last main() moves into the out folder
     home = tmp_path / "home"
     home.mkdir()
     (home / "config.toml").write_text(f'[paths]\nout = "{tmp_path}/out"\n')
