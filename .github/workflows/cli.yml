@@ -1,5 +1,5 @@
-# Lints and type-checks the CLI (apps/cli/) on every push and pull request to dev and main. Tests are not run here.
-# The dm plugin's checks run in dm.yml. The steps call uv directly, the same commands as apps/cli/moon.yml's check-ci.
+# Lints, type-checks and tests the CLI (apps/cli/) on every push and pull request to dev and main. The dm plugin's
+# checks run in dm.yml. The steps call uv directly, the same commands as apps/cli/moon.yml's check-ci and test.
 name: CLI
 
 on:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   cli:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/cli
@@ -31,3 +31,6 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ty check .
+      # Some tests build and start a real plugin container from this image.
+      - run: docker pull --quiet python:3.15.2-slim
+      - run: uv run pytest

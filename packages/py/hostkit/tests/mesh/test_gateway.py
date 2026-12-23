@@ -156,8 +156,9 @@ def test_an_unpaired_cert_gets_no_answer(world):
     live = world.start()
     with pytest.raises((MeshError, OSError)) as caught:
         ask(world, live, {"op": "list"}, ident=world.c)
-    # the client sees the TLS alert as a reset or an SSL error, or the connection ending early; never a timeout
-    assert isinstance(caught.value, ConnectionResetError | ssl.SSLError) or "ended early" in str(
+    # the client sees the TLS alert as a reset, a broken pipe (Linux) or an SSL error, or the connection ending early;
+    # never a timeout
+    assert isinstance(caught.value, ConnectionResetError | BrokenPipeError | ssl.SSLError) or "ended early" in str(
         caught.value
     ), repr(caught.value)
     assert _wait_for(lambda: world.lines)

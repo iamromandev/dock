@@ -84,8 +84,9 @@ Project ids are `cli`, `server`, `cross`, `hostkit`, `plugkit`, `protocol` and t
   - No sleep-based races: wait on an event, a message or a join with a timeout.
 - After changing `plugkit`, run every plugin's tests (they use the kit through the path dependency), then reinstall
   the plugins.
-- CI (`.github/workflows/`) runs on pushes and PRs to `dev` and `main`. It lints and type-checks `cli` and `dm`, and
-  tests `plugkit`. It doesn't run the CLI or plugin tests, so run them locally.
+- CI (`.github/workflows/`) runs on pushes and PRs to `dev` and `main`. It lints, type-checks and tests
+  `cli` and `hostkit` on Linux, lints and type-checks `dm`, and tests `plugkit` when it changes. It doesn't run the
+  plugin tests, so run them locally.
 
 ## Commits and PRs
 
