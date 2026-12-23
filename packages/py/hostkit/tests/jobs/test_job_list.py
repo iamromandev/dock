@@ -39,7 +39,8 @@ def test_list_shows_a_finished_job_with_its_exit_and_remembers_it(rig, tmp_path)
     wait_for(lambda: host.js._load(int(job_id[4:]))["status"] == "done")
     [row] = jobclient.list_jobs(rig.store)
     assert (row.id, row.status, row.exit, row.note) == (job_id, "done", 0, None)
-    assert Sent(rig.store).list()[0].last["status"] == "done"
+    last = Sent(rig.store).list()[0].last
+    assert last is not None and last["status"] == "done"
 
 
 def test_unreachable_machines_give_the_last_known_state_within_the_deadline(rig, tmp_path):

@@ -81,7 +81,7 @@ class TwoInvokes(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.make_ui = None
         self.session = Session(Store(Path(tmp.name)), lambda _id: self.make_ui())
-        self.manifest = mock.Mock(permissions=[])
+        self.manifest = mock.Mock(permissions=[], uses_servers=(), server=None)
         self.manifest.id = "p"
         for patch in (
             mock.patch.object(lifecycle, "PluginProcess", FakeProc),
