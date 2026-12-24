@@ -1,12 +1,14 @@
 package dev.dock.cross
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-enum class FieldKind { Text, Number, Checkbox }
+/** [Lines] is a list of strings, typed one per line. */
+enum class FieldKind { Text, Number, Checkbox, Lines }
 
 /** One form field. [initial] is the declared default as text (`true`/`false` for a checkbox). */
 data class Field(
@@ -25,9 +27,13 @@ object InputForm {
             when (i.type) {
                 "int" -> Field(i.name, FieldKind.Number, i.required, default ?: "")
                 "bool" -> Field(i.name, FieldKind.Checkbox, i.required, ((i.default as? JsonPrimitive)?.booleanOrNull ?: false).toString())
+                "list" -> Field(i.name, FieldKind.Lines, i.required, "")
                 else -> Field(i.name, FieldKind.Text, i.required, default ?: "")
             }
         }
+
+    private fun entries(text: String): List<JsonPrimitive> =
+        text.lines().mapNotNull { line -> line.trim().takeIf { it.isNotEmpty() }?.let(::JsonPrimitive) }
 
     /**
      * The `inputs` object for `run` from the form's [values] (by field name). Blank optional values, and bools left at their declared default, are left out so the
@@ -54,6 +60,8 @@ object InputForm {
                     }
                     if (i.type == "int") {
                         put(i.name, requireNotNull(text.takeIf { INT.matches(it) }?.toLongOrNull()) { "${i.name} must be a whole number" })
+                    } else if (i.type == "list") {
+                        put(i.name, JsonArray(entries(text)))
                     } else {
                         put(i.name, text)
                     }

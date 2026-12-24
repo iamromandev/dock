@@ -1,8 +1,10 @@
 package dev.dock.cross
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -78,5 +80,29 @@ class InputFormTest {
             },
             InputForm.toJson(flags, mapOf("on" to "false", "off" to "true")).getOrThrow(),
         )
+    }
+
+    // Bug caught: a list is sent as one string, which the server refuses, or a path with spaces or commas is split.
+    @Test
+    fun aListTakesOneEntryPerLineAndIsSentAsAnArray() {
+        val files = listOf(InputInfo("files", "list", true, null))
+        assertEquals(listOf(Field("files", FieldKind.Lines, true, "")), InputForm.fields(files))
+        assertEquals(
+            buildJsonObject {
+                putJsonArray("files") {
+                    add("/a b, c.pdf")
+                    add("d.pdf")
+                }
+            },
+            InputForm.toJson(files, mapOf("files" to " /a b, c.pdf \r\n\n  \nd.pdf\n")).getOrThrow(),
+        )
+    }
+
+    // Bug caught: a list of blank lines passes as filled in, or an empty optional list is sent.
+    @Test
+    fun aBlankListIsMissingWhenRequiredAndOmittedWhenOptional() {
+        val blank = mapOf("files" to " \n\n")
+        assertTrue(InputForm.toJson(listOf(InputInfo("files", "list", true, null)), blank).isFailure)
+        assertEquals(buildJsonObject {}, InputForm.toJson(listOf(InputInfo("files", "list", false, null)), blank).getOrThrow())
     }
 }
