@@ -12,7 +12,7 @@ process and talks to it over stdin/stdout.
   stack traces) goes to **stderr**; the host writes it to
   `$DOCK_HOME/logs/<plugin-id>.log`.
 - The plugin never touches the terminal. All user-facing I/O goes through the
-  `output`, `log`, `bar`, `table`, `panel`, `clear`, `prompt_user` and `form` messages, so the host owns the UI.
+  `output`, `log`, `bar`, `table`, `panel`, `clear`, `prompt_user`, `form` and `pick` messages, so the host owns the UI.
 
 
 ## Environment the host sets
@@ -137,12 +137,19 @@ when it ends (success, error or cancel) the host shows their final state and for
 
 | Method        | Params            | Result                           |
 |---------------|-------------------|----------------------------------|
-| `prompt_user` | `{prompt}`        | `{text}` or `{eof: true}` when input has ended |
+| `prompt_user` | `{prompt, kind?}` | `{text}` or `{eof: true}` when input has ended |
 | `form`        | `{title?, fields}` | `{values: {name: value}}` or `{eof: true}` when input has ended |
+| `pick`        | `{title?, columns, rows}` | `{keys: [key]}` or `{eof: true}` when input has ended |
 | `llm.chat`    | `{system, text, model?, num_ctx?, format?, timeout?}` | `{content, done_reason, prompt_tokens, answer_tokens}` |
 
 Any other request from a plugin (`call` and `http` included), and `llm.chat` from a plugin without the `llm`
 permission, is answered with error `-32601`.
+
+`kind` is optional. `"confirm"` marks a yes or no question. A host that shows it as two buttons answers `y` or `n`; any
+other host passes on what the user typed, an empty text included. So a plugin must take `y` and `yes` as a yes and
+everything else as a no. Any other `kind` counts as absent, and a host that does not know `kind` ignores it.
+
+`pick` and `kind` are additive in version 2: a host that does not know `pick` answers it with `-32601`.
 
 ### llm.chat
 
@@ -194,6 +201,32 @@ A form that is cancelled (Ctrl-C) ends the run the same way a cancelled `prompt_
 arrives after the plugin was cancelled is dropped. In plain mode (below) a field is asked up to 3 times, and a
 form with no valid answer gets error `-32602`.
 
+### Picks
+
+`pick` asks the user to choose any number of rows, from none to all, from a list.
+
+| Part      | Rule |
+|-----------|------|
+| `title`   | optional string |
+| `columns` | 1 to 16 strings |
+| `rows`    | 0 to 1,000 objects |
+| `key`     | string of 1 to 64 characters, unique, without control or format characters |
+| `cells`   | strings, exactly one per column |
+| `group`, `blocked` | optional strings; an empty one counts as absent. `blocked` is why the row cannot be chosen |
+| `size`    | optional size in bytes: a whole number from 0 to 2^53 - 1 |
+| `ticked`  | optional boolean, `false` by default: chosen at the start. Refused together with `blocked` |
+
+The result is `{keys}`, the chosen keys in the order of the list, or `{eof: true}` when input has ended. An empty
+`keys` is a valid answer and differs from the end of input. The host never passes on a key that was not in the list,
+that is blocked, or that is given twice: such an answer is error `-32602`. A host may answer `{"keys": []}` without
+asking when no row can be chosen; the terminal does so, after showing the list.
+
+In the terminal the list is numbered, and the answer is numbers and ranges such as `1,3-5`, `all` (blocked rows
+left out), `none`, or an empty line for the ticked rows. A wrong answer is explained and asked again, up to 3 times,
+in live and plain mode alike; then the request gets error `-32602`.
+
+A malformed list is refused with error `-32602` and the reason, and is shown to nobody.
+
 ## Limits and invalid messages
 
 | What                         | Limit |
@@ -202,11 +235,12 @@ form with no valid answer gets error `-32602`.
 | live areas per `invoke`      | 32 |
 | table columns / rows         | 64 / 10,000 |
 | form fields / choices        | 32 / 256 |
+| pick columns / rows          | 16 / 1,000 |
 
 A message with a missing or wrongly typed field, or over a limit, is *invalid*. An invalid notification is dropped
 and logged to the plugin's log file as `[invalid <method>] <reason>` (method and reason on one line, escaped and cut
 short; for a host-side failure the reason is only the exception's class); the `invoke` goes on. An invalid `form`
-request is answered with error `-32602` and the reason.
+or `pick` request is answered with error `-32602` and the reason.
 
 ## Text the host shows
 
@@ -227,7 +261,8 @@ sequence is written anywhere:
 - a bar prints one line when it is marked `done`, or when the `invoke` ends;
 - a table or panel prints its final contents, as aligned text, when it is cleared or the `invoke` ends;
 - `output` and `log` print as they arrive;
-- a form asks each field on stderr and reads one line per answer from stdin.
+- a form asks each field on stderr and reads one line per answer from stdin;
+- a pick writes its numbered list on stderr and reads the chosen numbers as one line from stdin.
 
 The plugin does not need to know which mode is in use.
 
@@ -312,7 +347,7 @@ ignore the key. Still protocol v2.
 | Code     | Meaning |
 |----------|---------|
 | `-32601` | Unknown method or command |
-| `-32602` | Bad arguments, or an invalid `form` |
+| `-32602` | Bad arguments, an invalid `form` or `pick`, or a wrong or missing answer to one |
 | `-32800` | Cancelled |
 | `-32000` | Any other plugin error (`message` is shown to the user) |
 

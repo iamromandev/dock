@@ -24,6 +24,9 @@
       "properties": {
         "prompt": {
           "$ref": "common.json#/$defs/text"
+        },
+        "kind": {
+          "type": "string"
         }
       }
     },

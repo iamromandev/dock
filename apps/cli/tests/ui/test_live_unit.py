@@ -134,6 +134,14 @@ class Live(unittest.TestCase):
         self.assertEqual(self.term.screen.text(), "", "the region was still drawn while the form was asked")
         self.frame()
         self.assertIn("x  [##", self.term.screen.text())
+        rows = {"columns": ["name"], "rows": [{"key": "k", "cells": ["a"]}]}
+        with (
+            mock.patch.object(sys, "stdin", io.StringIO("1\n")),
+            mock.patch.object(sys, "stderr", io.StringIO()),
+        ):
+            self.assertEqual(self.h["pick"](rows), {"keys": ["k"]})
+        self.assertEqual(self.term.screen.text(), "", "the region was still drawn while the list was asked")
+        self.assertEqual(self.term.modes[-3:], ["cooked", "flush", "/cooked"])
 
     def test_a_live_form_answers_with_the_original_strings_while_it_shows_the_sanitised_ones(self):
         fields = [

@@ -18,9 +18,16 @@ dock mac large ~/Movies --list      # only list them; asks nothing
 dock schedule add --weekly mon 09:00 mac scan
 ```
 
-`clean` shows a numbered list and asks which items to remove: numbers and ranges (`1,3-5`), `all`, `none`, or Enter for
-the ones marked `selected`. Then it asks for a yes. Anything but `y` or `yes` removes nothing. No option skips a
+`clean` lets you choose from a list. In the terminal the list is numbered, and you type numbers and ranges (`1,3-5`),
+`all`, `none`, or Enter for the ones marked `selected`; `all` leaves out what is in use. After three wrong answers the
+command ends and removes nothing. Once you have chosen, it asks for a yes. Anything but `y` or `yes` removes nothing. No option skips a
 question, and when there is nobody to answer (a schedule, an empty input) the command removes nothing and exits 1.
+
+The list has at most 1,000 items, the largest ones. When more were found, a line above it says how many are left out: name
+a category to see fewer. Skipped folders are named above the list too.
+
+`clean` and `large` need a dock that knows the `pick` question. An older one gets the message to update dock, nothing is
+removed, and the exit code is 1. `scan` and `large --list` work there as well.
 
 `--permanent` also shows the paths of the chosen items before it asks for the word.
 

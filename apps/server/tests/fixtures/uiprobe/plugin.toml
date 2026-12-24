@@ -20,3 +20,8 @@ inputs = []
 name = "prompt"
 summary = "Send a prompt_user and print the answer as JSON: prompt"
 inputs = []
+
+[[commands]]
+name = "pick"
+summary = "Send a pick of five rows and print the chosen keys as JSON: pick"
+inputs = []

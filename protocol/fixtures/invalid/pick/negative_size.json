@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "pick",
+  "params": {
+    "columns": [
+      "n"
+    ],
+    "rows": [
+      {
+        "key": "1",
+        "cells": [
+          "x"
+        ],
+        "size": -1
+      }
+    ]
+  }
+}

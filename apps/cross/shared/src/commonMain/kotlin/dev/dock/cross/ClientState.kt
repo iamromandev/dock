@@ -17,10 +17,11 @@ sealed interface ConnState {
 }
 
 sealed interface RunItem {
-    /** [kind] is `output` or `log`. */
+    /** [kind] is `output` or `log`; only a log line has a [level]. */
     data class Text(
         val kind: String,
         val text: String,
+        val level: String? = null,
     ) : RunItem
 
     data class Table(
@@ -148,7 +149,8 @@ private fun RunState.withUi(
     p: JsonObject,
 ): RunState =
     when (method) {
-        "output", "log" -> copy(items = items + RunItem.Text(method, p.str("text") ?: p.str("message") ?: ""))
+        "output" -> copy(items = items + RunItem.Text(method, p.str("text") ?: ""))
+        "log" -> copy(items = items + RunItem.Text(method, p.str("message") ?: "", p.str("level")))
         "table" -> upsert(p.str("id")) { RunItem.Table(it, p) }
         "bar" -> upsert(p.str("id")) { RunItem.Bar(it, p) }
         "panel" -> upsert(p.str("id")) { RunItem.Panel(it, p.str("title") ?: "", p.pairs("items")) }

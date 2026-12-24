@@ -1,0 +1,34 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "pick",
+  "params": {
+    "title": "What to clean",
+    "columns": [
+      "name",
+      "path"
+    ],
+    "rows": [
+      {
+        "key": "1",
+        "cells": [
+          "Go",
+          "~/go/pkg/mod"
+        ],
+        "group": "dev",
+        "size": 1100000000,
+        "ticked": true
+      },
+      {
+        "key": "2",
+        "cells": [
+          "uv",
+          "~/.cache/uv"
+        ],
+        "group": "dev",
+        "size": 3200000000,
+        "blocked": "in use by uv"
+      }
+    ]
+  }
+}

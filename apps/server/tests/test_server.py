@@ -338,6 +338,18 @@ def test_form_round_trip_reaches_the_plugin(built_store):
         assert '"Bob"' in frames[0]["params"]["text"] and frames[-1]["code"] == 0
 
 
+def test_pick_round_trip_reaches_the_plugin(built_store):
+    # bug: the pick ask is never sent, or the chosen keys do not reach the plugin
+    with serverkit.running(built_store) as (u, _srv):
+        c = authed(u)
+        ask = start_ask(c, "pick")
+        assert ask["method"] == "pick"
+        assert [r["key"] for r in ask["params"]["rows"]] == ["1", "2", "3", "4", "5"]
+        c.send(type="answer", ask=ask["ask"], result={"keys": ["5", "3"]})
+        frames = c.until_done("r1")
+        assert '{"keys": ["3", "5"]}' in frames[0]["params"]["text"] and frames[-1]["code"] == 0
+
+
 def test_answer_for_unknown_ask_is_ignored_and_bad_result_is_bad_message(built_store, caplog):
     # bug: a stale, duplicate or bool-id answer raises an error frame, kills the connection or reaches an ask; a non-object result is accepted
     with serverkit.running(built_store) as (u, _srv):

@@ -8,6 +8,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from text import units
+
 MAIN = Path(__file__).resolve().parent.parent / "src" / "main.py"
 EOF = object()  # the answer of a user whose input has ended
 LOST = 0  # a status of the stand-in: the connection ends without an answer
@@ -53,11 +55,15 @@ class _Handler(BaseHTTPRequestHandler):
 
 class Host:
     """One run of `dock mac`. `answers` are the lines the user types, in order; a callable is called first and gives
-    the line. A question with no answer left fails the test."""
+    the line. A dict is not a line but the host's whole answer, such as {"error": ...}. A question with no answer left
+    fails the test. An `old_host` does not know the question `pick`."""
 
-    def __init__(self, url: str, data_dir: Path, inputs: dict, answers=(), cwd: Path | None = None):
+    def __init__(self, url: str, data_dir: Path, inputs: dict, answers=(), cwd: Path | None = None,
+                 old_host: bool = False):
         self.answers = list(answers)
+        self.old_host = old_host
         self.asked: list[str] = []
+        self.questions: list[dict] = []  # the same questions, as the plugin sent them
         self.read: list[str] = []  # what the user had read when each question came
         self.bars: list[str] = []  # the messages of the progress bar
         self.text = ""  # what the user reads, in order: the output and the log
@@ -90,12 +96,37 @@ class Host:
             elif method == "bar":
                 self.bars.append(params["message"])
             elif method == "prompt_user":
-                self.asked.append(params["prompt"])
-                self.read.append(self.text)
-                reply = self.answers.pop(0) if self.answers else "no answer left"
-                if callable(reply):
-                    reply = reply()
-                self.send(id=message["id"], result={"eof": True} if reply is EOF else {"text": reply})
+                self.send(id=message["id"], **self._ask(params["prompt"], params, lambda line: {"text": line}))
+            elif method == "pick":
+                self.send(id=message["id"], **self._pick(params))
+
+    def _ask(self, question: str, params: dict, result) -> dict:
+        """The answer to a question, `result` making it from the line the user types."""
+        self.asked.append(question)
+        self.questions.append(params)
+        self.read.append(self.text)
+        reply = self.answers.pop(0) if self.answers else "no answer left"
+        if callable(reply):
+            reply = reply()
+        if isinstance(reply, dict):
+            return reply
+        return {"result": {"eof": True} if reply is EOF else result(reply)}
+
+    def _pick(self, params: dict) -> dict:
+        """The user types keys (1,3), all, none, or nothing for the ticked rows. Unlike dock, this passes wrong keys
+        on. Like dock's terminal, it does not ask when no row can be chosen."""
+        if self.old_host:
+            return {"error": {"code": -32601, "message": "unknown method pick"}}
+        rows = params["rows"]
+        free = [r["key"] for r in rows if "blocked" not in r]
+        ticked = [r["key"] for r in rows if r.get("ticked")]
+        shown = "\n".join("  ".join([r["key"], r["group"], units.size(r["size"]), r.get("blocked", ""), *r["cells"]])
+                          for r in rows)
+        self.text += shown + "\n"
+        if not free:
+            return {"result": {"keys": []}}
+        known = {"": ticked, "all": free, "none": []}
+        return self._ask(shown, params, lambda line: {"keys": known.get(line, line.split(","))})
 
     def wait(self) -> Host:
         """Until the command has ended."""

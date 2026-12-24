@@ -8,7 +8,7 @@ from typing import Protocol
 class UI(Protocol):
     """What a Session needs from whoever shows a plugin's messages and asks its questions (PlainUI).
 
-    Session.cancel() does not interrupt a handler blocked on user input (prompt_user, form): the host waits in that
+    Session.cancel() does not interrupt a handler blocked on user input (prompt_user, form, pick): the host waits in that
     handler. A UI that is embedded in another host must unblock its own input when it cancels (and may then return
     {"eof": True}).
     """
@@ -32,6 +32,8 @@ class UI(Protocol):
     def prompt_user(self, p: dict) -> dict: ...
 
     def form(self, p: dict) -> dict: ...
+
+    def pick(self, p: dict) -> dict: ...
 
     def warn(self, message: str) -> None: ...
 

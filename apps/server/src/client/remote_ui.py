@@ -57,7 +57,10 @@ class RemoteUI:
         return self.asks.ask(self._send, lambda n: protocol.ask(self.run_id, n, method, params))
 
     def prompt_user(self, p: dict) -> dict:
-        return self._ask("prompt_user", {"prompt": uimsg.sanitize(str(p.get("prompt", "> ")))})
+        params = {"prompt": uimsg.sanitize(str(p.get("prompt", "> ")))}
+        if p.get("kind") == "confirm":  # a yes or no question; any other value counts as absent
+            params["kind"] = "confirm"
+        return self._ask("prompt_user", params)
 
     def form(self, p: dict) -> dict:
         """The client sees display text only (`choices`, `default`) and answers a choice with its displayed text; the
@@ -77,6 +80,11 @@ class RemoteUI:
                     values[name] = f["values"][f["choices"].index(v)]
         return result
 
+    def pick(self, p: dict) -> dict:
+        """The client gets the cleaned list; its answer is checked against that list before the plugin sees it."""
+        data = uimsg.pick(p)
+        return uimsg.pick_answer(data, self._ask("pick", data))
+
     def handlers(self) -> dict:
         return {
             "output": self.output,
@@ -87,4 +95,5 @@ class RemoteUI:
             "clear": self.clear,
             "prompt_user": self.prompt_user,
             "form": self.form,
+            "pick": self.pick,
         }

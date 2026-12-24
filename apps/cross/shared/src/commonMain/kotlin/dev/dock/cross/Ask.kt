@@ -2,17 +2,20 @@ package dev.dock.cross
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /** What the plugin is asking, parsed from an `ask` frame's `method` and `params`. */
 sealed interface AskInfo {
-    /** `prompt_user`: one line of text is the answer. */
+    /** `prompt_user`: one line of text is the answer; `y` or `n` for a yes or no question ([confirm]). */
     data class Prompt(
         val text: String,
+        val confirm: Boolean = false,
     ) : AskInfo
 
     /** `form`: one value per field. */
@@ -23,6 +26,13 @@ sealed interface AskInfo {
         /** True when a field has a type this client does not know; the UI should answer [AskAnswer.eof] for such a form. */
         val hasUnknown: Boolean get() = fields.any { it is FormField.Unknown }
     }
+
+    /** `pick`: any number of [rows] is the answer. */
+    data class Pick(
+        val title: String?,
+        val columns: List<String>,
+        val rows: List<PickRow>,
+    ) : AskInfo
 
     /** An unknown method or params that do not fit; the UI answers [AskAnswer.eof]. */
     data class Raw(
@@ -36,8 +46,9 @@ sealed interface AskInfo {
             params: JsonObject,
         ): AskInfo =
             when (method) {
-                "prompt_user" -> params.text("prompt")?.let { Prompt(it) } ?: Raw(method, params)
+                "prompt_user" -> params.text("prompt")?.let { Prompt(it, params.text("kind") == "confirm") } ?: Raw(method, params)
                 "form" -> form(params) ?: Raw(method, params)
+                "pick" -> pick(params) ?: Raw(method, params)
                 else -> Raw(method, params)
             }
 
@@ -46,6 +57,34 @@ sealed interface AskInfo {
             val parsed = fields.map { f -> (f as? JsonObject)?.let { field(it) } ?: return null }
             return Form(p.text("title")?.takeIf { it.isNotEmpty() }, parsed)
         }
+
+        private fun pick(p: JsonObject): Pick? {
+            val columns = strings(p["columns"])?.takeIf { it.isNotEmpty() } ?: return null
+            val rows = (p["rows"] as? JsonArray) ?: return null
+            val parsed = rows.map { r -> (r as? JsonObject)?.let { row(it, columns.size) } ?: return null }
+            if (parsed.distinctBy { it.key }.size != parsed.size) return null
+            return Pick(p.text("title")?.takeIf { it.isNotEmpty() }, columns, parsed)
+        }
+
+        private fun row(
+            r: JsonObject,
+            width: Int,
+        ): PickRow? {
+            val key = r.text("key") ?: return null
+            val cells = strings(r["cells"])?.takeIf { it.size == width } ?: return null
+            val size = r.value("size")?.let { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.longOrNull ?: return null }
+            val ticked = r.value("ticked")?.let { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.booleanOrNull ?: return null }
+            // a reason that cannot be read must not leave a row that can be ticked
+            val group = r.value("group")?.let { r.text("group") ?: return null }
+            val blocked = r.value("blocked")?.let { r.text("blocked") ?: return null }
+            return PickRow(key, cells, group?.takeIf { it.isNotEmpty() }, size, ticked ?: false, blocked?.takeIf { it.isNotEmpty() })
+        }
+
+        private fun strings(e: JsonElement?): List<String>? =
+            (e as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: return null }
+
+        /** The value under [key], with a JSON null counted as absent. */
+        private fun JsonObject.value(key: String): JsonElement? = this[key]?.takeIf { it !is JsonNull }
 
         private fun field(f: JsonObject): FormField? {
             val name = f.text("name") ?: return null
@@ -78,6 +117,16 @@ sealed interface AskInfo {
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
     }
 }
+
+/** One row of a [AskInfo.Pick]; [size] is in bytes, and a row with a [blocked] reason cannot be chosen. */
+data class PickRow(
+    val key: String,
+    val cells: List<String>,
+    val group: String?,
+    val size: Long?,
+    val ticked: Boolean,
+    val blocked: String?,
+)
 
 sealed interface FormField {
     val name: String
@@ -119,3 +168,6 @@ object AskAnswer {
     /** Input has ended (or the UI cannot answer): the plugin sees `{"eof": true}`. */
     fun eof(): JsonObject = buildJsonObject { put("eof", true) }
 }
+
+/** The rows chosen from a `pick`; an empty [keys] is a valid choice, not end of input. */
+fun AskAnswer.pick(keys: List<String>): JsonObject = buildJsonObject { put("keys", JsonArray(keys.map { JsonPrimitive(it) })) }

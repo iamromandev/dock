@@ -29,6 +29,14 @@ class AskInfoTest {
         assertEquals(AskInfo.Prompt("Name?"), AskInfo.parse("prompt_user", obj("""{"prompt":"Name?"}""")))
     }
 
+    // Bug caught: the mark of a yes or no question is lost, or another kind counts as one.
+    @Test
+    fun onlyTheKindConfirmMakesAPromptAYesOrNoQuestion() {
+        fun parse(kind: String) = AskInfo.parse("prompt_user", obj("""{"prompt":"Go on?","kind":$kind}"""))
+        assertEquals(AskInfo.Prompt("Go on?", confirm = true), parse("\"confirm\""))
+        for (other in listOf("\"password\"", "null", "true")) assertEquals(AskInfo.Prompt("Go on?"), parse(other))
+    }
+
     // Bug caught: a field type loses its default, secret flag or choices.
     @Test
     fun formParsesEveryFieldType() {
@@ -85,6 +93,59 @@ class AskInfoTest {
             AskAnswer.form(mapOf("name" to JsonPrimitive("Bob"), "ok" to JsonPrimitive(true))),
         )
         assertEquals(obj("""{"eof":true}"""), AskAnswer.eof())
+    }
+
+    // Bug caught: a row loses its group, size, tick or reason, or the server's nulls and empty texts are taken as values.
+    @Test
+    fun pickParsesItsRows() {
+        val params =
+            obj(
+                """{"title":"","columns":["name","path"],"rows":[
+                  {"key":"1","cells":["Go","~/go"],"group":"dev","size":1100000000,"ticked":true,"blocked":null},
+                  {"key":"2","cells":["uv","~/uv"],"group":"","size":null,"ticked":false,"blocked":"in use by uv"},
+                  {"key":"3","cells":["a","b"]}]}""",
+            )
+        assertEquals(
+            AskInfo.Pick(
+                null,
+                listOf("name", "path"),
+                listOf(
+                    PickRow("1", listOf("Go", "~/go"), "dev", 1_100_000_000, true, null),
+                    PickRow("2", listOf("uv", "~/uv"), null, null, false, "in use by uv"),
+                    PickRow("3", listOf("a", "b"), null, null, false, null),
+                ),
+            ),
+            AskInfo.parse("pick", params),
+        )
+    }
+
+    // Bug caught: a list that does not fit is shown anyway: rows go missing, a repeated key crashes the lazy list, or a row
+    // with a reason that is no text can be ticked.
+    @Test
+    fun aPickThatDoesNotFitStaysRaw() {
+        val bad =
+            listOf(
+                """{"rows":[]}""",
+                """{"columns":["a"]}""",
+                """{"columns":[],"rows":[]}""",
+                """{"columns":["a"],"rows":["x"]}""",
+                """{"columns":["a"],"rows":[{"cells":["x"]}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x","y"]}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":[2]}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x"],"size":"5"}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x"],"ticked":"true"}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x"],"blocked":true}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x"],"group":["dev"]}]}""",
+                """{"columns":["a"],"rows":[{"key":"1","cells":["x"]},{"key":"1","cells":["y"]}]}""",
+            )
+        for (params in bad) assertEquals(AskInfo.Raw("pick", obj(params)), AskInfo.parse("pick", obj(params)), params)
+    }
+
+    // Bug caught: the chosen keys are not sent as the list the host checks, or an empty choice turns into end of input.
+    @Test
+    fun aPickAnswerListsTheKeys() {
+        assertEquals(obj("""{"keys":["1","3"]}"""), AskAnswer.pick(listOf("1", "3")))
+        assertEquals(obj("""{"keys":[]}"""), AskAnswer.pick(emptyList()))
     }
 
     // Bug caught: the parsed ask is not attached to the run's state.

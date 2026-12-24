@@ -15,6 +15,7 @@ from collections.abc import Callable
 from hostkit import threads, uimsg
 
 from src.terminal.textwidth import cut
+from src.ui import pick as picking
 from src.ui.areas import Areas, plain_lines
 
 MAX_TASKS = 4
@@ -62,7 +63,7 @@ class TaskUI:
         self._dropped = 0            # the oldest lines MAX_PENDING pushed out meanwhile
         self.latest = ""             # the last thing it said
         self.stamp = 0
-        self.question: dict | None = None  # {"method": "prompt_user" | "form", "params": ...} while it waits
+        self.question: dict | None = None  # {"method": "prompt_user" | "form" | "pick", "params": ...} while it waits
         self.cancel_session: Callable[[], None] | None = None
         self._areas = Areas()
         self._partial = ""
@@ -185,6 +186,15 @@ class TaskUI:
         uimsg.form(p)  # a malformed form is the plugin's error now, not a task that waits for ever
         return self._ask({"method": "form", "params": p})
 
+    def pick(self, p: dict) -> dict:
+        data = uimsg.pick(p)  # a malformed list is the plugin's error now, as for a form
+        if all(r["blocked"] for r in data["rows"]):  # nothing to choose: the list is shown and nobody is asked
+            with self._term.lock:
+                self._emit("\n".join(picking.shown(data, None)))
+            self._on_change()
+            return {"keys": []}
+        return self._ask({"method": "pick", "params": p})
+
     def _ask(self, question: dict) -> dict:
         with self._term.lock:
             if self._cancelled:
@@ -200,6 +210,8 @@ class TaskUI:
                 raise KeyboardInterrupt
             self._task.state = "running"
         self._on_change()
+        if "error" in reply:  # the shell's thread could not get a usable answer
+            raise uimsg.Invalid(reply["error"])
         return reply
 
     def answer(self, reply: dict) -> None:
@@ -212,7 +224,7 @@ class TaskUI:
     def handlers(self) -> dict:
         return {
             "output": self.output, "log": self.log, "bar": self.bar, "table": self.table, "panel": self.panel,
-            "clear": self.clear, "prompt_user": self.prompt_user, "form": self.form,
+            "clear": self.clear, "prompt_user": self.prompt_user, "form": self.form, "pick": self.pick,
         }
 
 

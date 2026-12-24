@@ -24,15 +24,20 @@ import androidx.compose.ui.window.application
 import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.JdkTransport
+import dev.dock.cross.MacSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 
 fun main() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val client = DockClient(JdkTransport(), scope)
+    // beside the client, not in the UI: the list and its ticks outlive a look at another plugin
+    val home = Path.of(System.getProperty("user.home").orEmpty())
+    val mac = MacSession(client, scope, System::currentTimeMillis) { withContext(Dispatchers.IO) { diskSpace(home) } }
     val settings =
         SettingsStore(
             settingsDir(
@@ -48,7 +53,7 @@ fun main() {
             exitApplication()
         }, title = "dock") {
             MaterialTheme {
-                Surface(Modifier.fillMaxSize()) { App(client, scope, settings, secrets) }
+                Surface(Modifier.fillMaxSize()) { App(client, mac, scope, settings, secrets) }
             }
         }
     }
@@ -57,6 +62,7 @@ fun main() {
 @Composable
 private fun App(
     client: DockClient,
+    mac: MacSession,
     scope: CoroutineScope,
     settings: SettingsStore,
     secrets: SecretStore,
@@ -86,7 +92,7 @@ private fun App(
     val credentials = last
     when (screenFor(conn, credentials)) {
         Screen.Plugins -> {
-            PluginsScreen(client, state, scope)
+            PluginsScreen(client, state, mac, scope)
         }
 
         Screen.Reconnect -> {
@@ -100,7 +106,7 @@ private fun App(
                     Text("Disconnected${reason?.let { ": $it" }.orEmpty()}", color = MaterialTheme.colorScheme.error)
                     Button(onClick = { credentials?.let(::connect) }) { Text("Reconnect") }
                 }
-                if (run != null) RunView(run, client, scope)
+                if (run != null && !mac.owns(run.id)) RunView(run, client, scope)
             }
         }
 

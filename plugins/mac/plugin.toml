@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.mac"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "2"
 description = "Find and remove developer caches, app caches, logs and large or old files on a Mac through a helper on the host, to the Trash by default and only after a yes"
 

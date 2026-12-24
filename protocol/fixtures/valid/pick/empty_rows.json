@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "pick",
+  "params": {
+    "columns": [
+      "name"
+    ],
+    "rows": []
+  }
+}

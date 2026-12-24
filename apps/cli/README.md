@@ -128,11 +128,12 @@ dock draws in one of two ways, chosen once per process:
 - **Live**: stderr is a terminal and `TERM` is set and not `dumb`. `dock` and `dock shell` open the inline shell
   (the prompt sits at the bottom, the output scrolls above it), and every command, one-shot or in the shell, shows its
   bars, tables and panels in place below the text, then leaves their final state in the scrollback.
-  Forms are answered with the keys. Nothing is shown in colour only; the one colour is a bold panel title, and
+  Forms are answered with the keys, and a list to pick from (`pick`) by typing its numbers, such as `1,3-5`. Nothing is shown in colour only; the one colour is a bold panel title, and
   `NO_COLOR=1` turns it off.
 - **Plain**: stderr is redirected or piped, `TERM` is `dumb` or unset, or `DOCK_PLAIN=1`. dock prints text only, with no
   escape codes: a bar prints one line when it is done or when the command ends, a table or panel prints once as aligned
-  text, a form asks numbered questions on stderr and reads the answers from stdin. In this mode `dock` and
+  text, a form asks numbered questions on stderr and reads the answers from stdin, and a `pick` prints a numbered list
+  there and reads the chosen numbers from stdin. In this mode `dock` and
   `dock shell` run the line-based shell (readline, as before).
 
 Keys at the inline prompt:
@@ -150,7 +151,7 @@ Keys at the inline prompt:
 | Ctrl-Z | suspend dock; `fg` brings it back and redraws |
 
 While a command runs the prompt is hidden and keys are ignored, except Ctrl-C (cancel) and Ctrl-Z, and the answers
-to a form. A terminal that cannot be restored is the thing to report as a bug: dock restores the settings, shows the
+to a form or a `pick`. A terminal that cannot be restored is the thing to report as a bug: dock restores the settings, shows the
 cursor and erases what it drew on normal exit, Ctrl-D, an error, SIGTERM, SIGHUP, SIGQUIT (Ctrl-\) and Ctrl-Z. In a background job (`dock ... &`) it leaves the
 terminal's modes alone. If the live drawing ever
 misbehaves in your terminal, `DOCK_PLAIN=1` turns it off. A resize redraws at the new width; when the window is made
@@ -959,7 +960,7 @@ Things to know:
 | Lazy discovery | `dock help` reads `index.json`; no plugin is started |
 | Namespacing and collisions | ids are `vendor.name`; on a clash use `dock dev.dock.dm:dm` |
 | Ctrl-C | Host sends `cancel`, then force-kills the container after a grace period |
-| Host owns the UI | Plugins never print; they send `output` / `log` / `bar` / `table` / `panel` / `clear` / `prompt_user` / `form` |
+| Host owns the UI | Plugins never print; they send `output` / `log` / `bar` / `table` / `panel` / `clear` / `prompt_user` / `form` / `pick` |
 | Isolation | A plugin crash is an error message, not a host crash; stderr goes to `~/.dock/logs/`; the container only sees what its permissions allow |
 
 ## Write a plugin
