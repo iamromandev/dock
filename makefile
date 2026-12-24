@@ -23,6 +23,7 @@ UV := uv
 	pdf-install pdf-check pdf-check-ci pdf-test pdf-clean \
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
+	find-install find-check find-check-ci find-test find-clean \
 	scene-install scene-check scene-check-ci scene-test scene-clean \
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -43,7 +44,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -314,6 +315,22 @@ summarize-test: # Run the summarize plugin's tests (the test driver answers llm.
 
 summarize-clean: # Remove the summarize plugin's Python caches
 	$(MOON) run summarize:clean
+
+## find - delegates to plugins/find/moon.yml
+find-install: # Install the find plugin's dev tools
+	$(MOON) run find:install
+
+find-check: # Lint + typecheck the find plugin (fixes what ruff can)
+	$(MOON) run find:check
+
+find-check-ci: # Lint + typecheck the find plugin without fixing anything. For CI.
+	$(MOON) run find:check-ci
+
+find-test: # Run the find plugin's tests (no Docker or model needed)
+	$(MOON) run find:test
+
+find-clean: # Remove the find plugin's Python caches
+	$(MOON) run find:clean
 
 ## scene - delegates to plugins/scene/moon.yml
 scene-install: # Install the scene plugin's dev tools
