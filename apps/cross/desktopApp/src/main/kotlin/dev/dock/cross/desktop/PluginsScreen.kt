@@ -110,6 +110,16 @@ private fun CommandForm(
                         }
                     }
 
+                    FieldKind.Lines -> {
+                        OutlinedTextField(
+                            value,
+                            { form = form.with(f.name, it) },
+                            label = { Text("$label (one per line)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     FieldKind.Text, FieldKind.Number -> {
                         OutlinedTextField(
                             value,
