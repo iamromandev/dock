@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
@@ -20,16 +22,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import dev.dock.cross.AskAnswer
 import dev.dock.cross.AskInfo
 import dev.dock.cross.AskState
+import dev.dock.cross.Checklist
 import dev.dock.cross.DockClient
 import dev.dock.cross.FormField
+import dev.dock.cross.checklist
+import dev.dock.cross.formatSize
+import dev.dock.cross.pick
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+
+/** Less when the window is narrower. */
+private val LIST_WIDTH = 860.dp
 
 /** Closing the dialog, or an ask this client cannot show, answers end-of-input. */
 @Composable
@@ -71,6 +81,25 @@ fun AskDialog(
             )
         }
 
+        is AskInfo.Pick -> {
+            var list by remember(ask.ask) { mutableStateOf(info.checklist()) }
+            AlertDialog(
+                onDismissRequest = { send(AskAnswer.eof()) },
+                // a message's width leaves no room for paths
+                modifier = Modifier.width(LIST_WIDTH),
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+                title = { Text(info.title ?: "Choose") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PickList(list, { key, on -> list = list.tick(key, on) }, Modifier.heightIn(max = 420.dp))
+                        Text(chosenText(list))
+                    }
+                },
+                confirmButton = { TextButton(onClick = { send(AskAnswer.pick(list.chosen.map { it.key })) }) { Text("OK") } },
+                dismissButton = { TextButton(onClick = { scope.launch { client.cancel() } }) { Text("Cancel run") } },
+            )
+        }
+
         is AskInfo.Raw -> {
             AlertDialog(
                 onDismissRequest = { send(AskAnswer.eof()) },
@@ -79,6 +108,12 @@ fun AskDialog(
             )
         }
     }
+}
+
+/** The count of the ticked rows, and their size when the list has sizes. */
+private fun chosenText(list: Checklist): String {
+    val items = itemCount(list.chosen.size)
+    return if (list.rows.any { it.size != null }) "$items, ${formatSize(list.chosenSize)}" else items
 }
 
 @Composable

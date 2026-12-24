@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 
 def check_form(params: dict) -> list[str]:
     """Problems with a form request's params: repeated field names, a choice default not among its choices."""
@@ -14,6 +16,31 @@ def check_form(params: dict) -> list[str]:
         seen.add(name)
         if field["type"] == "choice" and "default" in field and field["default"] not in field["choices"]:
             errors.append(f"choice field {name!r}: default {field['default']!r} not in choices")
+    return errors
+
+
+def _hidden(c: str) -> bool:
+    """A character the host replaces in every text: controls, format characters but the two joiners, separators."""
+    return unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in "\u200c\u200d"
+
+
+def check_pick(params: dict) -> list[str]:
+    """Problems with a pick request's params: a repeated key or one the host would change, a row without exactly one
+    cell per column, a size such as 5.0 (a whole number to JSON Schema, not to the host)."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    columns = len(params["columns"])
+    for row in params["rows"]:
+        key, cells = row["key"], len(row["cells"])
+        if key in seen:
+            errors.append(f"pick row key {key!r} repeated")
+        seen.add(key)
+        if any(map(_hidden, key)):
+            errors.append(f"pick row key {key!r} has a character the host does not show")
+        if isinstance(row.get("size"), float):
+            errors.append(f"pick row {key!r}: size {row['size']} is not a whole number")
+        if cells != columns:
+            errors.append(f"pick row {key!r}: {cells} cells for {columns} columns")
     return errors
 
 

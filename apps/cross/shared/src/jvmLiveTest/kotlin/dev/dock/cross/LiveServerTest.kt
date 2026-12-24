@@ -18,6 +18,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class LiveServerTest {
@@ -152,6 +153,32 @@ class LiveServerTest {
         val run = runUntilDone("dev.dock.uiprobe", "prompt") { client.answer(it.ask, AskAnswer.prompt("Ada")) }
         assertEquals(0, run.done?.code)
         assertEquals(listOf<RunItem>(RunItem.Text("output", "{\"text\": \"Ada\"}\n")), run.items)
+    }
+
+    // AC25. Bug caught: the server's list does not parse, or the keys are not in the shape the server and the plugin take.
+    @Test
+    fun pickedKeysReachThePlugin() {
+        connect()
+        val run =
+            runUntilDone("dev.dock.uiprobe", "pick") { ask ->
+                val list = assertIs<AskInfo.Pick>(ask.info).checklist()
+                assertEquals(listOf("1", "2"), list.chosen.map { it.key })
+                assertEquals("in use by uv", list.rows[3].blocked)
+                val chosen =
+                    list
+                        .tick("1", false)
+                        .tick("5", true)
+                        .tick("4", true)
+                        .chosen
+                client.answerRun(
+                    client.state.value.run!!
+                        .id,
+                    ask.ask,
+                    AskAnswer.pick(chosen.map { it.key }),
+                )
+            }
+        assertEquals(0, run.done?.code)
+        assertEquals(listOf<RunItem>(RunItem.Text("output", "{\"keys\": [\"2\", \"5\"]}\n")), run.items)
     }
 
     // Bug caught: cancel is not sent, or the run does not end with 130.

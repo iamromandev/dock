@@ -5,23 +5,26 @@ from clients import client
 from clients.client import Found, Item, Outcome
 from plugkit import cancel, rpc, ui
 from plugkit.cancel import Failure
-from text import select, units, view
+from text import units, view
 
 from . import scan
 
-TRIES = 3  # answers to the question which items
+ROWS = 1_000  # the most a host takes in one list
+UNKNOWN = -32601  # what a host answers to a question it does not know
 WORD = "delete"  # what the user types before something is deleted for good
 
 
 def run(categories: list[str], permanent: bool, ctx: rpc.Context) -> dict:
-    found = client.scan(ctx, categories)
-    scan.show(found)
-    return offer(found, permanent, ctx)
+    return offer(client.scan(ctx, categories), permanent, ctx)
 
 
-def offer(found: Found, permanent: bool, ctx: rpc.Context) -> dict:
-    """Lets the user choose from the list that was just shown, and removes that after a yes."""
-    chosen = _choose(found, ctx)
+def offer(found: Found, permanent: bool, ctx: rpc.Context, nothing: str = scan.NOTHING) -> dict:
+    """Lets the user choose from what was found, and removes that after a yes. The host shows the list, so only what
+    is not in it is printed. `nothing` is what to say when no item was found."""
+    scan.show(found, nothing, view.notes)
+    if len(found.items) > ROWS:
+        ui.notify("output", text=view.left_out(len(found.items) - ROWS))
+    chosen = _choose(found.items[:ROWS], ctx) if found.items else []
     done: list[Outcome] = []
     problem = None
     if chosen and _confirmed(chosen, permanent, ctx):
@@ -37,35 +40,43 @@ def offer(found: Found, permanent: bool, ctx: rpc.Context) -> dict:
     return {**scan.outputs(found), **count, "bytes_removed": sum(o.freed for o in done)}
 
 
-def _answer(prompt: str, ctx: rpc.Context) -> str:
-    """The line the user types. When the input has ended there is nobody to say yes, and the run fails."""
-    text = ctx.ask("prompt_user", {"prompt": prompt}).get("text")
+def _ask(method: str, params: dict, ctx: rpc.Context) -> dict:
+    """The user's answer. When the input has ended there is nobody to say yes, and the run fails."""
+    try:
+        answer = ctx.ask(method, params)
+    except rpc.HostError as e:
+        if method == "pick" and e.host_code == UNKNOWN:
+            raise Failure("this dock is too old to ask which items to remove: update dock, then run the command "
+                          "again. Nothing was removed") from None
+        raise Failure(f"{e}: nothing was removed") from None
+    if answer.get("eof"):
+        raise Failure("this needs an answer and got none: nothing was removed")
+    return answer
+
+
+def _answer(prompt: str, ctx: rpc.Context, **params: str) -> str:
+    """The line the user types."""
+    text = _ask("prompt_user", {"prompt": prompt, **params}, ctx).get("text")
     if not isinstance(text, str):
         raise Failure("this needs an answer and got none: nothing was removed")
     return text.strip()
 
 
-def _choose(found: Found, ctx: rpc.Context) -> list[Item]:
-    blocked = {n for n, i in enumerate(found.items, 1) if i.state == "in use"}
-    if len(blocked) == len(found.items):  # also when nothing was found
-        return []
-    default = [n for n, i in enumerate(found.items, 1) if i.state == "selected"]
-    enter = f"the selected ones ({','.join(map(str, default))})" if default else "none"
-    for _ in range(TRIES):
-        text = _answer(f"Which ones? Numbers such as 1,3-5, or all, or none. Enter takes {enter}: ", ctx)
-        try:
-            numbers = select.parse(text, len(found.items), blocked)
-        except select.Wrong as e:
-            ui.say("warn", str(e))
-            continue
-        return [found.items[n - 1] for n in (default if numbers is None else numbers)]
-    raise Failure(f"no usable answer after {TRIES} tries: nothing was removed")
+def _choose(found: list[Item], ctx: rpc.Context) -> list[Item]:
+    """The items the user chose. The host checks the answer too, but one wrong key here could remove the wrong item."""
+    rows = view.rows(found)
+    keys = _ask("pick", {"title": "What to clean", "columns": ["name", "path"], "rows": rows}, ctx).get("keys")
+    free = {row["key"]: item for row, item in zip(rows, found, strict=True) if "blocked" not in row}
+    if not isinstance(keys, list) or not all(isinstance(k, str) and k in free for k in keys) or (
+            len(set(keys)) < len(keys)):
+        raise Failure("dock sent an answer that does not fit the list: nothing was removed")
+    return [item for key, item in free.items() if key in keys]
 
 
 def _confirmed(chosen: list[Item], permanent: bool, ctx: rpc.Context) -> bool:
     what = f"{units.items(len(chosen))} ({units.size(view.total(chosen))})"
     question = f"Delete {what} for good, without the Trash?" if permanent else f"Move {what} to the Trash?"
-    if _answer(f"{question} [y/N] ", ctx).lower() not in ("y", "yes"):
+    if _answer(f"{question} [y/N] ", ctx, kind="confirm").lower() not in ("y", "yes"):
         return False
     if not permanent:
         return True
@@ -101,9 +112,9 @@ def _remove(chosen: list[Item], mode: str, ctx: rpc.Context) -> tuple[list[Outco
 
 def _show_stopped(done: list[Outcome], chosen: list[Item], mode: str):
     """What a cancel leaves behind. The helper leaves the current item alone if it had not started on it, else it
-    finishes it; nobody is told which."""
-    text = "\n" + (view.result(done) if done else "")
+    finishes it; nobody is told which. The total comes last, as after a run that was not stopped."""
+    text = "\n"
     if len(done) < len(chosen):
         ending = "go to the Trash" if mode == "trash" else "be deleted"
         text += f"Stopped. {view.label(chosen[len(done)])} may still {ending}; nothing after it was touched.\n"
-    ui.notify("output", text=text)
+    ui.notify("output", text=text + (view.result(done) if done else ""))

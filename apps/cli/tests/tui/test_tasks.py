@@ -34,6 +34,7 @@ class TaskUIModel(unittest.TestCase):
         for check in (self._it_implements_every_handler_a_ui_has, self._output_becomes_labelled_sanitised_lines,
                       self._areas_are_labelled_and_leave_with_the_run, self._a_question_waits_for_its_answer,
                       self._a_cancel_unblocks_a_question, self._dropped_lines_leave_a_marker,
+                      self._a_pick_waits_for_its_answer_or_its_refusal,
                       self._unfinished_output_past_the_limit_becomes_a_line, self._debug_logs_show_only_when_verbose):
             with self.subTest(check.__name__.strip("_")):
                 self.setUp()
@@ -78,6 +79,31 @@ class TaskUIModel(unittest.TestCase):
         self.assertEqual((self.task.state, self.ui.question), ("running", None))
         with self.assertRaises(uimsg.Invalid):  # a malformed form is the plugin's error, not a waiting task
             self.ui.form({"fields": "nope"})
+
+    def _a_pick_waits_for_its_answer_or_its_refusal(self):
+        params = {"columns": ["name"], "rows": [{"key": "1", "cells": ["a"]}]}
+        got = []
+
+        def ask():
+            try:
+                got.append(self.ui.pick(params))
+            except uimsg.Invalid as e:
+                got.append(str(e))
+
+        for reply in ({"keys": ["1"]}, {"error": "no usable answer after 3 tries"}):
+            t = threading.Thread(target=ask)
+            t.start()
+            self.assertTrue(wait_until(lambda: self.task.state == "needs input"))
+            self.assertEqual(self.ui.question, {"method": "pick", "params": params})
+            self.ui.answer(reply)
+            t.join(5)
+        self.assertEqual(got, [{"keys": ["1"]}, "no usable answer after 3 tries"])
+        # nothing to choose: the list is shown and answered without waiting
+        blocked = {"columns": ["name"], "rows": [{"key": "1", "cells": ["a"], "blocked": "in use"}]}
+        self.assertEqual(self.ui.pick(blocked), {"keys": []})
+        self.assertIn("[1] 1  in use  a", self.ui.lines)
+        with self.assertRaises(uimsg.Invalid):  # a malformed list is the plugin's error, not a waiting task
+            self.ui.pick({"columns": [], "rows": []})
 
     def _a_cancel_unblocks_a_question(self):
         raised = []

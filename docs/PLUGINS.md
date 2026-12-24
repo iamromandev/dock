@@ -57,6 +57,18 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 - `net`: `check_url(base, var)`, `request(base, path, body, call, service=, var=, start=, read_timeout=, max_reply=, headers=None)` (`headers` are sent besides `Content-Type`) returns `(status, data)` and raises `Failure` with a message that names the service and how to start it.
 - `env`: `positive_int(var, default)`.
 
+## Asking the user to pick
+
+Use `pick` when the user chooses any number of rows from a list the plugin found: files to remove, items to download.
+A form cannot do this: it holds at most 32 fields with one choice each. For one choice out of a few, or a yes or no,
+use `form` or `prompt_user`. The request, its limits (16 columns, 1,000 rows) and its answer are in
+[protocol/PROTOCOL.md](../protocol/PROTOCOL.md), "Picks". The kit has no helper for it: call `ctx.ask("pick", {...})`.
+
+The answer is `{"keys": [...]}`, which may be empty, or `{"eof": True}` when input has ended; treat the two apart.
+A host that is too old to know `pick` answers `-32601`, so `ctx.ask` raises `rpc.HostError` with `host_code == -32601`.
+The plugin must then do nothing the user did not choose: fail with a message that says to update dock. Never fall
+back to acting on every row or on the rows it ticked itself.
+
 ## The llm permission
 
 A plugin that needs a model answer declares `llm` in `[capabilities].permissions` and calls `plugkit.llm.chat`, which sends the `llm.chat` request (see [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)). The host starts `dev.dock.llm`, the only plugin that talks to Ollama, and forwards its progress bar and logs. The plugin gets no network, no `DOCK_<NAME>_URL` or model setting: the user configures `DOCK_LLM_URL` and `DOCK_LLM_MODEL` once and installs `plugins/llm`. A plugin not on the kit sends the same request itself (brain does, in about 25 lines).

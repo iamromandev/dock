@@ -7,6 +7,7 @@
   slow     prints `slow started`, then updates one bar ten times a second for two minutes, or until `cancel`
 `prompt` sends a prompt_user ("Name?") and prints what came back as JSON.
 `ask` sends a form (text, secret text, confirm, choice), and prints what came back as JSON.
+`pick` sends a list of five rows (1 and 2 ticked, 4 blocked), and prints what came back as JSON.
 Every `form` error code the host answered with is printed through `output`.
 """
 
@@ -141,12 +142,26 @@ def prompt():
     return 0
 
 
+def pick():
+    rows = [{"key": str(n), "cells": [f"cache{n}", f"~/c/{n}"], "group": "dev", "size": n * 10**9} for n in range(1, 6)]
+    rows[0]["ticked"] = rows[1]["ticked"] = True
+    rows[3]["blocked"] = "in use by uv"
+    reply = request("pick-1", "pick", title="What to clean", columns=["name", "path"], rows=rows)
+    if "error" in reply:
+        output(f"error {reply['error']['code']}")
+        return 1
+    output(json.dumps(reply["result"], sort_keys=True))
+    return 0
+
+
 SCRIPTS = {"basic": basic, "invalid": invalid, "hostile": hostile, "slow": slow}
 
 
 def invoke(command, inputs):
     if command == "ask":
         return ask()
+    if command == "pick":
+        return pick()
     if command == "prompt":
         return prompt()
     script = SCRIPTS.get(inputs.get("script"))

@@ -252,8 +252,14 @@ class ShellE2E(unittest.TestCase):
 
         return Shell(Store(Path(self.home)), mock.Mock())
 
-    def test_completion(self):
+    def test_completion_and_a_piped_pick_through_installed_plugins(self):
         import types
+
+        with self.subTest("a pick is answered with piped input, and asked again after a row in use"):
+            r = self.dock("pick", stdin="4\n3,5\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('{"keys": ["3", "5"]}', r.stdout)
+            self.assertIn("4 cannot be chosen: in use by uv", r.stderr)
 
         sh = self._shell_obj()
         with self.subTest("first word"):

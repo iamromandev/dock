@@ -153,7 +153,7 @@ class PluginProcess:
         self._container_removed = False
         self.log_path = log_path
         self.handlers = (
-            handlers  # plugin -> host methods (output, log, bar, table, panel, clear, prompt_user, form)
+            handlers  # plugin -> host methods (output, log, bar, table, panel, clear, prompt_user, form, pick)
         )
         self.hub = hub or Hub()
         self.exited = False

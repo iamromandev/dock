@@ -303,7 +303,7 @@ class Session:
         in the invoke that waits, between a flow's steps (see `cancelled`), or before a container starts.
 
         Limits: the image build (isolation.prepare) is not interrupted; the host stops once it returns. A UI handler
-        blocked on user input (prompt_user, form) is not interrupted either: an embedding host's UI must unblock its
+        blocked on user input (prompt_user, form, pick) is not interrupted either: an embedding host's UI must unblock its
         own input when it cancels. A second cancel() during the grace period ends it early.
         """
         self._issued = n = next(self._cancels)

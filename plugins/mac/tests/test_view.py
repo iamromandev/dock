@@ -36,6 +36,16 @@ def test_the_list_shows_every_item_and_the_totals():
     ]
 
 
+def test_the_rows_say_what_is_ticked_and_what_cannot_be_chosen():
+    odd = item("x\n9", 1, "apps", "not selected", "a part of it cannot be read")
+    assert view.rows([UV, GO, odd]) == [
+        {"key": "1", "cells": ["uv", "~/uv"], "group": "dev", "size": UV.size, "blocked": "in use by uv"},
+        {"key": "2", "cells": ["Go", "~/Go"], "group": "dev", "size": GO.size, "ticked": True},
+        {"key": "3", "cells": [r"x\n9", r"~/x\n9 (a part of it cannot be read)"], "group": "apps", "size": 1,
+         "ticked": False},
+    ]
+
+
 @pytest.mark.parametrize("state, reason, shown", [
     ("in use", "cannot check what is in use", "in use: cannot check what is in use  ~/uv"),
     ("not selected", "a part of it cannot be read", "not selected  ~/uv (a part of it cannot be read)"),

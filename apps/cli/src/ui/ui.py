@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
 import sys
@@ -9,9 +10,9 @@ import sys
 from hostkit import uimsg
 from hostkit.ui import UI
 
+from src.ui import pick as picking
 from src.ui.areas import Areas, plain_lines
-
-FORM_TRIES = 3  # answers a plain form takes per field before it gives up
+from src.ui.pick import FORM_TRIES
 
 
 def _parse_answer(field: dict, line: str) -> tuple[bool, object]:
@@ -118,6 +119,23 @@ class PlainUI:
                 raise uimsg.Invalid(f"no valid answer for {field['name']}")
         return {"values": values}
 
+    def pick(self, p: dict) -> dict:
+        """Show the numbered list on stderr and read the chosen numbers as one line from stdin."""
+        data = uimsg.pick(p)
+        cols = None  # a list that goes to a file or a pipe is not folded
+        if sys.stderr.isatty():
+            with contextlib.suppress(OSError):
+                cols = os.get_terminal_size(sys.stderr.fileno()).columns
+        return picking.ask(data, self._read_line, lambda line: print(line, file=sys.stderr), cols)
+
+    @staticmethod
+    def _read_line(prompt: str) -> str | None:
+        """Write the prompt on stderr and read one line, without its newline; None at the end of input."""
+        sys.stderr.write(prompt)
+        sys.stderr.flush()
+        line = sys.stdin.readline()
+        return line.rstrip("\r\n") if line else None
+
     @staticmethod
     def _read_answer(field: dict) -> str | None:
         """One line for the field, without its newline; None at the end of input."""
@@ -139,10 +157,7 @@ class PlainUI:
                 return getpass.getpass(prompt, stream=sys.stderr)
             except EOFError:
                 return None
-        sys.stderr.write(prompt)
-        sys.stderr.flush()
-        line = sys.stdin.readline()
-        return line.rstrip("\r\n") if line else None
+        return PlainUI._read_line(prompt)
 
     def warn(self, message: str) -> None:
         print(f"dock: {uimsg.sanitize(message, newlines=True)}", file=sys.stderr)
@@ -157,6 +172,7 @@ class PlainUI:
             "clear": self.clear,
             "prompt_user": self.prompt_user,
             "form": self.form,
+            "pick": self.pick,
         }
 
 

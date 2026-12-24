@@ -1,0 +1,171 @@
+package dev.dock.cross.desktop
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import dev.dock.cross.Connection
+import dev.dock.cross.Transport
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.CoroutineContext
+
+/** Keeps work, which a timer may hand in from its own thread, until the test's thread does it. */
+private class Queue : CoroutineDispatcher() {
+    private val work = ConcurrentLinkedQueue<Runnable>()
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        work += block
+    }
+
+    fun drain() {
+        while (true) (work.poll() ?: return).run()
+    }
+}
+
+/**
+ * A compose scene that is read through its semantics and driven with the pointer and the keyboard, without a window. All
+ * its effects run on the thread of the test, inside [frames].
+ */
+@OptIn(InternalComposeUiApi::class)
+class SceneUi(
+    content: @Composable () -> Unit,
+) : AutoCloseable {
+    private val queue = Queue()
+    private val scene = ImageComposeScene(900, 700, Density(1f), coroutineContext = queue, content = content)
+    private var time = 0L
+
+    init {
+        frames()
+    }
+
+    /** Draws what changed since the last event. */
+    fun frames() {
+        repeat(5) {
+            queue.drain()
+            scene.render(time.also { time += 100_000_000 })
+        }
+        queue.drain()
+    }
+
+    private val nodes: List<SemanticsNode> get() = scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = true) }
+
+    private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    val texts: List<String> get() = nodes.flatMap { it.texts() }
+
+    val rows: List<SemanticsNode> get() =
+        nodes.filter { SemanticsProperties.ToggleableState in it.config && it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+
+    fun isOn(text: String): Boolean = node(text).config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
+
+    val ticks: List<Boolean> get() = rows.map { it.config[SemanticsProperties.ToggleableState] == ToggleableState.On }
+
+    val names: List<String> get() = rows.map { it.config[SemanticsProperties.ContentDescription].joinToString() }
+
+    /** The text fields, from top to bottom. */
+    val fields: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetText in it.config }
+
+    val SemanticsNode.typed: String get() = config[SemanticsProperties.EditableText].text
+
+    /** Replaces the text of a field, as an input method does. */
+    fun type(
+        field: SemanticsNode,
+        text: String,
+    ) {
+        field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(text))
+        frames()
+    }
+
+    fun node(text: String): SemanticsNode = nodes.single { text in it.texts() }
+
+    fun isOff(text: String): Boolean = SemanticsProperties.Disabled in node(text).config
+
+    fun isFocused(text: String): Boolean = node(text).config.getOrNull(SemanticsProperties.Focused) == true
+
+    fun click(node: SemanticsNode) = click(node.boundsInRoot.center)
+
+    fun click(text: String) = click(node(text))
+
+    fun click(at: Offset) {
+        scene.sendPointerEvent(PointerEventType.Move, at)
+        scene.sendPointerEvent(PointerEventType.Press, at)
+        frames()
+        scene.sendPointerEvent(PointerEventType.Release, at)
+        frames()
+    }
+
+    fun hover(node: SemanticsNode) {
+        scene.sendPointerEvent(PointerEventType.Move, node.boundsInRoot.center)
+        frames()
+    }
+
+    /** For what shows after a delay of its own, such as a tooltip. */
+    fun waitFor(text: String) {
+        val end = System.nanoTime() + 5_000_000_000
+        while (text !in texts) {
+            check(System.nanoTime() < end) { "$text did not show: $texts" }
+            Thread.sleep(20)
+            frames()
+        }
+    }
+
+    fun press(
+        key: Key,
+        shift: Boolean = false,
+    ) {
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isShiftPressed = shift))
+        frames()
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isShiftPressed = shift))
+        frames()
+    }
+
+    override fun close() {
+        scene.close()
+        queue.drain()
+    }
+}
+
+/** Welcomes the client, records what it sends and answers through [push]. */
+class FakeServer :
+    Transport,
+    Connection {
+    private val frames = Channel<String>(Channel.UNLIMITED)
+    val sent = mutableListOf<String>()
+
+    override val incoming = frames.receiveAsFlow()
+
+    override suspend fun connect(url: String): Connection = this
+
+    override suspend fun send(text: String) {
+        sent += text
+        if (sent.size == 1) push("""{"type":"welcome","version":2,"server":"fake"}""")
+    }
+
+    override fun close() {
+        frames.close()
+    }
+
+    fun push(text: String) {
+        frames.trySend(text)
+    }
+}

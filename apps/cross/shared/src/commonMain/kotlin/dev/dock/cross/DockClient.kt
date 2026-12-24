@@ -73,17 +73,20 @@ class DockClient(
 
     /**
      * Starts a run; returns its id, which keys the run's frames and any error for it. Returns null, sending nothing,
-     * while another run is still active (the server allows one run per connection).
+     * while another run is still active (the server allows one run per connection). [starting] gets the id before
+     * [state] shows the run, so that its owner knows it from the first moment.
      */
     suspend fun run(
         plugin: String,
         command: String,
         inputs: JsonObject?,
+        starting: (String) -> Unit = {},
     ): String? =
         sendLock.withLock {
             val active = mutable.value.run
             if (active != null && active.done == null) return@withLock null
             val id = newId()
+            starting(id)
             mutable.update { runStarted(it, id, plugin, command) }
             sendLocked(ClientFrame.run(id, plugin, command, inputs))
             id
@@ -97,11 +100,28 @@ class DockClient(
         sendLock.withLock { sendLocked(ClientFrame.answer(ask, result)) }
     }
 
-    /** Cancels the active run, if there is one; the server ends it with `done`. */
-    suspend fun cancel() {
+    /**
+     * Answers [ask] only while [run] is still the active run and waits for that answer; else sends nothing. Checked
+     * when the socket is free, so a slow send cannot carry the answer over to another run's question.
+     */
+    suspend fun answerRun(
+        run: String,
+        ask: Int,
+        result: JsonObject,
+    ) {
+        sendLock.withLock {
+            val active = mutable.value.run
+            if (active?.id != run || active.ask?.ask != ask) return
+            mutable.update { s -> s.copy(run = s.run?.let { if (it.id == run && it.ask?.ask == ask) it.copy(ask = null) else it }) }
+            sendLocked(ClientFrame.answer(ask, result))
+        }
+    }
+
+    /** Cancels the active run, if there is one and it is [only] (any run when null); the server ends it with `done`. */
+    suspend fun cancel(only: String? = null) {
         sendLock.withLock {
             val run = mutable.value.run ?: return
-            if (run.done == null) sendLocked(ClientFrame.cancel(run.id))
+            if (run.done == null && (only == null || run.id == only)) sendLocked(ClientFrame.cancel(run.id))
         }
     }
 

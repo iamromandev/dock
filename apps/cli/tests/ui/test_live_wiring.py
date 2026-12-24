@@ -116,8 +116,8 @@ class ShellStart(unittest.TestCase):
                 self.assertEqual(sh.input_fn.__self__.complete("pl", "pl"), ["plugin"])
                 self.assertIs(sh.dock.tasks, sh.tasks)  # one registry: the shell's commands, the box's areas
                 self.assertIsNotNone(sh.tasks)
-        with self.subTest("a task's question is asked by the live UI, a prompt or a form"):
-            for method, handler in (("prompt_user", "prompt_user"), ("form", "form")):
+        with self.subTest("a task's question is asked by the live UI, a prompt, a form or a pick"):
+            for method, handler in (("prompt_user", "prompt_user"), ("form", "form"), ("pick", "pick")):
                 with mock.patch.object(shell_live.LiveUI, handler, return_value={"text": "x"}) as asked:
                     self.assertEqual(sh.answer_with({"method": method, "params": {"p": 1}}), {"text": "x"})
                 asked.assert_called_once_with({"p": 1})

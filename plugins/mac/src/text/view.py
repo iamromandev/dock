@@ -1,6 +1,5 @@
-"""What the user reads: the list of a scan and the result of a clean. All of it is sent as plain text, not as a table
-message: dock shows a table only when the command ends (or cuts it to the window), and the user has to choose from it
-before that."""
+"""What the user reads: the list of a scan, the rows to choose from and the result of a clean. All but the rows is sent
+as plain text, not as a table message, which dock cuts to the window."""
 
 import re
 import unicodedata
@@ -75,10 +74,29 @@ def _where(item: Item) -> str:
 
 
 def found(result: Found) -> str:
-    """The numbered items with the totals, and what was skipped or left out."""
+    """The numbered items with the totals, and what was skipped or left out. Empty when there is none of it."""
+    listed = [_table(result.items) + "\n", _totals(result.items) + "\n"] if result.items else []
+    return "\n".join(part for part in (*listed, notes(result)) if part)
+
+
+def rows(found: Sequence[Item]) -> list[dict]:
+    """The items as the rows of dock's `pick` question. The key is the number, never the id that removes the item."""
+    rows = []
+    for n, i in enumerate(found, 1):
+        row = {"key": str(n), "cells": [clean(i.name), _where(i)], "group": i.category, "size": i.size}
+        rows.append(row | ({"blocked": _state(i)} if i.state == "in use" else {"ticked": i.state == "selected"}))
+    return rows
+
+
+def left_out(count: int) -> str:
+    """The note about the smallest items of a list that is too long to choose from."""
+    return (f"{count} more item{' was' if count == 1 else 's were'} found and {'is' if count == 1 else 'are'} not in "
+            "this list, which has the largest ones. Name a category to see fewer.\n")
+
+
+def notes(result: Found) -> str:
+    """What was skipped or left out of the list. Empty when nothing was."""
     parts = []
-    if result.items:
-        parts += [_table(result.items), _totals(result.items)]
     if result.more:
         parts.append(f"{result.more} more file{'' if result.more == 1 else 's'} matched and "
                      f"{'is' if result.more == 1 else 'are'} not in this list. Raise --min-mb or --days, or name a "
@@ -88,7 +106,7 @@ def found(result: Found) -> str:
         if len(result.skipped) > SKIPPED:
             lines.append(f"  and {len(result.skipped) - SKIPPED} more")
         parts.append("\n".join(["Skipped, and not in the sizes:", *lines]))
-    return "\n\n".join(parts) + "\n"
+    return "\n\n".join(parts) + "\n" if parts else ""
 
 
 def _only_large(found: Collection[Item]) -> bool:

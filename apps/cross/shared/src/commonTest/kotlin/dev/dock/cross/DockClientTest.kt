@@ -98,6 +98,30 @@ class DockClientTest {
             )
         }
 
+    // Bug caught: an answer or cancel meant for one run reaches the question of another, for example after a reconnect.
+    @Test
+    fun answerRunAndCancelOnlyReachTheRunTheyName() =
+        runTest {
+            val transport = answering(welcome)
+            val c = client(transport)
+            c.connect("h", 1, "t")
+            val runId = c.run("p", "c", null)!!
+            transport.connection!!.push("""{"type":"ask","run":"$runId","ask":7,"method":"prompt_user","params":{"prompt":"?"}}""")
+            c.answerRun("other", 7, buildJsonObject { put("text", "y") })
+            c.answerRun(runId, 6, buildJsonObject { put("text", "y") })
+            c.cancel("other")
+            assertEquals(2, transport.connection!!.sent.size, "only hello and run")
+            repeat(2) { c.answerRun(runId, 7, buildJsonObject { put("text", "n") }) }
+            c.cancel(runId)
+            assertEquals(
+                listOf(obj("""{"type":"answer","ask":7,"result":{"text":"n"}}"""), obj("""{"type":"cancel","run":"$runId"}""")),
+                transport.connection!!
+                    .sent
+                    .drop(2)
+                    .map { obj(it) },
+            )
+        }
+
     // Bug caught: server frames after the handshake are not reduced into state; a closed socket is not noticed.
     @Test
     fun framesAreReducedAndAClosedSocketDisconnects() =

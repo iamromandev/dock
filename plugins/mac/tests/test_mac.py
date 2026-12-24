@@ -32,10 +32,11 @@ class Mac:
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.runs: list[Host] = []
 
-    def start(self, *targets, action="clean", permanent=False, answers=(), cwd=None, **inputs) -> Host:
+    def start(self, *targets, action="clean", permanent=False, answers=(), cwd=None, old_host=False,
+              **inputs) -> Host:
         self.runs.append(Host(f"http://127.0.0.1:{self.server.server_port}", self.data,
                               {"action": action, "permanent": permanent, "targets": list(targets), **inputs}, answers,
-                              cwd))
+                              cwd, old_host))
         return self.runs[-1]
 
     def run(self, *targets, **options) -> Host:
@@ -148,6 +149,9 @@ def test_the_chosen_items_go_to_the_trash_and_the_others_stay(mac):
     size = disk(*(p for top in (mac.home / "go/pkg/mod", mac.home / ".npm/_cacache") for p in [top, *top.rglob("*")]))
     r = mac.run("dev", answers=["1,3", "y"])
     assert (r.exit_code, mac.left(), mac.trashed()) == (0, {"uv"}, {"mod", "_cacache"})
+    assert [(row["key"], row["cells"][0], row["ticked"]) for row in r.questions[0]["rows"]] == [
+        ("1", "Go", True), ("2", "uv", True), ("3", "npm", True)]
+    assert r.questions[1]["kind"] == "confirm"
     assert r.asked[1] == f"Move 2 items ({units.size(size)}) to the Trash? [y/N] "
     result = r.text[r.text.index("moved to the Trash: "):]
     assert "Go" in result and "npm" in result and "uv" not in result and "once you empty the Trash" in result
@@ -178,6 +182,7 @@ def test_permanent_deletes_after_the_yes_and_the_typed_word(mac):
     listed = r.read[2].removeprefix(r.read[1])  # what came between the yes and the question for the word
     assert str(mac.home / "go/pkg/mod") in listed and str(mac.home / ".npm/_cacache") in listed and "uv" not in listed
     assert "for good" in r.asked[1] and "delete" in r.asked[2]
+    assert "kind" not in r.questions[2]  # the word is typed, so no host may offer a button for it
     assert "deleted: Go" in r.text and "Trash" not in r.text and r.outputs["deleted"] == 2
 
 
@@ -188,18 +193,37 @@ def test_permanent_removes_nothing_without_the_word_delete(mac):
         assert "Nothing was removed" in r.text, word
 
 
-@pytest.mark.parametrize("answers", [[EOF], ["1", EOF], ["1", "y", EOF]])
+ENDED = {"result": {"eof": True, "keys": ["1"], "text": "y"}}  # the end of input counts, whatever else is there
+
+
+@pytest.mark.parametrize("answers", [[EOF], ["1", EOF], ["1", "y", EOF], [ENDED], ["1", ENDED]])
 def test_when_the_input_ends_nothing_is_removed_and_the_run_fails(mac, answers):
     r = mac.run(permanent=True, answers=answers)
     assert (r.exit_code, mac.left(), mac.trashed()) == (1, {"Go", "uv", "npm"}, set())
     assert "needs an answer" in r.text and "nothing was removed" in r.text
 
 
-def test_a_wrong_selection_is_asked_again_up_to_three_times(mac):
+@pytest.mark.parametrize("answer", [
+    "9", "2", "1,1", "1,9", {"result": {}}, {"result": {"keys": "1"}}, {"result": {"keys": [1]}},
+    {"result": {"keys": [["1"]]}}, {"result": {"keys": None}},
+    {"error": {"code": -32602, "message": "no usable answer after 3 tries"}},
+], ids=["unknown", "in use", "twice", "one unknown", "no keys", "a text", "a number", "a list", "null", "error"])
+def test_a_wrong_answer_to_the_list_removes_nothing_and_ends_the_run(mac, answer):
     mac.tools.open(mac.home / ".cache/uv/.lock")
-    r = mac.run(answers=["9", "2", "x"])
-    assert (r.exit_code, len(r.asked), mac.left()) == (1, 3, {"Go", "uv", "npm"})
-    assert "'9'" in r.text and "2 is in use" in r.text and "'x'" in r.text and "nothing was removed" in r.text
+    r = mac.run(answers=[answer])
+    assert (r.exit_code, len(r.asked), mac.left(), mac.trashed()) == (1, 1, {"Go", "uv", "npm"}, set())
+    assert "nothing was removed" in r.text and ("error" not in answer or "after 3 tries: nothing" in r.text)
+
+
+def test_a_dock_that_does_not_know_the_list_removes_nothing_and_can_still_scan(mac):
+    sized(mac.home / "Movies/big", 150)
+    before = tree(mac.home)
+    for action, targets, options, code in (("clean", [], {}, 1), ("clean", [], {"permanent": True}, 1),
+                                           ("large", ["Movies"], {}, 1), ("scan", [], {}, 0),
+                                           ("large", ["Movies"], {"list": True}, 0)):
+        r = mac.run(*targets, action=action, cwd=mac.home, old_host=True, **options)
+        assert (r.exit_code, r.asked, tree(mac.home), mac.trashed()) == (code, [], before, set()), (action, options)
+        assert ("update dock" in r.text and "Nothing was removed" in r.text) == (code == 1), (action, options)
 
 
 def test_app_caches_and_logs_are_removed_only_when_named(mac):
@@ -211,7 +235,7 @@ def test_app_caches_and_logs_are_removed_only_when_named(mac):
     assert [line.split()[1:3] for line in r.text.splitlines()[1:3]] == [["logs", "Example"], ["apps", "com.example.app"]]
     assert r.outputs["items"] == 2 and "0 B of it selected" in r.text
     r = mac.run("apps", "logs", answers=[""])
-    assert "Enter takes none" in r.asked[0] and (r.exit_code, mac.trashed()) == (0, set())
+    assert not any(row["ticked"] for row in r.questions[0]["rows"]) and (r.exit_code, mac.trashed()) == (0, set())
     mac.run("apps", "logs", answers=["2", "y"])
     assert mac.trashed() == {"com.example.app"} and (logs / "Example").exists() and (caches / "CloudKit").exists()
 
@@ -285,11 +309,31 @@ def test_trouble_with_the_helper_is_told_and_no_item_is_asked_for_twice(tmp_path
     assert [body["item"] for path, _, body in helper.asked if path == "/remove"] == asked
 
 
-def test_after_a_cancel_no_other_item_is_started(mac, tmp_path):
+def test_a_list_that_is_too_long_offers_the_largest_and_the_notes_come_first(tmp_path):
+    (tmp_path / "token").write_text("abc")
+    helper = StandIn()
+    helper.answers = [SCAN, (200, {**FOUND, "items": [_removal(f"i{n}") for n in range(1, 1003)],
+                                   "skipped": [{"path": "/x/secret", "reason": "permission denied"}]}), MOVED]
+    try:
+        r = Host(helper.url, tmp_path, {"action": "clean"}, ["1000", "y"]).wait()
+    finally:
+        helper.close()
+    assert [row["key"] for row in r.questions[0]["rows"]] == [str(n) for n in range(1, 1001)]
+    assert "/x/secret: permission denied" in r.read[0]
+    assert "2 more items were found and are not in this list" in r.read[0] and "category" in r.read[0]
+    assert r.read[0].count("/x/i1000\n") == 1  # the host shows the list, so the plugin does not print it too
+    assert helper.asked[-1][2]["item"] == "i1000" and r.outputs["items"] == 1002
+
+
+@pytest.mark.parametrize("held, stopped, trashed, left", [
+    ("One", "{folder}/Big\\nOne", {"Big\nOne"}, {"Go", "uv", "npm"}),
+    ("mod", "Go", {"Big\nOne", "mod"}, {"uv", "npm"}),
+])
+def test_after_a_cancel_no_other_item_is_started_and_the_total_comes_last(mac, tmp_path, held, stopped, trashed, left):
     first = fill(mac.home / "Library/Caches/Big\nOne", 2000 * KB)
     gate = tmp_path / "gate"
     os.mkfifo(gate)
-    script(Path(mac.tools.trash), f'cat \'{gate}\'; mv "$2" \'{mac.tools.trashed}\'')
+    script(Path(mac.tools.trash), f'case "$2" in *{held}) cat \'{gate}\';; esac; mv "$2" \'{mac.tools.trashed}\'')
     r = mac.start(answers=["all", "y"])
     opened = []  # the gate opens once the first item is being moved, which then waits until the gate is closed
     moving = threading.Thread(target=lambda: opened.append(gate.open("w")), daemon=True)
@@ -300,8 +344,15 @@ def test_after_a_cancel_no_other_item_is_started(mac, tmp_path):
         r.send(method="cancel", params={})
         r.wait()
     assert mac.server.removing.acquire(timeout=30)  # the helper has finished the item it was moving
-    assert (r.answer["error"]["code"], mac.left(), mac.trashed()) == (-32800, {"Go", "uv", "npm"}, {"Big\nOne"})
-    assert f"Stopped. {first.parent}/Big\\nOne may still go to the Trash" in r.text
+    assert (r.answer["error"]["code"], mac.left(), mac.trashed()) == (-32800, left, trashed)
+    before, after = r.text.split("Stopped. ")
+    item, *result = after.splitlines()
+    assert item == f"{stopped.format(folder=first.parent)} may still go to the Trash; nothing after it was touched."
+    assert "moved to the Trash: " not in before
+    if held == "One":  # nothing was done before it
+        assert result == []
+    else:
+        assert "/Big\\nOne" in result[0] and result[-1].startswith("Moved 1 of 1 item (")
 
 
 # ---- large
@@ -343,7 +394,7 @@ def test_only_the_chosen_large_file_goes_to_the_trash(mac, answers, moved):
     big.rename(big.with_name("big"))
     fill(mac.home / "Movies", 2000 * KB)
     r = mac.run("Movies", action="large", min_mb=1, cwd=mac.home, answers=answers)
-    assert "Enter takes none" in r.asked[0]
+    assert not any(row["ticked"] for row in r.questions[0]["rows"])
     assert (r.exit_code, mac.trashed(), r.outputs["moved"]) == (0, moved, len(moved))
     assert (mac.home / "Movies/f0").exists() and (mac.home / "Movies/big").exists() == (not moved)
     path = mac.home / "Movies/big"  # not only its name, which another file may have too

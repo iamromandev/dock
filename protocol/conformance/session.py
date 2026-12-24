@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .checks import CheckFailed
-from .rules import Areas, check_form
+from .rules import Areas, check_form, check_pick
 from .runtime import build, host_uid_gid, load_manifest, next_name, run_argv
 from .schema import validate
 
@@ -163,8 +163,9 @@ class PluginSession:
         errors = validate(msg)
         if errors:
             raise self.fail(self.step, "; ".join(errors), line)
-        if msg.get("method") == "form":
-            errors = check_form(msg["params"])
+        check = {"form": check_form, "pick": check_pick}.get(msg.get("method", ""))
+        if check:
+            errors = check(msg["params"])
             if errors:
                 raise self.fail(self.step, "; ".join(errors), line)
         if msg.get("method") == "log" and msg["params"].get("level") == "error":
@@ -176,7 +177,7 @@ class PluginSession:
         if msg.get("method") == "llm.chat":
             answer = self.llm(msg["params"]) if self.llm else {"error": {"code": -32601, "message": "no llm.chat"}}
             self._send({"jsonrpc": "2.0", "id": msg["id"], **answer})
-        elif "method" in msg and "id" in msg:  # a prompt_user or form request
+        elif "method" in msg and "id" in msg:  # a prompt_user, form or pick request
             # validate() lets only these through, so there is nothing else to refuse
             self._reply(msg["id"], {"eof": True}, msg["method"])
         return msg

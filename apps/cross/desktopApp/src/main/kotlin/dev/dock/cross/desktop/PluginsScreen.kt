@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,8 @@ import dev.dock.cross.ClientState
 import dev.dock.cross.CommandInfo
 import dev.dock.cross.DockClient
 import dev.dock.cross.FieldKind
+import dev.dock.cross.MAC_PLUGIN
+import dev.dock.cross.MacSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -40,10 +43,14 @@ private data class Selected(
     val command: CommandInfo,
 )
 
+/** Whether the plugin has the mac screen instead of the plain form. */
+fun isMac(pluginId: String): Boolean = pluginId == MAC_PLUGIN
+
 @Composable
 fun PluginsScreen(
     client: DockClient,
     state: ClientState,
+    mac: MacSession,
     scope: CoroutineScope,
 ) {
     var selected by remember { mutableStateOf<Selected?>(null) }
@@ -63,13 +70,27 @@ fun PluginsScreen(
         }
         Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val sel = selected
-            ErrorList(splitErrors(state.errors, ownRun).second, client)
-            if (sel == null) {
-                Text("Pick a command.")
-            } else {
-                CommandForm(sel, client, state, scope, ownRun) { ownRun = it }
+            val onMac = sel != null && isMac(sel.plugin)
+            // the mac screen shows its own run, with its errors and questions
+            val other = state.run?.takeUnless { mac.owns(it.id) }
+            ErrorList(splitErrors(state.errors, ownRun).second.filterKeys { !mac.owns(it) }, client)
+            val macActive = state.run?.let { mac.owns(it.id) && it.done == null } ?: false
+            if (macActive && !onMac) {
+                MacBusy(mac, scope) {
+                    val command =
+                        state.plugins
+                            .firstOrNull { isMac(it.id) }
+                            ?.commands
+                            ?.firstOrNull()
+                    if (command != null) selected = Selected(MAC_PLUGIN, command)
+                }
             }
-            state.run?.let { RunView(it, client, scope, Modifier.weight(1f)) }
+            when {
+                sel == null -> Text("Pick a command.")
+                onMac -> MacScreen(mac, scope, Modifier.weight(1f))
+                else -> CommandForm(sel, client, state, scope, ownRun) { ownRun = it }
+            }
+            other?.takeIf { !onMac || it.done == null }?.let { RunView(it, client, scope, Modifier.weight(1f)) }
         }
     }
 }

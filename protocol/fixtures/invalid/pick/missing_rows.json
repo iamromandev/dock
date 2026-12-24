@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "pick",
+  "params": {
+    "title": "What to clean",
+    "columns": [
+      "name",
+      "path"
+    ]
+  }
+}

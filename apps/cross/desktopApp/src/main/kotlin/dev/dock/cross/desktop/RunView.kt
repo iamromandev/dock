@@ -79,18 +79,23 @@ private fun RunItemView(item: RunItem) {
         }
 
         is RunItem.Bar -> {
-            val b = barView(item.params)
-            Column {
-                if (b.label.isNotEmpty()) Text(b.label, style = MaterialTheme.typography.bodySmall)
-                val f = b.fraction
-                if (f != null) {
-                    LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
-                } else if (b.done) {
-                    Text("done", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-            }
+            BarItem(item)
+        }
+    }
+}
+
+@Composable
+internal fun BarItem(item: RunItem.Bar) {
+    val b = barView(item.params)
+    Column {
+        if (b.label.isNotEmpty()) Text(b.label, style = MaterialTheme.typography.bodySmall)
+        val f = b.fraction
+        if (f != null) {
+            LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
+        } else if (b.done) {
+            Text("done", style = MaterialTheme.typography.bodySmall)
+        } else {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

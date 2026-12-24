@@ -1,6 +1,12 @@
 """Rules a JSON Schema cannot express, checked on messages that already passed their schema."""
 
-from conformance.rules import Areas, check_form
+import json
+from unittest import mock
+
+import pytest
+
+from conformance.rules import Areas, check_form, check_pick
+from conformance.session import PluginSession
 
 
 def _form(*fields):
@@ -41,3 +47,18 @@ def test_form_and_area_rules_hold():
     assert areas.see(_note("table", "i0")) is not None
     areas.reset()
     assert areas.see(_note("table", "i0")) is None
+
+
+def test_pick_rules_hold_and_the_session_applies_them():
+    # Bug caught: two rows under one key or a row short of a cell passes, or the checker never calls the rule.
+    rows = [{"key": "1", "cells": ["a", "b"]}, {"key": "1", "cells": ["a"]}]
+    params = {"columns": ["x", "y"], "rows": rows}
+    assert check_pick(params) == ["pick row key '1' repeated", "pick row '1': 1 cells for 2 columns"]
+    assert check_pick({**params, "rows": rows[:1]}) == []
+    odd = [{"key": "a\nb", "cells": ["a", "b"]}, {"key": "2", "cells": ["a", "b"], "size": 5.0}]
+    assert check_pick({**params, "rows": odd}) == [
+        "pick row key 'a\\nb' has a character the host does not show", "pick row '2': size 5.0 is not a whole number"]
+    session = mock.Mock(step="invoke", fail=lambda step, reason, line: AssertionError(reason))
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "pick", "params": params})
+    with pytest.raises(AssertionError, match="repeated"):
+        PluginSession._parse(session, line)

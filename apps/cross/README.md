@@ -20,6 +20,41 @@ moon run cross:run
 
 The client asks for the host, port and token on its connect screen.
 
+## The mac screen
+
+When the server has the plugin `dev.dock.mac`, choosing it in the sidebar opens a screen of its own instead of the plain
+form. It has two tabs:
+
+- **Caches**: scan, tick the caches and logs to remove, and move them to the Trash.
+- **Large files**: add folders with the system's folder chooser, set the smallest size in MB and the age in days, and
+  press Find. Nothing is ticked at first, and what you tick always goes to the Trash. A run never clears the folders and
+  the values, but they are not saved when the app closes.
+
+The screen needs:
+
+- the dock server running on the same Mac, from a dock whose server knows the `pick` question;
+- the `mac` plugin 0.2.0 or later. With an older one the screen says that the plugin needs an update, and ends the run
+  without an answer: run `dock plugin install plugins/mac` and restart the server.
+
+Nothing is removed before the button on the confirmation is pressed. Enter and Escape stop there. A list works for 10
+minutes after the scan; then the clean button goes off and only a new scan helps. An open list keeps the connection's one
+run busy, so commands of other plugins have to wait until it is used or closed; the ticks stay while you look at another
+plugin or the other tab. When the connection drops before the end, the list is gone and the screen does not claim a
+result: search again to see what is there. A result that was complete stays until the next search.
+
+A row of the list has one line, so a long path loses its middle. The full text is in a tooltip, and under the list for the
+row that has the keyboard focus.
+
+**Delete for good**, on the Caches tab, is off each time the app starts and is not saved. It applies to the next scan, and
+changing it closes an open list. The buttons then say that items are deleted for good, and after the confirmation mac
+lists them and asks for a word: the app sends what you type as it is, and never fills it in. Anything but the word mac asks
+for removes nothing, and Stop ends the run without an answer. Items deleted this way are not in the Trash.
+
+**The disk bar** on the Caches tab shows the used and free space of the disk with your home folder, as the system reports
+it, which can differ from the Finder. It is read at the start and after each scan and clean. After a clean it also shows
+what was free before, and after a move mac's own line about how much is in the Trash and when that space is freed. Without
+a reading there is no bar.
+
 ## Tasks
 
 Run from the repository root (`moon run cross:<task>`).

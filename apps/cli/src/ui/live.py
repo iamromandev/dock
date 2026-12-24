@@ -530,6 +530,12 @@ class LiveUI:
             self._set_tail([])
         return {"values": values}
 
+    def pick(self, p: dict) -> dict:
+        """The list and its numbers are the same as in plain mode: a list is read and typed, not moved through."""
+        with self._drawing_paused(), self.term.cooked():
+            self.term.flush_input()  # what was typed while the command ran is not the answer
+            return self._plain.pick(p)
+
     def _set_tail(self, lines: list[str]) -> None:
         """Show these lines below the areas, drawn at once: a key is echoed without waiting for a frame."""
         with self._cv:
@@ -621,13 +627,19 @@ class LiveUI:
     def handlers(self) -> dict:
         return {
             "output": self.output, "log": self.log, "bar": self.bar, "table": self.table, "panel": self.panel,
-            "clear": self.clear, "prompt_user": self.prompt_user, "form": self.form,
+            "clear": self.clear, "prompt_user": self.prompt_user, "form": self.form, "pick": self.pick,
         }
 
 
 def ask_question(term, question: dict) -> dict:
-    """Ask the question a background task left (`TaskUI.question`) the way a foreground run asks it: a prompt or a
-    form on the terminal. The caller owns the terminal meanwhile (no box, no live region)."""
+    """Ask the question a background task left (`TaskUI.question`) the way a foreground run asks it: a prompt, a form
+    or a pick on the terminal. The caller owns the terminal meanwhile (no box, no live region). A pick without a
+    usable answer is `{"error": reason}`: the task's thread raises it, not the caller's."""
     ui = LiveUI("task", False, term, out_is_tty=True)
-    handler = ui.form if question["method"] == "form" else ui.prompt_user
-    return handler(question["params"])
+    handler = {"prompt_user": ui.prompt_user, "form": ui.form, "pick": ui.pick}[question["method"]]
+    try:
+        return handler(question["params"])
+    except uimsg.Invalid as e:
+        if question["method"] != "pick":
+            raise
+        return {"error": str(e)}
