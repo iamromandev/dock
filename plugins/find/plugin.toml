@@ -1,0 +1,23 @@
+kit = "plugkit"
+id = "dev.dock.find"
+version = "0.1.0"
+api_version = "2"
+description = "Show the passages of the text, Markdown, subtitle, PDF and Word files in a folder that match a query, and where each one is"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+env = ["DOCK_FIND_MAX_FILES", "DOCK_FIND_MAX_BYTES"]
+
+[[commands]]
+name = "find"
+summary = "Find the passages that match a query in a folder's txt, md, srt, vtt, pdf and docx files: find \"<query>\" [--path <file or folder>] [--max N] [-o name.md]"
+keywords = ["find", "search", "documents", "notes", "passages", "look up", "pdf", "word"]
+inputs = [
+  { name = "query", type = "string", required = true },
+  { name = "path", type = "string", flag = "--path" },
+  { name = "max", type = "int", flag = "--max" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]
