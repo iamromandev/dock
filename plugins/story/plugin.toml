@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.story"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Write a text story from a prompt with a local Ollama model"
 
@@ -16,7 +16,17 @@ summary = "Write a story (Markdown file in the current folder): story <prompt> [
 keywords = ["story", "write", "tale", "fiction", "bedtime"]
 inputs = [
   { name = "prompt", type = "string", required = true },
-  { name = "audience", type = "string", flag = "--audience" },
-  { name = "length", type = "string", flag = "--length" },
+  { name = "audience", type = "string", flag = "--audience", default = "kids" },
+  { name = "length", type = "string", flag = "--length", default = "short" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
 ]
+
+[commands.ui]
+title = "Write story"
+submit = "Write"
+
+[commands.ui.fields]
+prompt = { label = "Prompt", widget = "multiline" }
+audience = { label = "Audience", widget = "choice", choices = ["kids", "adult"] }
+length = { label = "Length", widget = "choice", choices = ["short", "medium", "long"] }
+output = { label = "File name", group = "Advanced" }

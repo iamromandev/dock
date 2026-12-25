@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.music"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Generate instrumental music from a text prompt with a local MusicGen server, into the current folder"
 
@@ -26,7 +26,17 @@ summary = "Generate instrumental music (background music, soundtrack) from a tex
 keywords = ["music", "song", "soundtrack", "background music", "melody", "tune"]
 inputs = [
   { name = "prompt", type = "string", required = true },
-  { name = "seconds", type = "int", flag = "--seconds" },
+  { name = "seconds", type = "int", flag = "--seconds", default = 30 },
   { name = "seed", type = "int", flag = "--seed" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
 ]
+
+[commands.ui]
+title = "Create music"
+submit = "Generate"
+
+[commands.ui.fields]
+prompt = { label = "Prompt", widget = "multiline" }
+seconds = { label = "Seconds", widget = "slider", min = 1, max = 90 }
+seed = { label = "Seed", group = "Advanced", min = 0, max = 4294967295 }
+output = { label = "File name", group = "Advanced" }
