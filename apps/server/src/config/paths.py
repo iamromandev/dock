@@ -72,8 +72,11 @@ def _real(value: str | Path, cwd: Path) -> Path:
     return Path(os.path.realpath(cwd / value))
 
 
-def resolve(store, flag_in: str | None, flag_out: str | None, cwd: Path | None = None) -> Dirs:
-    """Both folders: flag, else [paths], else the current folder (in: none). The out folder is created and checked."""
+def resolve(
+    store, flag_in: str | None, flag_out: str | None, cwd: Path | None = None, create: bool = True
+) -> Dirs:
+    """Both folders: flag, else [paths], else the current folder (in: none). The out folder is created and checked
+    (`create=False`: a missing one is an error, nothing is made)."""
     cwd = cwd or Path.cwd()
     try:
         store.config()
@@ -101,10 +104,14 @@ def resolve(store, flag_in: str | None, flag_out: str | None, cwd: Path | None =
         isolation.check_mount(store, in_dir, in_source, mode="read-only")
     if out_source != "current folder":
         isolation.check_mount(store, out, out_source)  # before anything is created
-        try:
-            out.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            raise ManifestError(f"{out_source} {out}: cannot create it: {e.strerror or e}") from e
+        if not create:
+            if not out.is_dir():
+                raise ManifestError(f"{out_source} {out}: not an existing folder")
+        else:
+            try:
+                out.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                raise ManifestError(f"{out_source} {out}: cannot create it: {e.strerror or e}") from e
         isolation.check_mount(store, out, out_source)  # again, now that symlinks on the way are real
     return Dirs(in_dir, out, in_source, out_source, cwd)
 
