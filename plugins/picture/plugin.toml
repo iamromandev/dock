@@ -1,0 +1,32 @@
+kit = "plugkit"
+id = "dev.dock.picture"
+version = "0.1.0"
+api_version = "2"
+description = "Convert, resize, compress, crop, rotate and clean still images, HEIC photos included, without their location and other hidden data"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+env = ["DOCK_PICTURE_MAX_FILES"]
+
+[[commands]]
+name = "picture"
+summary = "Work with images from the in folder (heic, jpg, png, webp, tiff, avif), one, several or a whole folder; originals never change. Actions: info (format, size, whether it holds a location), convert (to jpg unless --to says otherwise), resize, compress, crop, rotate, strip (removes hidden data without re-saving): picture info <file or folder>… | picture convert <file or folder>… [--to jpg|png|webp|avif] | picture resize <file or folder>… --size <1600|1200x|x800|1200x800> [--enlarge] | picture compress <file or folder>… [--under 500KB] | picture crop <file or folder>… --shape <W:H> or --box <X,Y,W,H> | picture rotate <file or folder>… --turn <90|180|270> | picture strip <file or folder>…. Saving also takes [--to jpg|png|webp|avif] [--quality low|medium|high] [--under 500KB] [--keep-metadata], not for strip, and [-o name]. A folder takes [--subfolders], which also picks up results of earlier runs inside it"
+keywords = ["picture", "image", "photo", "heic", "jpg", "png", "webp", "avif", "convert", "resize", "compress", "crop", "rotate", "strip", "location", "metadata"]
+inputs = [
+  { name = "action", type = "string", required = true },
+  { name = "files", type = "list", required = true },
+  { name = "to", type = "string", flag = "--to" },
+  { name = "quality", type = "string", flag = "--quality" },
+  { name = "under", type = "string", flag = "--under" },
+  { name = "size", type = "string", flag = "--size" },
+  { name = "shape", type = "string", flag = "--shape" },
+  { name = "box", type = "string", flag = "--box" },
+  { name = "turn", type = "int", flag = "--turn" },
+  { name = "enlarge", type = "bool", flag = "--enlarge" },
+  { name = "keep-metadata", type = "bool", flag = "--keep-metadata" },
+  { name = "subfolders", type = "bool", flag = "--subfolders" },
+  { name = "out", type = "string", flag = "--out", short = "-o" },
+]
