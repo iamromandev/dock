@@ -20,6 +20,19 @@ moon run cross:run
 
 The client asks for the host, port and token on its connect screen.
 
+## Result files
+
+When a run ends with files, the app lists each one below the run's output with its name and size. PNG, JPEG, WebP, GIF
+(first frame) and BMP files are shown as pictures; `.txt`, `.md`, `.srt`, `.vtt`, `.json` and `.csv` files as text, of
+which only the first 256 KiB is shown. In a text, a stretch of more than 1000 characters without a place to break the
+line, such as base64 data, is shortened, and the app says so. Pictures over 50 MB or 64 megapixels are not shown, and
+larger ones are kept at 2048 pixels on their longest side.
+
+**Show in Finder** ("Show in folder" on other systems) is offered for every file. **Open**, which uses the system's
+default app, is offered for the types above, PDF, audio (`wav mp3 m4a aac flac ogg opus`) and video
+(`mp4 mov mkv webm`), and for no other type. The app reads the files from disk, so it must run on the same machine as the
+server.
+
 ## The mac screen
 
 When the server has the plugin `dev.dock.mac`, choosing it in the sidebar opens a screen of its own instead of the plain

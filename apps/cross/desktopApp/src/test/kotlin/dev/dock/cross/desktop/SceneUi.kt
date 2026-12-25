@@ -73,6 +73,9 @@ class SceneUi(
 
     val texts: List<String> get() = nodes.flatMap { it.texts() }
 
+    /** The content descriptions, which is how a picture is read. */
+    val descriptions: List<String> get() = nodes.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
     val rows: List<SemanticsNode> get() =
         nodes.filter { SemanticsProperties.ToggleableState in it.config && it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
 
@@ -98,6 +101,9 @@ class SceneUi(
 
     fun node(text: String): SemanticsNode = nodes.single { text in it.texts() }
 
+    /** All that show [text], from top to bottom. */
+    fun nodes(text: String): List<SemanticsNode> = nodes.filter { text in it.texts() }
+
     fun isOff(text: String): Boolean = SemanticsProperties.Disabled in node(text).config
 
     fun isFocused(text: String): Boolean = node(text).config.getOrNull(SemanticsProperties.Focused) == true
@@ -111,6 +117,30 @@ class SceneUi(
         scene.sendPointerEvent(PointerEventType.Press, at)
         frames()
         scene.sendPointerEvent(PointerEventType.Release, at)
+        frames()
+    }
+
+    /** Turns the wheel over [at]: down for a positive [by]. */
+    fun scroll(
+        at: Offset,
+        by: Float,
+    ) {
+        scene.sendPointerEvent(PointerEventType.Move, at)
+        scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, by))
+        frames()
+    }
+
+    /** Presses at [from] and lets go at [to]. */
+    fun drag(
+        from: Offset,
+        to: Offset,
+    ) {
+        scene.sendPointerEvent(PointerEventType.Move, from)
+        scene.sendPointerEvent(PointerEventType.Press, from)
+        frames()
+        scene.sendPointerEvent(PointerEventType.Move, to)
+        frames()
+        scene.sendPointerEvent(PointerEventType.Release, to)
         frames()
     }
 

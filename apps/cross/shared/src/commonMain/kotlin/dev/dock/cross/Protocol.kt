@@ -1,16 +1,20 @@
 package dev.dock.cross
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 sealed interface ServerFrame {
@@ -41,6 +45,8 @@ sealed interface ServerFrame {
         val run: String,
         val code: Int,
         val error: String?,
+        val files: List<ResultFile> = emptyList(),
+        val more: Boolean = false,
     ) : ServerFrame
 
     data class Error(
@@ -52,6 +58,14 @@ sealed interface ServerFrame {
     data class Unknown(
         val raw: String,
     ) : ServerFrame
+}
+
+/** A file a run made: its absolute [path] on the server's machine, which is this one, and its [size] in bytes. */
+data class ResultFile(
+    val path: String,
+    val size: Long,
+) {
+    val name: String get() = path.substring(path.lastIndexOfAny(charArrayOf('/', '\\')) + 1)
 }
 
 data class PluginInfo(
@@ -85,13 +99,30 @@ object Protocol {
                 "plugins" -> ServerFrame.Plugins(o.strOrNull("id"), o.array("plugins").map { plugin(it.jsonObject) })
                 "ui" -> ServerFrame.Ui(o.str("run"), o.str("method"), o.obj("params"))
                 "ask" -> ServerFrame.Ask(o.str("run"), o.int("ask"), o.str("method"), o.obj("params"))
-                "done" -> ServerFrame.Done(o.str("run"), o.int("code"), o.strOrNull("error"))
+                "done" -> done(o)
                 "error" -> ServerFrame.Error(o.strOrNull("id"), o.str("code"), o.str("message"))
                 else -> ServerFrame.Unknown(text)
             }
         } catch (_: Exception) {
             ServerFrame.Unknown(text)
         }
+
+    /** `files` and `more` are read leniently: a `done` that is not understood would leave the run open for good. */
+    private fun done(o: JsonObject) =
+        ServerFrame.Done(
+            o.str("run"),
+            o.int("code"),
+            o.strOrNull("error"),
+            (o["files"] as? JsonArray).orEmpty().mapNotNull(::resultFile),
+            (o["more"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+        )
+
+    private fun resultFile(e: JsonElement): ResultFile? {
+        val o = e as? JsonObject ?: return null
+        val path = (o["path"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val size = (o["size"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+        return ResultFile(path, size)
+    }
 
     private fun plugin(o: JsonObject) = PluginInfo(o.str("id"), o.array("commands").map { command(it.jsonObject) })
 

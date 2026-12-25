@@ -133,6 +133,14 @@ class ClientStateTest {
         assertNull(s.run.ask)
     }
 
+    // R5. Bug caught: the files of `done` are decoded and then dropped, so the app has nothing to list.
+    @Test
+    fun doneKeepsTheResultFiles() {
+        val files = listOf(ResultFile("/o/a.png", 3))
+        val s = reduce(running(), ServerFrame.Done("r1", 0, null, files, true))
+        assertEquals(DoneInfo(0, null, files, true), s.run!!.done)
+    }
+
     // AC13. Bug caught: frames are lost or reduction is quadratic-slow under a burst.
     @Test
     fun thousandUiFramesAreReducedFastWithNoneLost() {

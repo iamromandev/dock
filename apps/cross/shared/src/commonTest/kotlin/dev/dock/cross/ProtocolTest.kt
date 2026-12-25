@@ -55,6 +55,28 @@ class ProtocolTest {
         assertEquals(ServerFrame.Error(null, "auth", "m"), Protocol.decode("""{"type":"error","code":"auth","message":"m"}"""))
     }
 
+    // AC3, AC4, NFR5. Bug caught: files are not read, or a bad entry turns `done` into Unknown and the run never ends.
+    @Test
+    fun doneKeepsItsResultFilesAndDropsWhatIsMalformed() {
+        fun done(rest: String) = Protocol.decode("""{"type":"done","run":"r1","code":0$rest}""")
+        val good = """{"path":"/o/a.png","size":5000000000}"""
+        val file = ResultFile("/o/a.png", 5_000_000_000)
+        assertEquals(ServerFrame.Done("r1", 0, null, listOf(file), true), done(""","files":[$good],"more":true"""))
+        assertEquals(
+            ServerFrame.Done("r1", 0, null, listOf(file)),
+            done(""","files":[1,null,{"path":7,"size":1},{"path":"/o/b"},{"path":"/o/b","size":"1"},{"size":1},$good]"""),
+        )
+        for (rest in listOf("", ""","files":{}""", ""","files":"x","more":"yes"""", ""","files":null,"more":{}""")) {
+            assertEquals(ServerFrame.Done("r1", 0, null), done(rest), rest)
+        }
+    }
+
+    // Bug caught: the whole path is shown as the name, or a Windows path is not split.
+    @Test
+    fun aResultFileIsNamedByTheLastPartOfItsPath() {
+        for (path in listOf("/o/sub/a.png", """C:\o\a.png""", "a.png")) assertEquals("a.png", ResultFile(path, 1).name, path)
+    }
+
     // Bug caught: a malformed or future frame throws and kills the receive loop.
     @Test
     fun badOrUnknownInputIsUnknownAndNeverThrows() {

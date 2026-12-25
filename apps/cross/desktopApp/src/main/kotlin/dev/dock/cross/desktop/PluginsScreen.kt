@@ -2,11 +2,13 @@ package dev.dock.cross.desktop
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,6 +54,7 @@ fun PluginsScreen(
     state: ClientState,
     mac: MacSession,
     scope: CoroutineScope,
+    tools: ResultTools = ResultTools(),
 ) {
     var selected by remember { mutableStateOf<Selected?>(null) }
     var ownRun by remember { mutableStateOf<String?>(null) }
@@ -85,12 +88,24 @@ fun PluginsScreen(
                     if (command != null) selected = Selected(MAC_PLUGIN, command)
                 }
             }
-            when {
-                sel == null -> Text("Pick a command.")
-                onMac -> MacScreen(mac, scope, Modifier.weight(1f))
-                else -> CommandForm(sel, client, state, scope, ownRun) { ownRun = it }
+            val shown = other?.takeIf { !onMac || it.done == null }
+            if (onMac) {
+                MacScreen(mac, scope, Modifier.weight(1f))
+                shown?.let { RunView(it, client, scope, Modifier.weight(1f), tools) }
+            } else {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    // a form leaves a run at least half of the room, and both scroll; what a short one does not use is the run's
+                    val most = if (shown == null) maxHeight else maxHeight / 2
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (sel == null) {
+                            Text("Pick a command.")
+                        } else {
+                            CommandForm(sel, client, state, scope, ownRun, Modifier.heightIn(max = most)) { ownRun = it }
+                        }
+                        shown?.let { RunView(it, client, scope, Modifier.weight(1f), tools) }
+                    }
+                }
             }
-            other?.takeIf { !onMac || it.done == null }?.let { RunView(it, client, scope, Modifier.weight(1f)) }
         }
     }
 }
@@ -102,13 +117,14 @@ private fun CommandForm(
     state: ClientState,
     scope: CoroutineScope,
     ownRun: String?,
+    modifier: Modifier,
     onRun: (String?) -> Unit,
 ) {
     var form by remember(sel) { mutableStateOf(FormState.initial(sel.command)) }
     var localError by remember(sel) { mutableStateOf<String?>(null) }
     val active = state.run?.let { it.done == null } ?: false
 
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${sel.plugin} ${sel.command.name}", style = MaterialTheme.typography.titleMedium)
         val fields = form.fields
         if (fields == null) {

@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed
 
 from src.client.asks import Asks
 from src.client.remote_ui import RemoteUI
+from src.client.results import result_files
 from src.wire import protocol
 from src.wire.protocol import ProtocolError
 
@@ -232,9 +233,12 @@ class Connection:
     def _work(self, run_id: str, session: Session, manifest, command: str, inputs: dict | None) -> None:
         """One run in its own Session. Always ends with exactly one `done`."""
         code, error = 0, None
+        files, more = [], False
         try:
             result = session.invoke_inputs(manifest, command, inputs)
             code = int(result.get("exit_code", 0))
+            if code == 0:
+                files, more = self._results(run_id, result.get("outputs"))
         except PluginError as e:
             log.info("run %s failed: %s", run_id, e)
             code, error = 1, self._hide(str(e))
@@ -245,4 +249,12 @@ class Connection:
             self._close_session(session)
             self.run_id = None
             self.slots.release()
-        self.send(protocol.done(run_id, code, error))
+        self.send(protocol.done(run_id, code, error, files, more))
+
+    def _results(self, run_id: str, outputs: object) -> tuple[list[dict], bool]:
+        """The run's result files; a failure to list them must not turn a good run into a failed one."""
+        try:
+            return result_files(outputs, self.cfg.dirs.out_dir)
+        except Exception:
+            log.exception("listing the result files of run %s failed", run_id)
+            return [], False

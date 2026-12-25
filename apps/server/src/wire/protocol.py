@@ -48,10 +48,14 @@ def ask(run: str, ask_id: str, method: str, params: dict) -> dict:
     return {"type": "ask", "run": run, "ask": ask_id, "method": method, "params": params}
 
 
-def done(run: str, code: int, error: str | None = None) -> dict:
+def done(run: str, code: int, error: str | None = None, files=(), more: bool = False) -> dict:
     msg = {"type": "done", "run": run, "code": code}
     if error is not None:
         msg["error"] = error
+    if files:
+        msg["files"] = list(files)
+    if more:
+        msg["more"] = True
     return msg
 
 
