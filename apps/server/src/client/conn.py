@@ -165,11 +165,17 @@ class Connection:
             asks.release_all()
 
     def _list(self, msg: dict) -> None:
-        items = [{"id": pid, "commands": self._describe(pid, e["commands"])} for pid, e in self.store.index().items()]
+        items = []
+        for pid, entry in self.store.index().items():
+            try:
+                items.append({"id": pid, "commands": self._describe(pid, entry["commands"])})
+            except ManifestError as e:  # one bad manifest must not cost the client the other plugins
+                log.warning("plugin %s is left out of the list: %s", pid, e)
         self.send(protocol.plugins(msg.get("id"), items))
 
     def _describe(self, plugin: str, names: list[str]) -> list[dict]:
-        """The wire form of a plugin's commands: name, summary and declared inputs (None when undeclared)."""
+        """The wire form of a plugin's commands: name, summary, declared inputs (None when undeclared) and, only
+        for a command that declares one, its `ui` section."""
         out = []
         for name in names:
             manifest, _ = self.store.resolve(f"{plugin}:{name}")
@@ -177,7 +183,10 @@ class Connection:
             inputs = None if cmd.inputs is None else [
                 {"name": i.name, "type": i.type, "required": i.required, "default": i.default} for i in cmd.inputs
             ]
-            out.append({"name": name, "summary": cmd.summary, "inputs": inputs})
+            entry = {"name": name, "summary": cmd.summary, "inputs": inputs}
+            if cmd.ui is not None:
+                entry["ui"] = cmd.ui
+            out.append(entry)
         return out
 
     def _run(self, msg: dict) -> None:

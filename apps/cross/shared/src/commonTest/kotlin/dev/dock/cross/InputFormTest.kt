@@ -105,4 +105,112 @@ class InputFormTest {
         assertTrue(InputForm.toJson(listOf(InputInfo("files", "list", true, null)), blank).isFailure)
         assertEquals(buildJsonObject {}, InputForm.toJson(listOf(InputInfo("files", "list", false, null)), blank).getOrThrow())
     }
+
+    private val image =
+        listOf(
+            InputInfo("prompt", "string", true, null),
+            InputInfo("width", "int", false, JsonPrimitive(512)),
+            InputInfo("steps", "int", false, null),
+            InputInfo("seed", "int", false, null),
+            InputInfo("mode", "string", false, null),
+        )
+    private val ui =
+        CommandUi(
+            "Create image",
+            "Generate",
+            mapOf(
+                "prompt" to FieldUi(label = "Prompt", help = "What to draw", widget = "multiline"),
+                "width" to FieldUi(label = "Width", widget = "slider", min = 256, max = 2048, step = 16),
+                "steps" to FieldUi(label = "Steps", group = "Advanced", min = 1, max = 50),
+                "seed" to FieldUi(group = "Advanced"),
+                "mode" to FieldUi(widget = "choice", choices = listOf("a", "b")),
+            ),
+        )
+
+    // AC13, AC15, AC16, R15-R18. Bug caught: a hint is not applied, or an optional choice starts on an entry.
+    @Test
+    fun hintsGiveTheFieldItsWidgetAndTexts() {
+        assertEquals(
+            listOf(
+                Field("prompt", FieldKind.Multiline, true, "", label = "Prompt", help = "What to draw"),
+                Field("width", FieldKind.Slider, false, "512", label = "Width", min = 256, max = 2048, step = 16),
+                Field("steps", FieldKind.Number, false, "", label = "Steps", group = "Advanced", min = 1, max = 50),
+                Field("seed", FieldKind.Number, false, "", group = "Advanced"),
+                Field("mode", FieldKind.Choice, false, "", choices = listOf("a", "b")),
+            ),
+            InputForm.fields(image, ui),
+        )
+    }
+
+    // NFR5, R20. Bug caught: a hint that does not fit its input gives a widget that cannot work, such as an empty range.
+    @Test
+    fun aHintThatDoesNotFitFallsBackToTheInputsType() {
+        val number = InputInfo("n", "int", false, JsonPrimitive(5))
+        val text = InputInfo("s", "string", false, JsonPrimitive("z"))
+        val cases =
+            listOf(
+                number to FieldUi(widget = "multiline"),
+                number to FieldUi(widget = "choice", choices = listOf("5")),
+                number to FieldUi(widget = "slider", min = 1),
+                number to FieldUi(widget = "slider", max = 9),
+                number to FieldUi(widget = "slider", min = 9, max = 1),
+                number to FieldUi(widget = "slider", min = 6, max = 9),
+                number.copy(default = null) to FieldUi(widget = "slider", min = 1, max = 9),
+                number.copy(default = JsonPrimitive("x")) to FieldUi(widget = "slider", min = 1, max = 9),
+                text to FieldUi(widget = "slider", min = 1, max = 9),
+                text to FieldUi(widget = "choice"),
+                text to FieldUi(widget = "choice", choices = emptyList()),
+                text to FieldUi(widget = "choice", choices = listOf("a")),
+                text to FieldUi(widget = "dial"),
+                InputInfo("b", "bool", false, null) to FieldUi(widget = "multiline"),
+                InputInfo("l", "list", false, null) to FieldUi(widget = "multiline"),
+            )
+        for ((input, hint) in cases) {
+            assertEquals(
+                InputForm.fields(listOf(input)).single().kind,
+                InputForm.fields(listOf(input), CommandUi(fields = mapOf(input.name to hint))).single().kind,
+                "${input.type} $hint",
+            )
+        }
+        val step = CommandUi(fields = mapOf("n" to FieldUi(widget = "slider", min = 1, max = 9, step = 0)))
+        assertEquals(1, InputForm.fields(listOf(number), step).single().step)
+    }
+
+    // AC13, AC17, R19. Bug caught: the message names the input, a value out of range is sent, or `step` is enforced.
+    @Test
+    fun aValueOutOfRangeOrMissingIsRefusedByItsLabel() {
+        fun messages(vararg values: Pair<String, String>) =
+            InputForm.problems(image, mapOf("prompt" to "p") + values, ui).map { it.field to it.message }
+
+        assertEquals(listOf("prompt" to "Prompt is required"), messages("prompt" to " "))
+        for (value in listOf("99", "0")) {
+            assertEquals(listOf("steps" to "Steps must be from 1 to 50"), messages("steps" to value))
+        }
+        assertEquals(listOf("steps" to "Steps must be a whole number"), messages("steps" to "x"))
+        assertEquals(emptyList(), messages("steps" to "1", "width" to "257"))
+        assertEquals(
+            "Steps must be from 1 to 50",
+            InputForm.toJson(image, mapOf("prompt" to "p", "steps" to "99"), ui).exceptionOrNull()?.message,
+        )
+        val oneSided = CommandUi(fields = mapOf("steps" to FieldUi(min = 1), "seed" to FieldUi(max = 9)))
+        assertEquals(
+            listOf("steps must be at least 1", "seed must be at most 9"),
+            InputForm.problems(image, mapOf("prompt" to "p", "steps" to "0", "seed" to "10"), oneSided).map { it.message },
+        )
+    }
+
+    // AC14, R17. Bug caught: a group splits, comes above the ungrouped fields, or takes another order than declared.
+    @Test
+    fun groupsFollowTheUngroupedFieldsInTheOrderTheyAppear() {
+        fun field(
+            name: String,
+            group: String? = null,
+        ) = Field(name, FieldKind.Text, false, "", group = group)
+        val (a, b, c, d, e) = listOf(field("a", "Y"), field("b"), field("c", "X"), field("d", "Y"), field("e"))
+        assertEquals(
+            listOf(FieldGroup(null, listOf(b, e)), FieldGroup("Y", listOf(a, d)), FieldGroup("X", listOf(c))),
+            InputForm.groups(listOf(a, b, c, d, e)),
+        )
+        assertEquals(listOf(FieldGroup("X", listOf(c))), InputForm.groups(listOf(c)))
+    }
 }

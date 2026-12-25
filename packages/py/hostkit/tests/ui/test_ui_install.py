@@ -1,0 +1,64 @@
+"""Installing a plugin with a [commands.ui] section, into a temp dock home. No runtime needed."""
+
+from pathlib import Path
+
+import pytest
+
+from hostkit.manifest import Manifest, ManifestError
+from hostkit.store import Store
+
+PLUGINS = Path(__file__).resolve().parents[5] / "plugins"
+
+MANIFEST = """\
+id = "dev.dock.sample"
+version = "{version}"
+api_version = "2"
+description = "x"
+
+[run]
+container = {{ cmd = "python3", args = ["/plugin/main.py"] }}
+
+[[commands]]
+name = "go"
+inputs = [{{ name = "prompt", type = "string" }}]
+{ui}
+"""
+
+
+def make_plugin(root, version: str, ui: str):
+    root.mkdir()
+    (root / "plugin.toml").write_text(MANIFEST.format(version=version, ui=ui))
+    (root / "Dockerfile").write_text("FROM scratch\n")
+    return root
+
+
+# AC11. Bug caught: a bad section is found only after the installed version was replaced, or not at all.
+def test_a_bad_section_fails_the_install_and_the_earlier_version_stays(tmp_path):
+    store = Store(tmp_path / "home")
+    good = make_plugin(tmp_path / "good", "1.0.0", '[commands.ui]\ntitle = "Go"\n')
+    bad = make_plugin(tmp_path / "bad", "1.0.1", '[commands.ui.fields]\nprompt = { widget = "choice" }\n')
+    store.install(good)
+    with pytest.raises(ManifestError, match=r"plugin\.toml: command 'go': ui field 'prompt': "):
+        store.install(bad)
+    assert store.index()["dev.dock.sample"]["version"] == "1.0.0"
+    assert store.resolve("dev.dock.sample:go")[0].command("go").ui == {"title": "Go"}
+
+
+# R20, R13. Bug caught: a command without a section gets one.
+def test_a_command_without_a_section_has_no_ui(tmp_path):
+    assert Manifest.load(make_plugin(tmp_path / "p", "1.0.0", "")).command("go").ui is None
+
+
+# AC19, R21. Bug caught: the section of a real plugin is refused, or a key of it is misspelt and dropped.
+def test_the_image_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "image").command("image").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Create image", "Generate")
+    fields = ui["fields"]
+    assert fields["prompt"]["widget"] == "multiline"
+    for side in ("width", "height"):
+        keys = fields[side]
+        assert (keys["widget"], keys["min"], keys["max"], keys["step"]) == ("slider", 256, 2048, 16), side
+    assert (fields["steps"]["min"], fields["steps"]["max"]) == (1, 50)
+    assert fields["seed"] == {"label": "Seed", "group": "Advanced", "min": 0, "max": 2**32 - 1}
+    assert [n for n, f in fields.items() if f.get("group") == "Advanced"] == ["output", "steps", "seed", "model"]

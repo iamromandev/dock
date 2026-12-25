@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.image"
-version = "0.2.3"
+version = "0.2.4"
 api_version = "2"
 description = "Generate an image from a text prompt with a local Z-Image-Turbo server, into the current folder"
 
@@ -27,9 +27,22 @@ keywords = ["image", "picture", "photo", "draw", "generate", "art"]
 inputs = [
   { name = "prompt", type = "string", required = true },
   { name = "output", type = "string", flag = "--output", short = "-o" },
-  { name = "width", type = "int", flag = "--width" },
-  { name = "height", type = "int", flag = "--height" },
+  { name = "width", type = "int", flag = "--width", default = 512 },
+  { name = "height", type = "int", flag = "--height", default = 512 },
   { name = "steps", type = "int", flag = "--steps" },
   { name = "seed", type = "int", flag = "--seed" },
   { name = "model", type = "string", flag = "--model" },
 ]
+
+[commands.ui]
+title = "Create image"
+submit = "Generate"
+
+[commands.ui.fields]
+prompt = { label = "Prompt", widget = "multiline" }
+width = { label = "Width", widget = "slider", min = 256, max = 2048, step = 16 }
+height = { label = "Height", widget = "slider", min = 256, max = 2048, step = 16 }
+output = { label = "File name", group = "Advanced" }
+steps = { label = "Steps", group = "Advanced", min = 1, max = 50 }
+seed = { label = "Seed", group = "Advanced", min = 0, max = 4294967295 }
+model = { label = "Model", group = "Advanced" }

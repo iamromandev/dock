@@ -78,6 +78,25 @@ data class CommandInfo(
     val name: String,
     val summary: String,
     val inputs: List<InputInfo>?,
+    val ui: CommandUi? = null,
+)
+
+/** How the manifest asks for a command's form to be drawn; [fields] is by input name. Every part is optional. */
+data class CommandUi(
+    val title: String? = null,
+    val submit: String? = null,
+    val fields: Map<String, FieldUi> = emptyMap(),
+)
+
+data class FieldUi(
+    val label: String? = null,
+    val help: String? = null,
+    val group: String? = null,
+    val widget: String? = null,
+    val min: Long? = null,
+    val max: Long? = null,
+    val step: Long? = null,
+    val choices: List<String>? = null,
 )
 
 data class InputInfo(
@@ -128,8 +147,39 @@ object Protocol {
 
     private fun command(o: JsonObject): CommandInfo {
         val inputs = o["inputs"]?.takeIf { it !is JsonNull }?.jsonArray?.map { input(it.jsonObject) }
-        return CommandInfo(o.str("name"), o.strOrNull("summary") ?: "", inputs)
+        return CommandInfo(o.str("name"), o.strOrNull("summary") ?: "", inputs, ui(o["ui"]))
     }
+
+    /** `ui` is read leniently: a wrong part is dropped, so that one manifest never costs the whole plugin list. */
+    private fun ui(e: JsonElement?): CommandUi? {
+        val o = e as? JsonObject ?: return null
+        val fields =
+            (o["fields"] as? JsonObject)
+                .orEmpty()
+                .entries
+                .mapNotNull { (name, field) -> (field as? JsonObject)?.let { name to fieldUi(it) } }
+                .toMap()
+        return CommandUi(o.text("title"), o.text("submit"), fields)
+    }
+
+    private fun fieldUi(o: JsonObject) =
+        FieldUi(
+            o.text("label"),
+            o.text("help"),
+            o.text("group"),
+            o.text("widget"),
+            o.long("min"),
+            o.long("max"),
+            o.long("step"),
+            (o["choices"] as? JsonArray)?.let { all -> all.mapNotNull { it.text() }.takeIf { it.size == all.size } },
+        )
+
+    /** A string that is not blank, else null. */
+    private fun JsonElement.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.text(key: String): String? = get(key)?.text()
+
+    private fun JsonObject.long(key: String): Long? = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
 
     private fun input(o: JsonObject) =
         InputInfo(

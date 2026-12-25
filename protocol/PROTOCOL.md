@@ -342,6 +342,55 @@ mounted read-only at that same path. Plugins without the permission get neither 
 ignore the key. Still protocol v2.
 
 
+## Form hints
+
+A `[[commands]]` entry may have a `ui` table that says how a graphical client draws the command's form. The host checks
+it when it loads the manifest and hands the clean section to such a client; it changes nothing in the protocol between
+host and plugin, in how args are parsed or in what `invoke` gets. Every key is optional.
+
+```toml
+[commands.ui]
+title = "Create image"
+submit = "Generate"
+
+[commands.ui.fields]
+prompt = { label = "Prompt", widget = "multiline" }
+width = { label = "Width", widget = "slider", min = 256, max = 2048, step = 16 }
+steps = { label = "Steps", group = "Advanced", min = 1, max = 50 }
+```
+
+| Key | Meaning |
+|---|---|
+| `title` | Heading of the form, and the command's name in the client's list. |
+| `submit` | Text of the button that starts the run. |
+| `fields` | A table from an input's name to a table with the keys below. |
+| `label` | Shown in place of the input's name, also in error messages. |
+| `help` | Shown under the field. |
+| `group` | Fields with the same group are shown together under that heading, after the others and closed at first. |
+| `widget` | `multiline` (several lines of text), `slider` or `choice` (one of `choices`). Without it, the input's type decides. |
+| `min`, `max` | Range of an `int`. A client refuses to start a run outside it. |
+| `step` | How far a `slider` moves at a time; 1 when not given. It affects only the slider. |
+| `choices` | The values a `choice` offers. An optional input without a `default` can also be left unset. |
+
+The order of fields and groups is that of `inputs`. Installing a plugin fails, naming the command and the field, when:
+
+- `ui`, `fields` or a field is not a table, or a known key has the wrong type;
+- a field names an input the command does not declare, or the command declares no inputs;
+- `min`, `max` or `step` is on an input that is not `int`, `min` is not below `max`, `step` is below 1, or one of them
+  does not fit 64 bits;
+- `choices` is on an input that is not `string`, is empty, has duplicates or has more than 256 items;
+- `slider` lacks `min`, `max` or the input's `default`; `choice` lacks `choices`; `multiline` is on an input that is not
+  `string`;
+- the input's `default` is outside `min` and `max`, or not among `choices`;
+- a text (`title`, `submit`, `label`, `group`, an entry of `choices`, `help`) is empty or only whitespace, holds control or
+  bidi characters, or is longer than 64 characters (`help`: 300).
+
+An unknown key in `ui` or in a field, and an unknown `widget`, are ignored, so that a manifest written for a newer dock
+still installs. An unknown `widget` drops only the `widget`.
+
+The limits are hints for a form. The host does not apply them to args or flow steps, so the plugin checks its inputs
+itself.
+
 ## Error codes
 
 | Code     | Meaning |

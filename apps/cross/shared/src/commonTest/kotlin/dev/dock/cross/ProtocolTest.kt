@@ -77,6 +77,46 @@ class ProtocolTest {
         for (path in listOf("/o/sub/a.png", """C:\o\a.png""", "a.png")) assertEquals("a.png", ResultFile(path, 1).name, path)
     }
 
+    // AC10, R15, R18. Bug caught: a key of the `ui` section is misread or dropped, or a large number is rounded.
+    @Test
+    fun aCommandsUiSectionIsDecoded() {
+        val width =
+            """{"label":"W","help":"h","group":"G","widget":"slider",""" +
+                """"min":-9223372036854775808,"max":9223372036854775807,"step":16}"""
+        val ui =
+            commandsOf("""{"name":"c","inputs":[],"ui":{"title":"T","submit":"S","fields":{"width":$width,"m":{"choices":["a","b"]}}}}""")
+        assertEquals(
+            CommandUi(
+                "T",
+                "S",
+                mapOf(
+                    "width" to FieldUi("W", "h", "G", "slider", Long.MIN_VALUE, Long.MAX_VALUE, 16),
+                    "m" to FieldUi(choices = listOf("a", "b")),
+                ),
+            ),
+            ui.single().ui,
+        )
+        assertEquals(null, commandsOf("""{"name":"c","inputs":null}""").single().ui)
+    }
+
+    // NFR5. Bug caught: one wrong part of a `ui` section costs the whole plugin list.
+    @Test
+    fun aWrongPartOfAUiSectionIsDroppedAndTheRestKept() {
+        for (wrong in listOf("\"x\"", "[]", "null", "3")) assertEquals(null, commandsOf("""{"name":"c","ui":$wrong}""").single().ui, wrong)
+        assertEquals(CommandUi(null, null, emptyMap()), commandsOf("""{"name":"c","ui":{"title":3,"submit":{},"fields":[]}}""").single().ui)
+        val bad = """{"label":["x"],"help":1,"group":"","widget":{},"min":"1","max":1.5,"step":99999999999999999999,"choices":["a",2]}"""
+        val blank = """{"label":"C","help":"  ","choices":["a"," "]}"""
+        assertEquals(
+            mapOf("a" to FieldUi(), "c" to FieldUi(label = "C")),
+            commandsOf("""{"name":"c","ui":{"fields":{"a":$bad,"b":7,"c":$blank}}}""").single().ui!!.fields,
+        )
+    }
+
+    private fun commandsOf(command: String): List<CommandInfo> {
+        val frame = Protocol.decode("""{"type":"plugins","plugins":[{"id":"p","commands":[$command]}]}""")
+        return assertIs<ServerFrame.Plugins>(frame).plugins.single().commands
+    }
+
     // Bug caught: a malformed or future frame throws and kills the receive loop.
     @Test
     fun badOrUnknownInputIsUnknownAndNeverThrows() {
