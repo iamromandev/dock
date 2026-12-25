@@ -62,3 +62,29 @@ def test_the_image_manifest_loads_with_its_form():
     assert (fields["steps"]["min"], fields["steps"]["max"]) == (1, 50)
     assert fields["seed"] == {"label": "Seed", "group": "Advanced", "min": 0, "max": 2**32 - 1}
     assert [n for n, f in fields.items() if f.get("group") == "Advanced"] == ["output", "steps", "seed", "model"]
+
+
+# AC20, R22. Bug caught: the section of a real plugin is refused, or a key of it is misspelt and dropped.
+def test_the_music_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "music").command("music").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Create music", "Generate")
+    assert ui["fields"] == {
+        "prompt": {"label": "Prompt", "widget": "multiline"},
+        "seconds": {"label": "Seconds", "widget": "slider", "min": 1, "max": 90},
+        "seed": {"label": "Seed", "group": "Advanced", "min": 0, "max": 2**32 - 1},
+        "output": {"label": "File name", "group": "Advanced"},
+    }
+
+
+# AC21, R23. Bug caught: as above.
+def test_the_story_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "story").command("story").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Write story", "Write")
+    assert ui["fields"] == {
+        "prompt": {"label": "Prompt", "widget": "multiline"},
+        "audience": {"label": "Audience", "widget": "choice", "choices": ["kids", "adult"]},
+        "length": {"label": "Length", "widget": "choice", "choices": ["short", "medium", "long"]},
+        "output": {"label": "File name", "group": "Advanced"},
+    }
