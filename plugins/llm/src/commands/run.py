@@ -40,13 +40,15 @@ def schema_of(inputs):
     return schema
 
 
-def ask(base, model, inputs, num_ctx, schema, timeout, call):
+def ask(base, model, inputs, num_ctx, schema, timeout, image, call):
     """Runs in a thread: the call and the checks on its answer. Raises Failure or Cancelled. An unexpected error is
-    told by its type only (it might quote the text)."""
+    told by its type only (it might quote the text). An image call shows no bar: the host would show it as the
+    caller's own, over the caller's "12 of 188 done"."""
     try:
-        ui.bar(None, message="waiting for the model")
+        if image is None:
+            ui.bar(None, message="waiting for the model")
         content, reason, used, made = client.post(base, model, inputs["system"], inputs["text"], num_ctx, schema,
-                                                   timeout, call)
+                                                   timeout, call, image)
         if reason == "length":
             raise Failure("the model's answer was cut off")
         if not content.strip():
@@ -60,8 +62,12 @@ def ask(base, model, inputs, num_ctx, schema, timeout, call):
         raise
     except Exception as e:
         raise Failure(f"internal error: {type(e).__name__}", -32603) from None
-    ui.bar(100, done=True)
-    return {"content": content, "done_reason": reason, "prompt_tokens": used, "answer_tokens": made}
+    outputs = {"content": content, "done_reason": reason, "prompt_tokens": used, "answer_tokens": made}
+    if image is None:
+        ui.bar(100, done=True)
+    else:
+        outputs["image"] = True  # tells the caller that the model was given the picture
+    return outputs
 
 
 def run(inputs, ctx):
@@ -82,6 +88,7 @@ def checked_run(inputs, ctx):
     num_ctx = optional_int(inputs, "num_ctx", NUM_CTX)
     timeout = optional_int(inputs, "timeout", TIMEOUT)
     schema = schema_of(inputs)
+    image = rpc.optional_str(inputs, "image")
     base = (os.environ.get(client.URL_VAR) or DEFAULT_URL).rstrip("/")
     net.check_url(base, client.URL_VAR)
-    return cancel.run_worker(ask, (base, model, inputs, num_ctx, schema, timeout, ctx.call), ctx.call, "llm")
+    return cancel.run_worker(ask, (base, model, inputs, num_ctx, schema, timeout, image, ctx.call), ctx.call, "llm")

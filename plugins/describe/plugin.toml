@@ -1,0 +1,24 @@
+kit = "plugkit"
+id = "dev.dock.describe"
+version = "0.1.0"
+api_version = "2"
+description = "Describe the images of a folder with a local vision model, into one Markdown file of descriptions and keywords that find can search"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["llm", "fs:read:in", "fs:write:cwd"]
+env = ["DOCK_DESCRIBE_MAX_FILES"]
+
+[[commands]]
+name = "describe"
+summary = "Describe images from the in folder (heic, jpg, png, webp, tiff, avif), one, several or a whole folder, with a local vision model; about 25 seconds each. Writes one Markdown file with a description, keywords and readable text per image, which find can search. Finished images are remembered, so a stopped run goes on where it was: describe <file or folder>… [--subfolders] [--model <vision model>] [-o name] | describe --forget (removes everything remembered)"
+keywords = ["describe", "image", "photo", "picture", "caption", "keywords", "search", "vision", "heic", "screenshot"]
+inputs = [
+  { name = "files", type = "list" },
+  { name = "subfolders", type = "bool", flag = "--subfolders" },
+  { name = "model", type = "string", flag = "--model" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+  { name = "forget", type = "bool", flag = "--forget" },
+]

@@ -7,11 +7,13 @@ the reply comes. Everything here runs on the thread that pumps the session's hub
 
 from __future__ import annotations
 
+import base64
 import collections
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hostkit.manifest import ManifestError
 from hostkit.process import CANCELLED, Deferred, PluginError, PluginProcess
 
 if TYPE_CHECKING:
@@ -23,6 +25,8 @@ LLM_ID = "dev.dock.llm"
 NOT_INSTALLED = "dev.dock.llm is not installed: run dock plugin install plugins/llm"
 CRASHED = "dev.dock.llm stopped unexpectedly"
 FAILED = "the llm plugin failed"
+TOO_OLD = f"{LLM_ID} is too old for images: run dock plugin install plugins/llm"
+MAX_IMAGE = 2_000_000  # bytes, decoded
 MAX_SYSTEM, MAX_TEXT, MAX_FORMAT = 64_000, 256_000, 64_000  # UTF-8 bytes; KB = 1000 bytes, as the spec says
 ERROR_MAX = 300
 OPTIONS = (("model", str, "a string"), ("num_ctx", int, "an integer"), ("timeout", int, "an integer"))
@@ -39,6 +43,26 @@ class Job:
 
 def _size(value: str) -> int:
     return len(value.encode("utf-8", "surrogatepass"))
+
+
+def _image(value) -> str:
+    """`value` when it is the base64 of a JPEG, PNG or WEBP within the limit, else PluginError(-32602). The messages
+    never quote it."""
+    if not isinstance(value, str):
+        raise PluginError("image must be a string", -32602)
+    over = f"image is over {MAX_IMAGE // 1_000_000} MB"
+    if len(value) > (MAX_IMAGE + 2) // 3 * 4:  # before decoding
+        raise PluginError(over, -32602)
+    try:
+        data = base64.b64decode(value, validate=True)
+    except ValueError:
+        raise PluginError("image is not valid base64", -32602) from None
+    if len(data) > MAX_IMAGE:
+        raise PluginError(over, -32602)
+    webp = data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if not (data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or webp):
+        raise PluginError("image must be a JPEG, PNG or WEBP", -32602)
+    return value
 
 
 def checked(params: dict) -> dict:
@@ -72,6 +96,8 @@ def checked(params: dict) -> dict:
         if not isinstance(value, kind) or isinstance(value, bool):
             raise PluginError(f"{name} must be {what}", -32602)
         inputs[name] = value
+    if params.get("image") is not None:
+        inputs["image"] = _image(params["image"])
     return inputs
 
 
@@ -99,10 +125,23 @@ class LlmBroker:
     # requests ------------------------------------------------------------------
     def submit(self, caller: PluginProcess, params: dict) -> Deferred:
         inputs = checked(params)  # before anything starts
+        if "image" in inputs:
+            self._require_image_input()
         job = Job(caller, inputs, Deferred())
         self.queue.append(job)
         self._kick()
         return job.answer
+
+    def _require_image_input(self) -> None:
+        """An older dev.dock.llm ignores unknown inputs, so the model would answer about a picture it never saw."""
+        if LLM_ID not in self.session.store.index():
+            return  # the start says so
+        try:
+            chat = self.session.store.get(LLM_ID).command("chat")
+        except ManifestError:
+            return  # the start says what is wrong with it
+        if chat is None or not any(spec.name == "image" for spec in chat.inputs or []):
+            raise PluginError(TOO_OLD, -32000)
 
     def _kick(self) -> None:
         """Run the next job on the next pump, after the caller's Deferred is in place."""

@@ -13,4 +13,5 @@ inputs = [
   { name = "system", type = "string", required = true },
   { name = "text", type = "string", required = true },
   { name = "format", type = "string" },
+  { name = "image", type = "string" },
 ]
