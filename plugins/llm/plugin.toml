@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.llm"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "2"
 description = "Ask the local Ollama model: the one plugin that talks to Ollama"
 
@@ -13,7 +13,7 @@ env = ["DOCK_LLM_URL", "DOCK_LLM_MODEL"]
 
 [[commands]]
 name = "chat"
-summary = "Ask the local Ollama model: chat --system <text> --text <text> [--model <name>] [--num-ctx <tokens>] [--format <json schema>] [--timeout <seconds>]"
+summary = "Ask the local Ollama model: chat --system <text> --text <text> [--model <name>] [--num-ctx <tokens>] [--format <json schema>] [--timeout <seconds>] [--image <base64>]"
 keywords = ["llm", "ollama", "chat", "model"]
 inputs = [
   { name = "system", type = "string", required = true, flag = "--system" },
@@ -22,4 +22,5 @@ inputs = [
   { name = "num_ctx", type = "int", flag = "--num-ctx" },
   { name = "format", type = "string", flag = "--format" },
   { name = "timeout", type = "int", flag = "--timeout" },
+  { name = "image", type = "string", flag = "--image" },
 ]

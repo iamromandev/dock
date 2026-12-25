@@ -4,9 +4,12 @@ No runtime needed: both plugins run as plain Python processes (isolation.prepare
 watch the host's routing, queuing, cancels and cleanup, not the container.
 """
 
+import base64
 import dataclasses
+import hashlib
 import json
 import os
+import shutil
 import statistics
 import sys
 import threading
@@ -134,6 +137,79 @@ def test_params_over_the_limits_get_32602_and_start_nothing(env, tmp_path, param
     _, answers = go(session, caller, tmp_path, [params])
     assert answers[0]["error"] == {"code": -32602, "message": message}
     assert starts(pids) == []
+
+
+def b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+JPEG, PNG, WEBP = b"\xff\xd8\xff\xe0", b"\x89PNG\r\n\x1a\n", b"RIFF\x00\x00\x00\x00WEBP"
+
+
+@pytest.mark.parametrize("magic", [JPEG, PNG, WEBP], ids=["jpeg", "png", "webp"])
+def test_an_image_of_2_mb_reaches_the_llm_unchanged_and_its_confirmation_comes_back(env, tmp_path, magic):
+    # bug: the broker drops the image, re-encodes or cuts it, refuses one of the three formats or the limit itself
+    session, caller, _, _ = env
+    data = magic + bytes(range(256)) * 7813
+    data = data[:2_000_000]
+    _, answers = go(session, caller, tmp_path, [chat("echo:x", image=b64(data))])
+    assert answers[0]["result"]["image"] is True
+    assert answers[0]["result"]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("image", "message"),
+    [
+        (7, "image must be a string"),
+        ("!!!!", "image is not valid base64"),
+        (b64(JPEG)[:4] + "\n" + b64(JPEG)[4:], "image is not valid base64"),
+        ("é" * 8, "image is not valid base64"),
+        (b64(JPEG + bytes(2_000_001 - len(JPEG))), "image is over 2 MB"),
+        ("!" * 3_000_000, "image is over 2 MB"),
+        (b64(b"GIF89a" + bytes(20)), "image must be a JPEG, PNG or WEBP"),
+        (b64(b"RIFF\x00\x00\x00\x00WAVE"), "image must be a JPEG, PNG or WEBP"),
+        ("", "image must be a JPEG, PNG or WEBP"),
+    ],
+    ids=["number", "broken", "line-break", "non-ascii", "one-byte-over", "huge", "gif", "wav", "empty"],
+)
+def test_a_wrong_image_gets_32602_and_starts_nothing(env, tmp_path, image, message):
+    # bug: a wrong image is found by the llm or the model only, after a container was started
+    session, caller, _, pids = env
+    _, answers = go(session, caller, tmp_path, [chat("x", image=image)])
+    assert answers[0]["error"] == {"code": -32602, "message": message}
+    assert starts(pids) == []
+
+
+def test_an_llm_without_an_image_input_refuses_an_image_before_it_starts(env, tmp_path):
+    # bug: an old llm ignores the input, and the model describes a picture it never saw
+    session, caller, _, pids = env
+    old = tmp_path / "oldllm"
+    shutil.copytree(LLM, old)
+    manifest = (old / "plugin.toml").read_text()
+    (old / "plugin.toml").write_text(
+        "".join(line for line in manifest.splitlines(True) if 'name = "image"' not in line)
+    )
+    session.store.install(old)
+    _, answers = go(session, caller, tmp_path, [chat("x", image=b64(JPEG))])
+    assert answers[0]["error"] == {"code": -32000, "message": broker.TOO_OLD}
+    assert starts(pids) == []
+    _, answers = go(session, caller, tmp_path, [chat("echo:text")])
+    assert answers[0]["result"]["content"] == "text"
+
+
+def test_nothing_of_the_image_is_in_the_hosts_logs_or_errors(env, tmp_path):
+    # bug: the broker logs its inputs, or quotes the image in an error
+    session, caller, events, _ = env
+    image = b64(JPEG + b"SECRETPICTUREBYTES" * 20)
+    bad = image + "!"
+    calls = [chat("chatty:ok", image=image), chat("fail", image=image), chat("x", image=bad)]
+    _, answers = go(session, caller, tmp_path, calls)
+    assert answers[0]["result"]["image"] is True  # it did go through the broker
+    session.close()
+    logs = [p.read_text(errors="replace") for p in session.store.home.rglob("*.log")]
+    assert logs
+    everything = "".join(logs) + json.dumps([events, [a.get("error") for a in answers]])
+    assert image[8:40] not in everything
 
 
 def test_an_llm_chat_without_an_id_is_ignored(env, tmp_path):

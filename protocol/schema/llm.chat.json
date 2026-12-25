@@ -40,6 +40,9 @@
         },
         "timeout": {
           "type": "integer"
+        },
+        "image": {
+          "type": "string"
         }
       }
     },

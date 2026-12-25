@@ -25,6 +25,7 @@ UV := uv
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	find-install find-check find-check-ci find-test find-clean \
 	picture-install picture-check picture-check-ci picture-test picture-clean \
+	describe-install describe-check describe-check-ci describe-test describe-clean \
 	scene-install scene-check scene-check-ci scene-test scene-clean \
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -45,7 +46,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install describe:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -348,6 +349,22 @@ picture-test: # Run the picture plugin's tests (they make their own images; no D
 
 picture-clean: # Remove the picture plugin's Python caches
 	$(MOON) run picture:clean
+
+## describe - delegates to plugins/describe/moon.yml
+describe-install: # Install the describe plugin's dev tools
+	$(MOON) run describe:install
+
+describe-check: # Lint + typecheck the describe plugin (fixes what ruff can)
+	$(MOON) run describe:check
+
+describe-check-ci: # Lint + typecheck the describe plugin without fixing anything. For CI.
+	$(MOON) run describe:check-ci
+
+describe-test: # Run the describe plugin's tests (no Docker or model needed)
+	$(MOON) run describe:test
+
+describe-clean: # Remove the describe plugin's Python caches
+	$(MOON) run describe:clean
 
 ## scene - delegates to plugins/scene/moon.yml
 scene-install: # Install the scene plugin's dev tools

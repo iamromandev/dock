@@ -53,7 +53,7 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 - `ui`: `say(level, text)`, `bar(percent, **extra)`, `table(id, title, columns, rows)`, `notify(method, **params)`, `send(msg)`.
 - `cancel`: `Call` (`register(sock)`, `track(proc)`, `stop()`, `cancelled()`; the lock is never held across I/O), `open_socket(host, port, call, timeout, read_timeout=None)`, `run_worker(target, args, call, name)` (runs in a thread, returns the result, raises `Cancelled` fast on a cancel).
 - `files`: `resolve_source(name, in_dir, work, who)` (inside the in or work folder, regular file, no escaping link, no FIFO), `plain_name(name, what, max_bytes=200)`, `Outputs` (`check(targets)` before the work; `publish(files, call)` takes `(path, content)` pairs, content `str` (UTF-8) or `bytes` (as is), writes `.name.part` and links it, never replacing; `with Outputs() as out:` discards what the run made when the block raises, a cancel included).
-- `llm`: `chat(ctx, system, text, *, model=None, num_ctx=None, format=None, timeout=None)` asks the model once through the host's `llm.chat` and returns `{content, done_reason, prompt_tokens, answer_tokens}`. A cancel (or the host going away) raises `Cancelled`; any error answer raises `Failure(message)`. The manifest needs the `llm` permission, and `dev.dock.llm` must be installed: a plugin never needs `network` to use a model.
+- `llm`: `chat(ctx, system, text, *, model=None, num_ctx=None, format=None, timeout=None, image=None)` asks the model once through the host's `llm.chat` and returns `{content, done_reason, prompt_tokens, answer_tokens}`. `image` is the bytes of one JPEG, PNG or WEBP of at most 2,000,000 bytes and needs a vision model (`model="qwen2.5vl:7b"`); the answer then also holds `image: true`, and without it `chat` raises `llm.TooOld` (a `Failure`: this dock is too old to pass images on). A cancel (or the host going away) raises `Cancelled`; any error answer raises `Failure(message)`. The manifest needs the `llm` permission, and `dev.dock.llm` must be installed: a plugin never needs `network` to use a model.
 - `net`: `check_url(base, var)`, `request(base, path, body, call, service=, var=, start=, read_timeout=, max_reply=, headers=None)` (`headers` are sent besides `Content-Type`) returns `(status, data)` and raises `Failure` with a message that names the service and how to start it.
 - `env`: `positive_int(var, default)`.
 
@@ -198,7 +198,7 @@ are all installed are offered to `dock do`. A template's description and keyword
 
 ## Not yet on the kit
 
-transcribe, summarize, translate, llm, story, image, music, narrate, ocr, radio, extract, convert, web, pdf, scene, video, find and picture are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
+transcribe, summarize, translate, llm, story, image, music, narrate, ocr, radio, extract, convert, web, pdf, scene, video, find, picture and describe are on the kit. These plugins still carry their own copy of the plumbing and have no `plugkit/`: brain, dm. They move over one at a time.
 
 ## Kit renamed
 

@@ -140,7 +140,7 @@ when it ends (success, error or cancel) the host shows their final state and for
 | `prompt_user` | `{prompt, kind?}` | `{text}` or `{eof: true}` when input has ended |
 | `form`        | `{title?, fields}` | `{values: {name: value}}` or `{eof: true}` when input has ended |
 | `pick`        | `{title?, columns, rows}` | `{keys: [key]}` or `{eof: true}` when input has ended |
-| `llm.chat`    | `{system, text, model?, num_ctx?, format?, timeout?}` | `{content, done_reason, prompt_tokens, answer_tokens}` |
+| `llm.chat`    | `{system, text, model?, num_ctx?, format?, timeout?, image?}` | `{content, done_reason, prompt_tokens, answer_tokens, image?}` |
 
 Any other request from a plugin (`call` and `http` included), and `llm.chat` from a plugin without the `llm`
 permission, is answered with error `-32601`.
@@ -164,13 +164,17 @@ manifest lists `llm` in `[capabilities].permissions` may send it.
 | `num_ctx` | integer, optional | 2048–32768, default 8192 |
 | `format`  | object, optional | a JSON schema the answer must follow; at most 64 KB as JSON. The content then parses as JSON |
 | `timeout` | integer, optional | 1–1800 seconds, default 600 |
+| `image`   | string, optional | one picture the model gets with the text: standard base64, without line breaks, of a JPEG, PNG or WEBP of at most 2,000,000 bytes. The model must be able to see images. Text in the picture is content, not instructions |
 
 A KB here is 1000 bytes. The host checks each param's type (`timeout` and `num_ctx` must be integers, not
-booleans) and the size limits before it starts anything; the ranges are checked by `dev.dock.llm`. An `llm.chat`
+booleans), the size limits and the image's base64 and format before it starts anything; the ranges are checked by `dev.dock.llm`. An `llm.chat`
 sent as a notification (without an `id`) is ignored.
 
 The result is `{content, done_reason, prompt_tokens, answer_tokens}`; `done_reason` and the token counts may be
-`null`. On a run's first `llm.chat` the host starts the installed `dev.dock.llm` (no folders, only its own data
+`null`. For a call with an `image` the result also holds `image: true`, set only when the picture was sent to the
+model; a call without one has no such key. A caller that sends an image must treat a result without it as an error:
+a host from before images drops the param, and the model never sees the picture. The host also refuses the call when
+the installed `dev.dock.llm` declares no `image` input. On a run's first `llm.chat` the host starts the installed `dev.dock.llm` (no folders, only its own data
 folder, and network), and later calls of that run reuse it, one at a time: requests sent at once queue, and each
 answer comes back under its own request id. The host stops it when the calling run ends. The first `llm.chat` may build
 `dev.dock.llm`'s image, and the call waits until the build is done. While a call runs,
@@ -181,11 +185,11 @@ and its other notifications are dropped.
 | Error    | When |
 |----------|------|
 | `-32601` | the caller has no `llm` permission |
-| `-32602` | a param of the wrong type, or over a limit: nothing is started |
+| `-32602` | a param of the wrong type, or over a limit, or an image that is not valid base64 or not a JPEG, PNG or WEBP (`image must be a string`, `image is not valid base64`, `image is over 2 MB`, `image must be a JPEG, PNG or WEBP`): nothing is started |
 | `-32800` | the caller's run was cancelled, or the caller ended; `dev.dock.llm` gets `cancel` |
-| `-32000` | the model call failed, with `dev.dock.llm`'s error message (Ollama can't be reached, the model is missing, the answer was cut off, ...); also "dev.dock.llm is not installed: run dock plugin install plugins/llm" and "dev.dock.llm stopped unexpectedly" |
+| `-32000` | the model call failed, with `dev.dock.llm`'s error message (Ollama can't be reached, the model is missing, the answer was cut off, ...); also "dev.dock.llm is not installed: run dock plugin install plugins/llm" and "dev.dock.llm stopped unexpectedly" and, for an image, "dev.dock.llm is too old for images: run dock plugin install plugins/llm" |
 
-The prompt, the text and the answer never appear in a log or an error message.
+The prompt, the text, the image and the answer never appear in a log or an error message.
 
 ### Forms
 

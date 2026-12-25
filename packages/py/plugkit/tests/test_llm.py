@@ -1,5 +1,6 @@
 """plugkit.llm.chat: one llm.chat request to the host, its answers turned into results and exceptions."""
 
+import base64
 import threading
 
 import pytest
@@ -72,3 +73,20 @@ def test_ask_raises_a_host_error_that_keeps_the_code(monkeypatch):
     error = result["error"]
     assert (error.host_code, str(error), error.code) == (-32800, "cancelled", None)
     assert isinstance(error, Failure)
+
+
+def test_an_image_goes_as_base64_and_the_confirmed_answer_is_returned():
+    # bug: the bytes are sent raw (not JSON), or in URL-safe or wrapped base64 the host refuses
+    answer = {"content": "a dog", "image": True}
+    ctx = FakeContext(answer)
+    data = bytes(range(256))
+    assert llm.chat(ctx, "s", "t", image=data) == answer
+    assert ctx.asked == [("llm.chat", {"system": "s", "text": "t", "image": base64.b64encode(data).decode()})]
+
+
+def test_an_answer_that_does_not_confirm_the_image_raises_too_old():
+    # bug: an old dock drops the image and the made-up description is taken as real
+    with pytest.raises(llm.TooOld) as caught:
+        llm.chat(FakeContext({"content": "a dog"}), "s", "t", image=b"x")
+    assert str(caught.value) == "this dock is too old to send images to the model: update dock"
+    assert isinstance(caught.value, Failure) and caught.value.code is None

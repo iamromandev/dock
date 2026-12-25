@@ -4,10 +4,14 @@
   hang       answer -32800 once cancelled  fail        log an error and answer exit_code 1
   crash      exit at once                  slow        answer after 0.2 s
 
+Given an image it also answers image: true and the SHA-256 of its bytes.
+
 $FAKE_LLM_INIT_DELAY delays the answer to initialize (seconds, a cancel ends it); with $FAKE_LLM_DIE set it exits right after it.
 Each start appends its pid to $FAKE_LLM_PIDS; an invoke that arrives while another runs appends "overlap" there.
 """
 
+import base64
+import hashlib
 import json
 import os
 import queue
@@ -57,6 +61,9 @@ def chat(msg_id, inputs):
         "answer_tokens": 1,
         "format": inputs.get("format"),
     }
+    if "image" in inputs:  # the confirmation, and what arrived
+        outputs["image"] = True
+        outputs["sha256"] = hashlib.sha256(base64.b64decode(inputs["image"])).hexdigest()
     if text.startswith("chatty:"):
         send({"method": "bar", "params": {"id": "llm", "label": "llm", "percent": 100, "done": True}})
     send({"id": msg_id, "result": {"exit_code": 0, "outputs": outputs}})
