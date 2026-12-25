@@ -20,6 +20,17 @@ moon run cross:run
 
 The client asks for the host, port and token on its connect screen.
 
+## Forms
+
+A command's form has one field per declared input, or one box for a JSON object when the command declares none. A plugin
+can shape it with `[commands.ui]` in its `plugin.toml` (see `docs/PLUGINS.md`): a title and a button text, labels and help,
+groups that are closed at first, a box of several lines, a slider or a list of choices. A group with a wrong value opens
+when the button is pressed. In a box of several lines, also one with an entry per line, Tab and Shift+Tab move on. The
+arrow keys move a slider by one step, Page Down and Page Up by about a tenth of its range and at least one step, and its
+maximum can be chosen also when it lies between two steps. The message and the button stay in sight below the fields.
+Leaving an optional choice unset is called "Default", or "Default (not set)" where the plugin has a choice "Default" of
+its own.
+
 ## Result files
 
 When a run ends with files, the app lists each one below the run's output with its name and size. PNG, JPEG, WebP, GIF

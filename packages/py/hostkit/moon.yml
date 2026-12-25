@@ -24,10 +24,10 @@ tasks:
     inputs: ["@group(sources)", "@group(configs)", "tests/**/*", "/packages/py/plugkit/src/plugkit/**/*"]
   test:
     # Needs Docker or podman, and stops at once without one. The images are built from tests/fixtures/ (an input),
-    # so a cached pass is never for a stale image.
+    # so a cached pass is never for a stale image. tests/ui reads the example in docs/PLUGINS.md and the image manifest.
     script: "uv run python -c \"import sys; sys.excepthook = lambda t, e, tb: print('moon: ' + str(e), file=sys.stderr); sys.path.insert(0, 'tests'); import dockenv; dockenv.require_runtime()\" && uv run pytest"
     deps: ["sync"]
-    inputs: ["@group(sources)", "@group(configs)", "tests/**/*", "/packages/py/plugkit/src/plugkit/**/*", "$DOCK_TEST_RUNTIME"]
+    inputs: ["@group(sources)", "@group(configs)", "tests/**/*", "/packages/py/plugkit/src/plugkit/**/*", "/docs/PLUGINS.md", "/plugins/image/plugin.toml", "$DOCK_TEST_RUNTIME"]
 
   coverage:
     # The test task under coverage (subprocesses included) with per-test contexts; writes coverage.json and coverage.txt.

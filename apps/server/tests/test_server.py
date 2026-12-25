@@ -4,8 +4,10 @@ import threading
 import time
 from pathlib import Path
 
+import dockenv
 import pytest
 import serverkit
+from hostkit.store import Store
 from serverkit import TOKEN, Client
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -83,6 +85,80 @@ def test_list_returns_installed_plugins_and_commands(url):
     assert probe["exitcode"]["inputs"] == [{"name": "code", "type": "int", "required": True, "default": None}]
     assert probe["noargs"]["inputs"] == []
     assert {"name": "retries", "type": "int", "required": False, "default": 3} in probe["fetch"]["inputs"]
+
+
+UI_MANIFEST = """\
+id = "dev.dock.form"
+version = "1.0.0"
+api_version = "2"
+description = "x"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[[commands]]
+name = "image"
+inputs = [
+  { name = "prompt", type = "string", required = true },
+  { name = "width", type = "int", default = 512 },
+  { name = "steps", type = "int" },
+]
+
+[commands.ui]
+title = "Create image"
+submit = "Generate"
+colour = "red"
+
+[commands.ui.fields]
+prompt = { label = "Prompt", widget = "multiline" }
+width = { label = "Width", widget = "slider", min = 256, max = 2048, step = 16 }
+steps = { label = "Steps", group = "Advanced", min = 1, max = 50, widget = "dial" }
+
+[[commands]]
+name = "plain"
+"""
+
+
+def test_list_carries_the_ui_section_of_a_command_that_declares_one(tmp_path):
+    # bug: the section is not sent, an unknown key or widget reaches the client, or a plain command gets a `ui` key
+    (tmp_path / "plugin.toml").write_text(UI_MANIFEST)
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n")
+    store = Store(dockenv.make_home("dock-server-", tmp_path))
+    with serverkit.running(store) as (u, _srv):
+        c = authed(u)
+        c.send(type="list", id="L1")
+        image, plain = c.recv()["plugins"][0]["commands"]
+    assert image["ui"] == {
+        "title": "Create image",
+        "submit": "Generate",
+        "fields": {
+            "prompt": {"label": "Prompt", "widget": "multiline"},
+            "width": {"label": "Width", "widget": "slider", "min": 256, "max": 2048, "step": 16},
+            "steps": {"label": "Steps", "group": "Advanced", "min": 1, "max": 50},
+        },
+    }
+    assert "ui" not in plain
+
+
+def test_an_installed_plugin_with_a_bad_ui_section_is_left_out_of_the_list_and_logged(tmp_path, caplog):
+    # bug: one manifest that an older dock accepted costs the client every plugin, or its folder reaches the client
+    for name in ("form", "stale"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "plugin.toml").write_text(UI_MANIFEST.replace("dev.dock.form", f"dev.dock.{name}"))
+        (tmp_path / name / "Dockerfile").write_text("FROM scratch\n")
+    store = Store(dockenv.make_home("dock-server-", tmp_path / "stale", tmp_path / "form"))
+    installed = Path(store.index()["dev.dock.stale"]["path"]) / "plugin.toml"
+    installed.chmod(0o644)
+    installed.write_text(installed.read_text().replace('title = "Create image"', "title = 3"))
+    with serverkit.running(store) as (u, _srv):
+        c = authed(u)
+        c.send(type="list", id="L1")
+        reply = c.recv()
+        refused = run_error(c, plugin="dev.dock.stale", command="image", inputs={"prompt": "x"})
+    assert reply["type"] == "plugins" and [p["id"] for p in reply["plugins"]] == ["dev.dock.form"]
+    warned = [r.getMessage() for r in caplog.records if r.name == "dock.server" and r.levelno == logging.WARNING]
+    assert len(warned) == 1 and "dev.dock.stale" in warned[0] and "'title' must be a string" in warned[0]
+    assert refused["code"] == "unknown_plugin" and str(store.home) not in refused["message"]
 
 
 @pytest.mark.parametrize("text", ["not json", '{"type": "nope"}'])

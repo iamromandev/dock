@@ -13,6 +13,7 @@ from pathlib import Path
 
 from hostkit import API_VERSION
 from hostkit.inputs import InputSpec, specs_from_toml
+from hostkit.uispec import ui_from_toml
 
 
 class ManifestError(Exception):
@@ -44,6 +45,7 @@ class Command:
     summary: str = ""
     inputs: list[InputSpec] | None = None  # None = undeclared; [] = declares none
     keywords: list[str] = field(default_factory=list)  # extra words `dock search` matches
+    ui: dict | None = None  # [commands.ui], checked and cleaned (see uispec)
 
 
 _PLUGIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # one path component: it names folders under the store
@@ -513,7 +515,13 @@ class Manifest:
             keywords = c.get("keywords", [])
             if not isinstance(keywords, list) or not all(isinstance(k, str) and k.strip() for k in keywords):
                 raise ManifestError(f"{path}: {c['name']}: keywords must be a list of non-empty strings")
-            commands.append(Command(c["name"], c.get("summary", ""), inputs, list(keywords)))
+            ui = None
+            if "ui" in c:
+                try:
+                    ui = ui_from_toml(c["name"], c["ui"], inputs)
+                except ValueError as e:
+                    raise ManifestError(f"{path}: {e}") from e
+            commands.append(Command(c["name"], c.get("summary", ""), inputs, list(keywords), ui))
 
         container = _container_run(path, root, run["container"])
         for part in ("id", "version"):  # they become the image tag dock/<id>:<version>

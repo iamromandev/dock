@@ -410,6 +410,24 @@ class Do(unittest.TestCase):
                 self.assertIn("dock: do: brain could not make a flow: ", err)
                 self.assertEqual(self.steps_run(), [])
 
+    def test_a_plugin_whose_manifest_does_not_load_is_left_out_of_the_plan(self):
+        # catches: one bad manifest stops every plan, is skipped without a word, or its templates are still offered
+        put_template(self.home, "get", TPL)
+        get = self.store.get
+
+        def load(plugin_id, any_api=False):
+            if plugin_id == "dev.dock.unzip":
+                raise ManifestError("plugin.toml: command 'unzip': ui: must be a table")
+            return get(plugin_id, any_api)
+
+        self.store.get = load
+        code, _, err = self.go(["--yes", "get it"], {"exit_code": 0, "flow": DM_PLAN})
+        self.assertEqual((code, self.steps_run()), (0, [("dev.dock.dm", "dm")]), err)
+        self.assertIn("dock: do: dev.dock.unzip is left out: plugin.toml: command 'unzip': ui: must be a table\n", err)
+        seen = self.runner.catalog
+        assert seen is not None
+        self.assertEqual(([p["id"] for p in seen["plugins"]], seen["templates"]), (["dev.dock.dm"], []))
+
     def test_usage(self):
         self.assertEqual(self.go([], {})[0], 2)
         self.assertEqual(self.go(["a", "b"], {})[0], 2)

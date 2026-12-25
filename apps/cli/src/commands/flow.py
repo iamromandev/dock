@@ -440,16 +440,23 @@ def _uses_brain(f: flow.Flow) -> bool:
 
 
 def write_catalog(store: Store, work: Path, found: dict[str, templates.Template] | None = None) -> Path:
-    """<work>/catalog.json: what the brain may use. Installed plugins only, no brain; templates whose plugins are all installed."""
-    plugins = []
+    """<work>/catalog.json: what the brain may use. Installed plugins only, no brain; templates whose plugins are all installed.
+    A plugin whose manifest does not load is left out with a warning, and so are the templates that use it."""
+    plugins, bad = [], set()
     for pid in sorted(store.index()):
         if pid == BRAIN_ID:
             continue
-        m = store.get(pid)
+        try:
+            m = store.get(pid)
+        except ManifestError as e:
+            _warn(f"do: {pid} is left out: {e}")
+            bad.add(pid)
+            continue
         plugins.append({"id": m.id, "description": m.description, "permissions": list(m.permissions),
                         "commands": [_catalog_command(c) for c in m.commands]})
     path = work / "catalog.json"
-    usable = [_catalog_template(t) for _, t in sorted((found or {}).items()) if not templates.missing(t, store) and not _uses_brain(t.flow)]
+    usable = [_catalog_template(t) for _, t in sorted((found or {}).items())
+              if not templates.missing(t, store) and not _uses_brain(t.flow) and not any(s.plugin in bad for s in t.flow.steps)]
     path.write_text(json.dumps({"plugins": plugins, "templates": usable}, indent=1), encoding="utf-8")
     return path
 

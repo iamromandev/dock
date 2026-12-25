@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.toSize
 import dev.dock.cross.Connection
 import dev.dock.cross.Transport
 import kotlinx.coroutines.CoroutineDispatcher
@@ -48,10 +49,12 @@ private class Queue : CoroutineDispatcher() {
  */
 @OptIn(InternalComposeUiApi::class)
 class SceneUi(
+    width: Int = 900,
+    height: Int = 700,
     content: @Composable () -> Unit,
 ) : AutoCloseable {
     private val queue = Queue()
-    private val scene = ImageComposeScene(900, 700, Density(1f), coroutineContext = queue, content = content)
+    private val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = queue, content = content)
     private var time = 0L
 
     init {
@@ -87,6 +90,47 @@ class SceneUi(
 
     /** The text fields, from top to bottom. */
     val fields: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetText in it.config }
+
+    /** The field whose label is [label]. */
+    fun field(label: String): SemanticsNode = fields.single { label in it.texts() }
+
+    /** The sliders, from top to bottom. */
+    val sliders: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetProgress in it.config }
+
+    /** What has the keyboard; a menu that is open comes after what opened it. */
+    val focused: SemanticsNode? get() = nodes.lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }
+
+    /** What a screen reader says: the desktop reads no state description, so a value has to be in it. */
+    val SemanticsNode.spoken: String? get() = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+
+    /** Whether all of it is in sight: not cut off by the window or by what scrolls. */
+    val SemanticsNode.isWhole: Boolean get() = size.height > 0 && size.width > 0 && boundsInRoot.size == size.toSize()
+
+    val SemanticsNode.isSelected: Boolean get() = config.getOrNull(SemanticsProperties.Selected) == true
+
+    /** Presses Tab until what has the keyboard fits. */
+    fun tabTo(
+        what: String,
+        fits: SceneUi.(SemanticsNode) -> Boolean,
+    ) {
+        repeat(40) {
+            focused?.let { if (fits(it)) return }
+            press(Key.Tab)
+        }
+        error("Tab never reached $what")
+    }
+
+    fun SemanticsNode.shows(text: String): Boolean = text in texts()
+
+    /** Moves a slider as a screen reader or a pointer does, to [to] of its way. */
+    fun slide(
+        slider: SemanticsNode,
+        to: Float,
+    ) {
+        val range = slider.config[SemanticsProperties.ProgressBarRangeInfo].range
+        slider.config[SemanticsActions.SetProgress].action?.invoke(range.start + to * (range.endInclusive - range.start))
+        frames()
+    }
 
     val SemanticsNode.typed: String get() = config[SemanticsProperties.EditableText].text
 

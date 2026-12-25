@@ -99,6 +99,52 @@ key refuses to install the plugin (unknown key).
 
 A plugin that calls other plugins' servers lists their ids in a top-level `uses_servers = ["dev.dock.image"]` (plugin ids, no duplicates, not its own). Before the plugin runs, dock starts those plugins' granted servers, in order, as for its own `[server]`. It asks for no new grant: a plugin that is not installed, has no server, or whose server was never approved stops the run with exit 1 and a `dock plugin install <id>` hint.
 
+## A form for the cross app
+
+The desktop client draws a plain form from a command's `inputs`: one field per input, named as the input. An optional
+`[commands.ui]` section, written under its `[[commands]]` entry, gives the form a title, a button text, labels, help,
+groups and other widgets. Only the desktop client uses it; the CLI, flows and mesh jobs do not, and an older dock
+ignores it. The rules are in [PROTOCOL.md](../protocol/PROTOCOL.md) under "Form hints". A mistake in the section fails
+`dock plugin install` with a message that names the command and the field. A misspelt key is ignored without a message.
+After a change, reinstall the plugin and restart the server.
+
+A whole `plugin.toml` with a section:
+
+```toml
+id = "dev.example.poster"
+version = "0.1.0"
+api_version = "2"
+description = "Draws a poster from a text"
+kit = "plugkit"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[[commands]]
+name = "poster"
+summary = "Draw a poster: poster <text> [--width N] [--style plain|bold]"
+inputs = [
+  { name = "text", type = "string", required = true },
+  { name = "width", type = "int", flag = "--width", default = 1024 },
+  { name = "style", type = "string", flag = "--style", default = "plain" },
+  { name = "seed", type = "int", flag = "--seed" },
+]
+
+[commands.ui]
+title = "Make a poster"   # the heading and the sidebar name
+submit = "Draw"           # the button
+
+[commands.ui.fields]
+text = { label = "Text", help = "What the poster says.", widget = "multiline" }
+width = { label = "Width", widget = "slider", min = 512, max = 2048, step = 64 }
+style = { label = "Style", widget = "choice", choices = ["plain", "bold"] }
+seed = { label = "Seed", group = "Advanced", min = 0 }
+```
+
+The limits, choices and defaults here are only what the form shows and checks: the CLI and flows do not read them, so
+the plugin must check its inputs itself. Keep the two equal, and pin that with a test, as `plugins/image/tests/test_ui.py`
+does. A declared `default` is sent to the plugin when the user changes nothing.
+
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `plugin.toml`, `src/main.py`, the `src/<group>/` folders, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
