@@ -28,11 +28,18 @@ fun RunView(
     client: DockClient,
     scope: CoroutineScope,
     modifier: Modifier = Modifier,
+    tools: ResultTools = ResultTools(),
 ) {
+    // above the list, which forgets an item that leaves the view
+    val results = rememberResultStates(run.id, tools)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${run.plugin} ${run.command}", style = MaterialTheme.typography.titleSmall)
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(run.items) { RunItemView(it) }
+            val done = run.done ?: return@LazyColumn
+            // the paths are the keys, and a list that names one twice must not bring the app down
+            items(done.files.distinctBy { it.path }, key = { it.path }) { ResultView(it, results, tools.actions) }
+            if (done.more) item { Text("Only the first 100 files are listed.") }
         }
         val done = run.done
         if (done == null) {

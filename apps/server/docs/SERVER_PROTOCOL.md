@@ -37,8 +37,17 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 | `plugins` | `id`, `plugins: [{id, commands: [{name, summary, inputs}]}]` | Reply to `list`. `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. |
 | `ui` | `run`, `method`, `params` | A plugin's output for a run. `method` is one of `output`, `log`, `bar`, `table`, `panel`, `clear`, `warn`; `params` are cleaned and normalised by the server, as the CLI does (control and bidi characters become U+FFFD): `output` `{text}`, `log` `{level, message}`, `bar` `{id, label, percent, message, done}` (label and message may be `""`, percent is `null` or 0-100), `table` `{id, title, columns, rows}`, `panel` `{id, title, items}`, `clear` `{id, kind}`, `warn` `{message}`. A message that is invalid is not sent; the plugin gets the host's usual error (-32602) or a log line. |
 | `ask` | `run`, `ask`, `method`, `params` | The plugin needs input (`prompt_user`, `form`, `pick`); `ask` is a number, unique within the connection. Reply with `answer`; the run waits for it. `prompt_user` params are `{prompt, kind?}`, where `kind` is only ever `"confirm"`: a yes or no question, which a client may show as two buttons that answer the text `y` or `n` (the server passes on any text); `form` params are `{title, fields}` where each field is `{name, label, type, default, secret?, choices?}` (all text sanitised; `default` is the displayed text for a choice). `pick` params are `{title, columns, rows}` where each row is `{key, cells, group, size, ticked, blocked}`, one cell per column (all text sanitised; `group`, `size` and `blocked` may be `null`; a row with `blocked`, the reason, cannot be chosen). Answer a pick with `{keys: [key]}`, the chosen keys, possibly none; an unknown, blocked or repeated key fails the pick for the plugin. Answer a prompt with `{text}` and a form with `{values: {name: value}}`: a string for `text`, a boolean for `confirm`, and for `choice` one of the displayed `choices` strings; the server maps it to the plugin's raw value (an answer not among the choices fails the form for the plugin). `{eof: true}` ends input. After `cancel` or a disconnect the plugin gets `{"eof": true}` instead, and an ask not yet sent by then is never sent. |
-| `done` | `run`, `code`, `error?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. |
+| `done` | `run`, `code`, `error?`, `files?`, `more?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. `files` and `more` are the run's result files (below). |
 | `error` | `id?`, `code`, `message` | A request failed. `id` is the request's id when it had one. |
+
+## Result files
+
+A run that ends with code 0 may carry `files: [{path, size}]` in `done`: the string `file` and then the strings in the
+list `files` of the plugin's outputs, in that order and each file once. A relative name is resolved against the out
+folder. `path` is absolute, with links resolved; `size` is in bytes. Only an existing regular file inside the out folder
+(after following links) is listed; the server leaves out any other candidate and logs a count, without changing `code` or
+`error`. At most 100 files are listed, and when there were more, `done` also has `more: true`. With no file to list, or a
+non-zero `code`, `done` has neither key.
 
 ## Error codes
 
@@ -59,4 +68,5 @@ When the client disconnects, the server cancels the active run (as `cancel` woul
 (the plugin gets `{"eof": true}`), waits up to 10 seconds for it to stop, then stops its containers and frees its slot.
 Frames the run still sends to the closed socket are dropped.
 
-Error text sent to clients (`done.error`, `error.message`) has host folders replaced by `<dock>`.
+Error text sent to clients (`done.error`, `error.message`) has host folders replaced by `<dock>`. `done.files` is the one
+field in which the server itself sends host paths; what a plugin writes in its messages may hold paths too.

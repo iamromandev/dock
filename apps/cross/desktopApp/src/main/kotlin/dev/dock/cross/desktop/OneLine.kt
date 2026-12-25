@@ -8,8 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 
-/** [text] with every character that cannot be seen replaced, so that it stays on one line and in its own order. */
-internal fun visible(text: String): String =
+/**
+ * [text] with every character that cannot be seen replaced, so that it stays in its own order and, unless [keep] holds
+ * the newline, on one line.
+ */
+internal fun visible(
+    text: String,
+    keep: String = "",
+): String =
     buildString {
         for (c in text) {
             val hidden =
@@ -17,7 +23,7 @@ internal fun visible(text: String): String =
                     CharCategory.CONTROL, CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR -> true
                     else -> false
                 }
-            append(if (hidden) '\uFFFD' else c)
+            append(if (hidden && c !in keep) '\uFFFD' else c)
         }
     }
 

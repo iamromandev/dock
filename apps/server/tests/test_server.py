@@ -1,6 +1,8 @@
 import logging
+import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import serverkit
@@ -206,6 +208,38 @@ def test_plugin_crash_is_done_code_1_with_error_and_no_host_path(built_store):
         assert last["code"] == 1 and last["error"] and str(built_store.home) not in last["error"]
         c.send(type="list", id="2")  # the connection survives
         assert c.recv()["type"] == "plugins"
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_done_lists_result_files_only_for_a_run_that_ends_with_0(store, monkeypatch, code):
+    # bug: done has no files, or a failed run lists what it left behind
+    made = Path(store.home) / "out" / "made.txt"
+
+    def invoke(self, manifest, command, inputs):
+        made.write_text("hi")
+        return {"exit_code": code, "outputs": {"file": made.name}}
+
+    monkeypatch.setattr(conn.Session, "invoke_inputs", invoke)
+    with serverkit.running(store) as (u, _srv):
+        c = authed(u)
+        c.send(type="run", id="r1", plugin="dev.dock.probe", command="noargs", inputs={})
+        expected = {"type": "done", "run": "r1", "code": code}
+        if code == 0:
+            expected["files"] = [{"path": os.path.realpath(made), "size": 2}]
+        assert c.until_done("r1")[-1] == expected
+
+
+def test_a_run_whose_result_files_cannot_be_listed_still_ends_well(store, monkeypatch):
+    # bug: an error while listing the files turns a good run into a failed one, or leaves it without `done`
+    def fail(outputs, out_dir):
+        raise RuntimeError("no list")
+
+    monkeypatch.setattr(conn.Session, "invoke_inputs", lambda *a: {"exit_code": 0, "outputs": {"file": "a"}})
+    monkeypatch.setattr(conn, "result_files", fail)
+    with serverkit.running(store) as (u, _srv):
+        c = authed(u)
+        c.send(type="run", id="r1", plugin="dev.dock.probe", command="noargs", inputs={})
+        assert c.until_done("r1")[-1] == {"type": "done", "run": "r1", "code": 0}
 
 
 def test_scrub_replaces_host_paths():

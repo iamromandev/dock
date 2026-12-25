@@ -71,6 +71,7 @@ private fun App(
     var last by remember { mutableStateOf<Credentials?>(null) }
     val saved = remember { settings.load() }
     val flight = remember { SingleFlight() }
+    val results = remember { ResultTools() }
 
     suspend fun connectAndLoad(c: Credentials) {
         client.connect(c.host, c.port, c.token)
@@ -92,7 +93,7 @@ private fun App(
     val credentials = last
     when (screenFor(conn, credentials)) {
         Screen.Plugins -> {
-            PluginsScreen(client, state, mac, scope)
+            PluginsScreen(client, state, mac, scope, results)
         }
 
         Screen.Reconnect -> {
@@ -106,7 +107,7 @@ private fun App(
                     Text("Disconnected${reason?.let { ": $it" }.orEmpty()}", color = MaterialTheme.colorScheme.error)
                     Button(onClick = { credentials?.let(::connect) }) { Text("Reconnect") }
                 }
-                if (run != null && !mac.owns(run.id)) RunView(run, client, scope)
+                if (run != null && !mac.owns(run.id)) RunView(run, client, scope, tools = results)
             }
         }
 

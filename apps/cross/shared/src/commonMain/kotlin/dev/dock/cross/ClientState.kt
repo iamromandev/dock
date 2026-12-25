@@ -57,6 +57,8 @@ data class AskState(
 data class DoneInfo(
     val code: Int,
     val error: String?,
+    val files: List<ResultFile> = emptyList(),
+    val more: Boolean = false,
 )
 
 data class RunState(
@@ -89,10 +91,12 @@ fun reduce(
         is ServerFrame.Plugins -> state.copy(plugins = frame.plugins)
         is ServerFrame.Ui -> onRun(state, frame.run) { run -> run.withUi(frame.method, frame.params) }
         is ServerFrame.Ask -> onRun(state, frame.run) { it.copy(ask = AskState(frame.ask, frame.method, frame.params)) }
-        is ServerFrame.Done -> onRun(state, frame.run) { it.copy(ask = null, done = DoneInfo(frame.code, frame.error)) }
+        is ServerFrame.Done -> onRun(state, frame.run) { it.copy(ask = null, done = frame.info()) }
         is ServerFrame.Error -> onError(state, frame)
         is ServerFrame.Unknown -> state
     }
+
+private fun ServerFrame.Done.info() = DoneInfo(code, error, files, more)
 
 /** A run the client has just asked for; the server's frames for [id] fill it in. */
 fun runStarted(
