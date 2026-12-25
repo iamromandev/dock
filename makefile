@@ -24,6 +24,7 @@ UV := uv
 	transcribe-install transcribe-check transcribe-check-ci transcribe-test transcribe-clean transcribe-server \
 	summarize-install summarize-check summarize-check-ci summarize-test summarize-clean \
 	find-install find-check find-check-ci find-test find-clean \
+	picture-install picture-check picture-check-ci picture-test picture-clean \
 	scene-install scene-check scene-check-ci scene-test scene-clean \
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -44,7 +45,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -331,6 +332,22 @@ find-test: # Run the find plugin's tests (no Docker or model needed)
 
 find-clean: # Remove the find plugin's Python caches
 	$(MOON) run find:clean
+
+## picture - delegates to plugins/picture/moon.yml
+picture-install: # Install the picture plugin's dev tools
+	$(MOON) run picture:install
+
+picture-check: # Lint + typecheck the picture plugin (fixes what ruff can)
+	$(MOON) run picture:check
+
+picture-check-ci: # Lint + typecheck the picture plugin without fixing anything. For CI.
+	$(MOON) run picture:check-ci
+
+picture-test: # Run the picture plugin's tests (they make their own images; no Docker needed)
+	$(MOON) run picture:test
+
+picture-clean: # Remove the picture plugin's Python caches
+	$(MOON) run picture:clean
 
 ## scene - delegates to plugins/scene/moon.yml
 scene-install: # Install the scene plugin's dev tools
