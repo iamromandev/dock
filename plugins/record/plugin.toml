@@ -1,0 +1,28 @@
+kit = "plugkit"
+id = "dev.dock.record"
+version = "0.1.0"
+api_version = "2"
+description = "Record this Mac's microphone to an .m4a file through a helper on the host, only after someone presses Enter, and keep an interrupted recording for 7 days"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["network", "fs:write:cwd"]
+
+[server]
+cmd = "server/start.sh"
+port = 7871
+start_timeout = 300  # the first start may download Python
+local_only = true
+
+[[commands]]
+name = "record"
+summary = "Record this Mac's microphone until you press Enter, or for a set time: record [--minutes N] [--mic NAME] [-o name.m4a] | record mics | record recover | record discard"
+keywords = ["record", "microphone", "mic", "voice", "voice note", "memo", "meeting", "audio", "dictate"]
+inputs = [
+  { name = "action", type = "string" },  # none records; mics, recover, discard
+  { name = "minutes", type = "int", flag = "--minutes" },  # no defaults: an option that does not fit is refused
+  { name = "mic", type = "string", flag = "--mic" },
+  { name = "output", type = "string", flag = "--output", short = "-o" },
+]

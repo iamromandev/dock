@@ -37,6 +37,7 @@ UV := uv
 	clip-install clip-check clip-check-ci clip-test clip-test-docker clip-clean \
 	llm-install llm-check llm-check-ci llm-test llm-clean \
 	mac-install mac-check mac-check-ci mac-test mac-clean mac-server \
+	record-install record-check record-check-ci record-test record-clean record-server \
 	plugkit-install plugkit-check plugkit-check-ci plugkit-test plugkit-clean
 
 ## repo setup
@@ -46,7 +47,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install describe:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install describe:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install record:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -556,6 +557,25 @@ mac-server: # Start the host-side helper the mac plugin calls (macOS 15 or later
 # help
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?#' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?#"}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+## record - delegates to plugins/record/moon.yml
+record-install: # Install the record plugin's dev tools
+	$(MOON) run record:install
+
+record-check: # Lint + typecheck the record plugin (fixes what ruff can)
+	$(MOON) run record:check
+
+record-check-ci: # Lint + typecheck the record plugin without fixing anything. For CI.
+	$(MOON) run record:check-ci
+
+record-test: # Run the record plugin's tests (the real helper with a stand-in recorder; no microphone or Docker needed)
+	$(MOON) run record:test
+
+record-clean: # Remove the record plugin's Python caches (kept recordings stay: `dock record discard` deletes those)
+	$(MOON) run record:clean
+
+record-server: # Start the host-side helper the record plugin calls (macOS, needs ffmpeg; Ctrl-C stops it)
+	plugins/record/server/start.sh --data-dir "$${DOCK_HOME:-$$HOME/.dock}/data/dev.dock.record"
 
 ## plugkit - delegates to packages/py/plugkit/moon.yml
 plugkit-install: # Install the plugin kit's dev tools
