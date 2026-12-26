@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.describe"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Describe the images of a folder with a local vision model, into one Markdown file of descriptions and keywords that find can search"
 
@@ -22,3 +22,14 @@ inputs = [
   { name = "output", type = "string", flag = "--output", short = "-o" },
   { name = "forget", type = "bool", flag = "--forget" },
 ]
+
+[commands.ui]
+title = "Describe images"
+submit = "Describe"
+
+[commands.ui.fields]
+files = { label = "Images", widget = "file", accept = ["heic", "heif", "jpg", "jpeg", "png", "webp", "tif", "tiff", "avif"] }
+subfolders = { label = "Include subfolders", group = "Advanced", help = "Also use images in the folders inside a named folder; no effect on chosen files" }
+model = { label = "Model", group = "Advanced", help = "A vision model of Ollama; qwen2.5vl:7b when empty" }
+output = { label = "File name", group = "Advanced" }
+forget = { label = "Forget remembered descriptions", group = "Advanced", help = "Stands alone: choose no images and leave the rest empty" }

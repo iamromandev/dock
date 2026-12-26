@@ -115,3 +115,55 @@ def test_the_transcribe_manifest_loads_with_its_form():
         "language": {"label": "Language", "group": "Advanced", "help": "A code such as en; found by itself when empty"},
         "output": {"label": "File name", "group": "Advanced"},
     }
+
+
+# file-picker AC21, R21. Bug caught: as above.
+def test_the_convert_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "convert").command("convert").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Convert media", "Convert")
+    targets = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "mp4", "mkv", "webm", "mov", "gif"]
+    assert ui["fields"] == {
+        "file": {"label": "File", "widget": "file"},
+        "to": {"label": "Format", "widget": "choice", "choices": targets},
+        "start": {"label": "Start", "group": "Advanced", "help": "ss, mm:ss or hh:mm:ss, such as 90 or 1:30"},
+        "end": {"label": "End", "group": "Advanced", "help": "ss, mm:ss or hh:mm:ss, such as 90 or 1:30"},
+        "size": {"label": "Size", "group": "Advanced", "help": "Height of a video or gif, 16p to 4320p, such as 720p"},
+        "quality": {"label": "Quality", "widget": "choice", "choices": ["low", "medium", "high"]},
+        "out": {"label": "File name", "group": "Advanced"},
+    }
+
+
+# file-picker AC22, R22. Bug caught: as above.
+def test_the_subtitle_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "subtitle").command("subtitle").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Add subtitles", "Add subtitles")
+    assert ui["fields"] == {
+        "video": {"label": "Video", "widget": "file", "accept": ["mp4", "mov", "mkv", "webm"]},
+        "subs": {"label": "Subtitles", "widget": "file", "accept": ["srt", "vtt"]},
+        "burn": {"label": "Burn into the picture"},
+        "lang": {"label": "Language", "group": "Advanced", "help": "2 or 3 lowercase letters, such as en or eng"},
+        "output": {"label": "File name", "group": "Advanced"},
+    }
+
+
+# file-picker AC23, R23. Bug caught: as above.
+def test_the_describe_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "describe").command("describe").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Describe images", "Describe")
+    images = ["heic", "heif", "jpg", "jpeg", "png", "webp", "tif", "tiff", "avif"]
+    assert ui["fields"] == {
+        "files": {"label": "Images", "widget": "file", "accept": images},
+        "subfolders": {
+            "label": "Include subfolders", "group": "Advanced",
+            "help": "Also use images in the folders inside a named folder; no effect on chosen files",
+        },
+        "model": {"label": "Model", "group": "Advanced", "help": "A vision model of Ollama; qwen2.5vl:7b when empty"},
+        "output": {"label": "File name", "group": "Advanced"},
+        "forget": {
+            "label": "Forget remembered descriptions", "group": "Advanced",
+            "help": "Stands alone: choose no images and leave the rest empty",
+        },
+    }

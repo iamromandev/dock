@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.subtitle"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Add a subtitle file (.srt or .vtt) to a video, as a selectable track or burned into the picture, with ffmpeg"
 
@@ -21,3 +21,14 @@ inputs = [
   { name = "lang", type = "string", flag = "--lang" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
 ]
+
+[commands.ui]
+title = "Add subtitles"
+submit = "Add subtitles"
+
+[commands.ui.fields]
+video = { label = "Video", widget = "file", accept = ["mp4", "mov", "mkv", "webm"] }
+subs = { label = "Subtitles", widget = "file", accept = ["srt", "vtt"] }
+burn = { label = "Burn into the picture" }
+lang = { label = "Language", group = "Advanced", help = "2 or 3 lowercase letters, such as en or eng" }
+output = { label = "File name", group = "Advanced" }
