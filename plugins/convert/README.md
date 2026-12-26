@@ -8,6 +8,7 @@ Converts an audio or video file from the in folder with ffmpeg, inside the conta
 dock convert <file> <to> [--start T] [--end T] [--size <height>p] [--quality low|medium|high] [-o name]
 ```
 
+- `file`: in the in folder. In the cross app it can be picked from anywhere, when the server runs with `--pick-files`.
 - `to`: an extension, with or without a leading dot, any case. Audio: `mp3 m4a aac wav flac ogg opus`. Video: `mp4 mkv webm mov`. And `gif`. Anything else is `unsupported target`.
 - The file is probed first. Not audio or video is an error; a video or gif target needs a real video stream (cover art is audio-only). A video with an audio target writes audio only (first audio stream).
 - `--start` / `--end`: `ss[.ms]`, `mm:ss` or `hh:mm:ss`. `--end` must be after `--start`, a start past the end is an error, an end past the end is clamped.
