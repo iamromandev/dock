@@ -31,7 +31,7 @@ def test_each_group_resolves_under_src(group):
 
 def test_manifest_loads_with_hostkit_and_declares_the_spec():
     m = manifest()
-    assert (m.id, m.version) == ("dev.dock.subtitle", "0.1.0")
+    assert (m.id, m.version) == ("dev.dock.subtitle", "0.1.1")
     raw = tomllib.loads((PLUGIN / "plugin.toml").read_text())
     assert raw["capabilities"]["permissions"] == ["fs:read:in", "fs:write:cwd"]
     [command] = raw["commands"]

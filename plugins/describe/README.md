@@ -24,6 +24,7 @@ dock describe --forget
 ```
 
 - `files`: one or more images and folders in the in folder (`.` is the in folder itself). Only images directly in a folder are used; `--subfolders` adds the rest. Hidden files and symbolic links are ignored, and other files are only counted.
+- In the cross app the images can be picked from anywhere, when the server runs with `--pick-files`. Then only files can be picked, at most 100 for a run: for a folder, or for more images, use the command line or a server without `--pick-files`. Of two picked images with one name, the second is called `x-2.jpg` in the result.
 - `--model`: another vision model of your Ollama (default `qwen2.5vl:7b`).
 - `--output` / `-o`: the name of the Markdown file; `.md` is added when missing.
 - `--forget`: removes everything remembered (see below). It stands alone.
