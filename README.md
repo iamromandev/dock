@@ -43,6 +43,7 @@ A tiny CLI host where every feature is an out-of-process, any-language plugin th
 │  ├─ find/        shows the passages of the documents in a folder that match a query, and where each one is; no model (moon project `find`)
 │  ├─ picture/     converts, resizes, compresses, crops and rotates images, HEIC included, and leaves out their location and other hidden data (moon project `picture`)
 │  ├─ describe/    describes images with a local vision model, into a Markdown file `find` can search (moon project `describe`)
+│  ├─ similar/     groups photos that show nearly the same picture, on one HTML page with a suggested one to keep (moon project `similar`)
 │  ├─ scene/       turns a story into a checked JSON scene file (style, characters, narrated scenes with image prompts) with a local Ollama model (moon project `scene`)
 │  ├─ video/       turns a scene file into a narrated slideshow MP4 with the local image and narrate servers and ffmpeg (moon project `video`)
 │  ├─ translate/   translates a text, Markdown or subtitle file into another language with a local Ollama model (moon project `translate`)
@@ -99,6 +100,7 @@ Run from the repository root. Each one runs a moon task (`moon run <project>:<ta
 | `make find-install`, `find-check`, `find-check-ci`, `find-test`, `find-clean` | The same for the find plugin (its tests need no Docker or model) |
 | `make picture-install`, `picture-check`, `picture-check-ci`, `picture-test`, `picture-clean` | The same for the picture plugin (its tests make their own images, no Docker needed) |
 | `make describe-install`, `describe-check`, `describe-check-ci`, `describe-test`, `describe-clean` | The same for the describe plugin (its tests need no Docker or model) |
+| `make similar-install`, `similar-check`, `similar-check-ci`, `similar-test`, `similar-clean` | The same for the similar plugin (its tests make their own images, no Docker needed) |
 | `make scene-install`, `scene-check`, `scene-check-ci`, `scene-test`, `scene-clean` | The same for the scene plugin (its tests need no Docker or model) |
 | `make video-install`, `video-check`, `video-check-ci`, `video-test`, `video-clean` | The same for the video plugin (its tests use fake servers; the real-ffmpeg test is skipped without ffmpeg) |
 | `make translate-install`, `translate-check`, `translate-check-ci`, `translate-test`, `translate-clean` | The same for the translate plugin (its tests need no Docker or model) |

@@ -26,6 +26,7 @@ UV := uv
 	find-install find-check find-check-ci find-test find-clean \
 	picture-install picture-check picture-check-ci picture-test picture-clean \
 	describe-install describe-check describe-check-ci describe-test describe-clean \
+	similar-install similar-check similar-check-ci similar-test similar-clean \
 	scene-install scene-check scene-check-ci scene-test scene-clean \
 	video-install video-check video-check-ci video-test video-clean \
 	translate-install translate-check translate-check-ci translate-test translate-clean \
@@ -47,7 +48,7 @@ install-hooks: # Install pre-commit (as a uv tool) and its git hook for this rep
 
 ## all projects - runs the task in every project that defines it
 install: # Install every project's dependencies
-	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install describe:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install record:install plugkit:install
+	$(MOON) run cli:sync dm:install brain:install image:install music:install story:install narrate:install ocr:install radio:install extract:install convert:install web:install pdf:install transcribe:install summarize:install find:install picture:install describe:install similar:install scene:install video:install translate:install podcast:install news:install subtitle:install dub:install thumbnail:install clip:install llm:install mac:install record:install plugkit:install
 
 check: # Lint (with fixes) and type-check every project
 	$(MOON) run :check
@@ -366,6 +367,22 @@ describe-test: # Run the describe plugin's tests (no Docker or model needed)
 
 describe-clean: # Remove the describe plugin's Python caches
 	$(MOON) run describe:clean
+
+## similar - delegates to plugins/similar/moon.yml
+similar-install: # Install the similar plugin's dev tools
+	$(MOON) run similar:install
+
+similar-check: # Lint + typecheck the similar plugin (fixes what ruff can)
+	$(MOON) run similar:check
+
+similar-check-ci: # Lint + typecheck the similar plugin without fixing anything. For CI.
+	$(MOON) run similar:check-ci
+
+similar-test: # Run the similar plugin's tests (they make their own images, no Docker needed)
+	$(MOON) run similar:test
+
+similar-clean: # Remove the similar plugin's Python caches
+	$(MOON) run similar:clean
 
 ## scene - delegates to plugins/scene/moon.yml
 scene-install: # Install the scene plugin's dev tools
