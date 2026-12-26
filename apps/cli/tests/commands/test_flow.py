@@ -281,6 +281,14 @@ class FlowCli(unittest.TestCase):
         bare = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("story", "scene", "video")), home=self.home)
         self.assertIn("dev.dock.music", " ".join(e.reason for e in flow.check(f, bare, {"topic": "x"})))
 
+    def test_the_shipped_notes_template_checks_against_the_real_plugin_manifests(self):
+        # catches: a typo in templates/notes.toml, and a summary made from anything but the transcript of the recording
+        store = FakeStore(*(Manifest.load(REPO / "plugins" / n) for n in ("record", "transcribe", "summarize")), home=self.home)
+        with mock.patch.object(templates, "builtin_dir", REAL_BUILTIN), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_flow.cmd_flow(store, ["check", "notes"], cwd=self.dir), 0)
+        f = flow.load_toml(REPO / "templates" / "notes.toml")
+        self.assertEqual([s.inputs.get("file") for s in f.steps], [None, "{steps.1.file}", "{steps.2.files[0]}"])
+
     def test_main_dispatches_flow_and_help_lists_it(self):
         with mock.patch.dict(os.environ, {"DOCK_HOME": str(self.dir / "home")}):
             with contextlib.redirect_stdout(io.StringIO()) as out:

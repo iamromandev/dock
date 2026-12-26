@@ -1,0 +1,26 @@
+[project]
+name = "dock-record"
+version = "0.0.0"  # the record plugin's real version is in plugin.toml; this project only holds dev tools
+requires-python = "==3.15.2"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.1.1", "ruff==0.17.0", "ty==0.0.86", "plugkit"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+plugkit = { path = "../../packages/py/plugkit", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "server/src", "server/tests"]  # the tests run the real helper, with the fakes of its own tests
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ty.src]
+exclude = ["server"]  # the host helper is its own project
+
+[tool.ty.environment]
+root = [".", "src", "tests", "server/src", "server/tests"]  # the same folders as pythonpath above
+

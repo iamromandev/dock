@@ -1,0 +1,18 @@
+[template]
+description = "Voice or meeting notes: record this Mac's microphone until you press Enter, transcribe the recording to text, and summarize it as notes (needs someone at the keyboard)"
+keywords = ["record notes", "voice note", "voice memo", "meeting notes", "dictate", "microphone"]
+
+[[steps]]
+plugin = "dev.dock.record"
+command = "record"
+inputs = {}
+
+[[steps]]
+plugin = "dev.dock.transcribe"
+command = "transcribe"
+inputs = { file = "{steps.1.file}", format = "txt" }
+
+[[steps]]
+plugin = "dev.dock.summarize"
+command = "summarize"
+inputs = { file = "{steps.2.files[0]}", style = "notes" }
