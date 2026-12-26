@@ -40,6 +40,12 @@ class ClientStateTest {
         assertEquals("m", failedRun.errors["r1"])
     }
 
+    // file-picker R14. Bug caught: the welcome's option does not reach the state that the form is drawn from.
+    @Test
+    fun theWelcomeSaysWhetherFilesCanBePicked() {
+        assertEquals(ConnState.Connected("s", true), reduce(ClientState(), ServerFrame.Welcome(2, "s", true)).conn)
+    }
+
     // AC2. Bug caught: an auth or version rejection leaves the client looking connected.
     @Test
     fun authAndVersionErrorsDisconnect() {

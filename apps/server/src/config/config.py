@@ -25,6 +25,7 @@ class Config:
     host: str = HOST
     port: int = DEFAULT_PORT
     max_runs: int = DEFAULT_MAX_RUNS
+    pick_files: bool = False  # a run may read any file its client names
 
 
 def _token(store) -> str:
@@ -56,14 +57,18 @@ def _int(flag: str, value: str, minimum: int, maximum: int | None = None) -> int
 
 
 def _flags(argv: list[str]) -> dict[str, str]:
-    known = {"--port", "--max-runs", "--in", "--out"}
+    switches = {"--pick-files"}
+    known = {"--port", "--max-runs", "--in", "--out"} | switches
     found: dict[str, str] = {}
     rest = list(argv)
     while rest:
         flag, eq, value = rest.pop(0).partition("=")
         if flag not in known:
             raise ConfigError(f"unknown argument '{flag}' (known: {', '.join(sorted(known))})")
-        if not eq:
+        if flag in switches:
+            if eq:
+                raise ConfigError(f"{flag} takes no value")
+        elif not eq:
             if not rest:
                 raise ConfigError(f"{flag} needs a value")
             value = rest.pop(0)
@@ -83,4 +88,5 @@ def load(store, argv: list[str]) -> Config:
         dirs=dirs,
         port=_int("--port", flags["--port"], 0, 65535) if "--port" in flags else DEFAULT_PORT,
         max_runs=_int("--max-runs", flags["--max-runs"], 1) if "--max-runs" in flags else DEFAULT_MAX_RUNS,
+        pick_files="--pick-files" in flags,
     )

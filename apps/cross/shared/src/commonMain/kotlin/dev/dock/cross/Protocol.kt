@@ -21,6 +21,8 @@ sealed interface ServerFrame {
     data class Welcome(
         val version: Int,
         val server: String,
+        /** The server lets a run read files picked anywhere: it was started with `--pick-files`. */
+        val pickFiles: Boolean = false,
     ) : ServerFrame
 
     data class Plugins(
@@ -97,6 +99,8 @@ data class FieldUi(
     val max: Long? = null,
     val step: Long? = null,
     val choices: List<String>? = null,
+    /** The extensions, without a dot, that a file of the widget `file` may have. */
+    val accept: List<String>? = null,
 )
 
 data class InputInfo(
@@ -108,13 +112,14 @@ data class InputInfo(
 
 object Protocol {
     const val VERSION = 2
+    private val EXTENSION = Regex("[A-Za-z0-9]{1,10}")
 
     /** The frame in [text]; anything malformed or of an unknown type is [ServerFrame.Unknown]. Never throws. */
     fun decode(text: String): ServerFrame =
         try {
             val o = Json.parseToJsonElement(text).jsonObject
             when (o.str("type")) {
-                "welcome" -> ServerFrame.Welcome(o.int("version"), o.str("server"))
+                "welcome" -> ServerFrame.Welcome(o.int("version"), o.str("server"), o.isTrue("pick_files"))
                 "plugins" -> ServerFrame.Plugins(o.strOrNull("id"), o.array("plugins").map { plugin(it.jsonObject) })
                 "ui" -> ServerFrame.Ui(o.str("run"), o.str("method"), o.obj("params"))
                 "ask" -> ServerFrame.Ask(o.str("run"), o.int("ask"), o.str("method"), o.obj("params"))
@@ -133,8 +138,11 @@ object Protocol {
             o.int("code"),
             o.strOrNull("error"),
             (o["files"] as? JsonArray).orEmpty().mapNotNull(::resultFile),
-            (o["more"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+            o.isTrue("more"),
         )
+
+    /** Only the JSON `true` is true: not the text, not a number. */
+    private fun JsonObject.isTrue(key: String): Boolean = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
 
     private fun resultFile(e: JsonElement): ResultFile? {
         val o = e as? JsonObject ?: return null
@@ -172,7 +180,15 @@ object Protocol {
             o.long("max"),
             o.long("step"),
             (o["choices"] as? JsonArray)?.let { all -> all.mapNotNull { it.text() }.takeIf { it.size == all.size } },
+            accept(o["accept"]),
         )
+
+    /** The whole list or nothing: a part of it would refuse files that the plugin takes. */
+    private fun accept(e: JsonElement?): List<String>? {
+        val all = e as? JsonArray ?: return null
+        val good = all.mapNotNull { it.text()?.takeIf(EXTENSION::matches) }
+        return good.takeIf { it.isNotEmpty() && it.size == all.size }
+    }
 
     /** A string that is not blank, else null. */
     private fun JsonElement.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
@@ -220,6 +236,7 @@ object ClientFrame {
         plugin: String,
         command: String,
         inputs: JsonObject?,
+        picked: Map<String, List<String>> = emptyMap(),
     ): String =
         buildJsonObject {
             put("type", "run")
@@ -227,6 +244,9 @@ object ClientFrame {
             put("plugin", plugin)
             put("command", command)
             if (inputs != null) put("inputs", inputs)
+            if (picked.isNotEmpty()) {
+                put("picked", JsonObject(picked.mapValues { (_, paths) -> JsonArray(paths.map(::JsonPrimitive)) }))
+            }
         }.toString()
 
     fun answer(

@@ -1,5 +1,6 @@
 """Container isolation: manifest entry, config, argv, and the host wiring, against the real container runtime."""
 
+import csv
 import os
 import shutil
 import socket
@@ -144,6 +145,98 @@ class BuildArgv(unittest.TestCase):
         i = argv.index("--label")
         self.assertEqual(argv[i + 1], f"dev.dock.home={(tmp / 'real').resolve()}")
         self.assertEqual(argv[-3:], ["-f", str(m.root / m.container.dockerfile), str(m.root)])
+
+
+class RunArgv(unittest.TestCase):
+    """The whole `run` command line, as a literal: the CLI, flows, mesh jobs and the server all start plugins with it."""
+
+    def test_the_start_command_with_and_without_an_in_folder(self):
+        # bug: a change for one caller adds, drops or reorders an argument for every other one
+        extra = '\n[capabilities]\npermissions = ["fs:write:cwd", "fs:read:in"]'
+        m = Manifest.load(make_plugin(CONTAINER, extra))
+        for in_dir, in_mount in (
+            (None, []),
+            ("/in", ["--mount", "type=bind,src=/in,dst=/in,readonly"]),
+        ):
+            with self.subTest(in_dir=in_dir):
+                argv = isolation.run_argv(
+                    "/usr/bin/docker",
+                    m,
+                    name="dock-x",
+                    data_dir="/data",
+                    cwd="/out",
+                    uid_gid=(501, 20),
+                    env={"HOME": "/tmp"},
+                    passthrough=("KEY",),
+                    work_dir="/work",
+                    in_dir=in_dir,
+                )
+                self.assertEqual(
+                    argv,
+                    [
+                        *("/usr/bin/docker", "run", "-i", "--rm", "--pull", "never", "--name", "dock-x"),
+                        *("--label", f"dev.dock.owner={HOST}:{os.getpid()}", "--cap-drop", "ALL"),
+                        *("--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp"),
+                        *("--user", "501:20", "--network", "none"),
+                        *("--mount", "type=bind,src=/data,dst=/data", "--mount", "type=bind,src=/out,dst=/out"),
+                        *in_mount,
+                        *("--mount", "type=bind,src=/work,dst=/work", "--workdir", "/plugin"),
+                        *("-e", "HOME=/tmp", "-e", "KEY", SAMPLE_IMAGE, "python3", "/plugin/main.py"),
+                    ],
+                )
+
+
+    def test_each_picked_file_is_one_read_only_mount_in_place_of_the_in_folder(self):
+        # bug: a character of a name ends or adds an option, the in folder is mounted too, or a plugin that may not
+        # read files gets them
+        def argv(permissions, picked):
+            extra = f"\n[capabilities]\npermissions = [{permissions}]"
+            m = Manifest.load(make_plugin(CONTAINER, extra))
+            return isolation.run_argv(
+                "docker",
+                m,
+                name="x",
+                data_dir="/data",
+                cwd="/out",
+                uid_gid=None,
+                env={},
+                in_dir="/in",
+                picked=picked,
+            )
+
+        names = ["a,readonly=false,b", 'say "hi"', "a:b", "a=b", "two  words", "-v", "film \U0001f3ac.mp4"]
+        picked = [isolation.Picked(f"/films,src=/etc/{n}", n) for n in names]
+        found = argv('"fs:read:in"', picked)
+        mounts = [next(csv.reader([v])) for f, v in zip(found, found[1:], strict=False) if f == "--mount"]
+        self.assertEqual(mounts[0], ["type=bind", "src=/data", "dst=/data"])
+        self.assertEqual(
+            mounts[1:],
+            [["type=bind", f"src=/films,src=/etc/{n}", f"dst=/dock/in/{n}", "readonly"] for n in names],
+        )
+        self.assertEqual(len(found), len(argv('"fs:read:in"', ())) - 2 + 2 * len(names))  # and nothing else
+        self.assertEqual(argv('"network"', picked), argv('"network"', ()))
+        for bad in (isolation.Picked("/a\nb", "b"), isolation.Picked("/b", "b\x85")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ManifestError, "control character"):
+                argv('"fs:read:in"', [bad])
+
+
+class InDockHome(unittest.TestCase):
+    def test_a_file_of_the_dock_home_is_found_however_it_is_named(self):
+        # bug: the server's token is picked through a link, another letter case, or a file that is itself a link out
+        tmp = temp_dir("dock-iso-home-")
+        store = Store(tmp / "Home")
+        (store.home / "config.toml").write_text("")
+        (tmp / "outside.toml").write_text("")
+        (tmp / "link").symlink_to(store.home)
+        (tmp / "token").symlink_to(store.home / "config.toml")
+        (store.home / "out").symlink_to(tmp / "outside.toml")
+        inside = [store.home / "config.toml", tmp / "link" / "config.toml", tmp / "token", store.home / "out"]
+        if (tmp / "home").exists():  # the disk ignores case
+            inside.append(tmp / "hOME" / "config.toml")
+        for path in inside:
+            with self.subTest(path=path.name):
+                self.assertTrue(isolation.in_dock_home(store, str(path)))
+        self.assertFalse(isolation.in_dock_home(store, str(tmp / "outside.toml")))
 
 
 class RecordingRuntimeCase(unittest.TestCase):
@@ -297,6 +390,65 @@ class CwdMount(RecordingRuntimeCase):
         both = self.prepare(project, self.reader("fs:write:cwd", "fs:read:in"))
         self.assertIn(f"type=bind,src={project},dst={project}", both.argv)
         self.assertIn(f"type=bind,src={other.resolve()},dst={other.resolve()},readonly", both.argv)
+
+    def films(self, *names):
+        folder = self.tmp.resolve() / "films"
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("film")
+        return folder
+
+    def test_picked_files_replace_the_in_folder_and_are_only_counted_in_the_shown_command(self):
+        # bug: the in folder stays mounted, a bad one still fails the run, or the plugin's log gets the picked paths
+        project = (self.user_home / "project").resolve()
+        self.with_in(self.user_home / "missing")
+        films = self.films("a.mp4", "b.mp4")
+        picked = [isolation.Picked(str(films / n), n) for n in ("a.mp4", "b.mp4")]
+        launch = isolation.prepare(self.store, self.reader("fs:read:in"), cwd=str(project), picked=picked)
+        self.assertEqual([a for a in launch.argv if "/dock/in/" in a or str(self.user_home) in a], [
+            f"type=bind,src={films}/a.mp4,dst=/dock/in/a.mp4,readonly",
+            f"type=bind,src={films}/b.mp4,dst=/dock/in/b.mp4,readonly",
+        ])
+        i = launch.argv.index(f"type=bind,src={films}/a.mp4,dst=/dock/in/a.mp4,readonly") - 1
+        self.assertEqual(launch.shown, [*launch.argv[:i], "(2 picked files)", *launch.argv[i + 4 :]])
+        self.assertIsNone(self.prepare(project, self.reader()).shown)
+
+    def test_a_picked_file_that_changed_while_the_image_was_built_is_not_mounted(self):
+        # bug: what was put in a checked file's place is mounted: the server's token, or a whole folder
+        config = self.store.home / "config.toml"
+        folder = self.films()
+        film = folder / "a.mp4"
+        info = config.stat()
+
+        def moved():
+            folder.rename(folder.with_name("moved"))
+            folder.symlink_to("moved")
+
+        by_number = f"/.vol/{info.st_dev}/{info.st_ino}"  # macOS: the dock home does not show in it
+        cases = (
+            ("a link into the dock home", film, lambda: (film.unlink(), film.symlink_to(config))),
+            ("a folder", film, lambda: (film.unlink(), film.mkdir())),
+            ("nothing", film, film.unlink),
+            ("a file of the dock home", config, lambda: None),
+            ("a file of the dock home, by its number", by_number, lambda: None),
+            ("a file behind a link", film, moved),  # last: it moves the folder
+        )
+        reader, other = self.reader("fs:read:in"), self.reader("network")
+        project = str(self.user_home / "project")
+        for label, source, swap in cases:
+            with self.subTest(label):
+                if film.is_dir():
+                    film.rmdir()
+                film.unlink(missing_ok=True)
+                film.write_text("film")
+                picked = [isolation.Picked(str(source), "a.mp4")]
+                with mock.patch.object(isolation, "ensure_image", lambda *_a, swap=swap: swap()):
+                    with self.assertRaises(isolation.PickedError) as cm:
+                        isolation.prepare(self.store, reader, cwd=project, picked=picked)
+                    self.assertEqual(str(cm.exception), "a picked file changed or is gone; pick it again")
+                # a plugin that gets no picked file is not held up
+                with mock.patch.object(isolation, "ensure_image"):
+                    isolation.prepare(self.store, other, cwd=project, picked=picked)
 
     def test_too_broad_a_cwd_is_refused(self):
         cases = (

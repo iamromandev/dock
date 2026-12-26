@@ -74,12 +74,14 @@ class DockClient(
     /**
      * Starts a run; returns its id, which keys the run's frames and any error for it. Returns null, sending nothing,
      * while another run is still active (the server allows one run per connection). [starting] gets the id before
-     * [state] shows the run, so that its owner knows it from the first moment.
+     * [state] shows the run, so that its owner knows it from the first moment. [picked] holds the full paths of the files
+     * chosen for an input, only for a server that [ConnState.Connected.pickFiles].
      */
     suspend fun run(
         plugin: String,
         command: String,
         inputs: JsonObject?,
+        picked: Map<String, List<String>> = emptyMap(),
         starting: (String) -> Unit = {},
     ): String? =
         sendLock.withLock {
@@ -88,7 +90,7 @@ class DockClient(
             val id = newId()
             starting(id)
             mutable.update { runStarted(it, id, plugin, command) }
-            sendLocked(ClientFrame.run(id, plugin, command, inputs))
+            sendLocked(ClientFrame.run(id, plugin, command, inputs, picked))
             id
         }
 

@@ -88,6 +88,9 @@ class SceneUi(
 
     val names: List<String> get() = rows.map { it.config[SemanticsProperties.ContentDescription].joinToString() }
 
+    /** The one that a screen reader calls [description]. */
+    fun described(description: String): SemanticsNode = nodes.single { it.spoken == description }
+
     /** The text fields, from top to bottom. */
     val fields: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetText in it.config }
 
@@ -220,8 +223,9 @@ class SceneUi(
 }
 
 /** Welcomes the client, records what it sends and answers through [push]. */
-class FakeServer :
-    Transport,
+class FakeServer(
+    private val pickFiles: Boolean = false,
+) : Transport,
     Connection {
     private val frames = Channel<String>(Channel.UNLIMITED)
     val sent = mutableListOf<String>()
@@ -232,7 +236,7 @@ class FakeServer :
 
     override suspend fun send(text: String) {
         sent += text
-        if (sent.size == 1) push("""{"type":"welcome","version":2,"server":"fake"}""")
+        if (sent.size == 1) push("""{"type":"welcome","version":2,"server":"fake","pick_files":$pickFiles}""")
     }
 
     override fun close() {

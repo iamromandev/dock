@@ -31,6 +31,7 @@ from test_lifecycle_seams import RecordingUI
 FIXTURES = ROOT / "tests" / "fixtures"
 LLM, CALLER = FIXTURES / "llmfake", FIXTURES / "llmcaller"
 PREPARED: list = []  # (plugin id, work_dir) of each isolation.prepare call
+PICKED: dict = {}  # plugin id -> the picked files its isolation.prepare call got
 
 
 class BarUI(RecordingUI):
@@ -50,9 +51,11 @@ def env(tmp_path, monkeypatch):
     pids.touch()
 
     PREPARED.clear()
+    PICKED.clear()
 
-    def prepare(store, m, cwd=None, work_dir=None):
+    def prepare(store, m, cwd=None, work_dir=None, **kw):
         PREPARED.append((m.id, work_dir))
+        PICKED[m.id] = kw.get("picked", ())
         script = Path(m.root) / "main.py"
         return isolation.Launch(
             [sys.executable, str(script)],
@@ -110,6 +113,14 @@ def test_three_calls_at_once_reuse_one_llm_one_at_a_time_and_it_stops_after_the_
     (pid,) = starts(pids)
     assert gone(pid)
     assert [p.manifest.id for p in session.procs] == ["dev.dock.llmcaller"]
+
+
+def test_the_llm_gets_none_of_the_picked_files_of_the_run(env, tmp_path):
+    # bug: every plugin of the session gets the files, so one that may read files sees what was picked for another
+    session, caller, _, _ = env
+    session.picked = (isolation.Picked("/films/a.mp4", "a.mp4"),)
+    go(session, caller, tmp_path, [chat("echo:x")])
+    assert {"dev.dock.llmcaller": session.picked, "dev.dock.llm": ()} == PICKED
 
 
 def test_a_format_object_reaches_the_llm_as_a_json_string(env, tmp_path):

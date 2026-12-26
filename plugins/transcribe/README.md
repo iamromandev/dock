@@ -8,7 +8,7 @@ Transcribes the speech in an audio or video file into new text and subtitle file
 dock transcribe talk.mp4 [--format txt,srt,vtt] [--language en] [-o name]
 ```
 
-- `file` (required): an audio or video file, resolved against the in folder (or the flow's work folder) and read only from inside it. A symlink is followed only if it ends inside; a FIFO is refused.
+- `file` (required): an audio or video file, resolved against the in folder (or the flow's work folder) and read only from inside it. In the cross app it can be picked from anywhere, when the server runs with `--pick-files`. A symlink is followed only if it ends inside; a FIFO is refused.
 - `--format`: a comma list of `txt`, `srt`, `vtt` (default `txt`; order and repeats are ignored; files are written and reported in the order txt, srt, vtt). `txt` has one line per segment, `srt` numbered cues, `vtt` a `WEBVTT` header and cues. UTF-8 with a trailing newline.
 - `--language`: a Whisper language code such as `en`, `de`, `yue` (2 or 3 lowercase letters; the server refuses an unknown one). Without it the language is detected on the first window that has sound and pinned for the later ones.
 - `--output` / `-o`: the name the files share, without folder or extension (default: the input name without its last suffix). `talk` gives `talk.txt`, `talk.srt`, `talk.vtt`.

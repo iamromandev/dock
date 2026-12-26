@@ -58,6 +58,18 @@ What the container gets:
   again at launch. If it is the cwd of a plugin that also has `fs:write:cwd`, the one read-write mount covers it;
   folders nested in each other are both mounted, the inner one after the outer. The read-only mount is recursive only on
   Docker 25+ with kernel 5.12+; on older systems submounts inside the in folder may stay writable.
+- Picked files: a host may let the user pick files for one run (dock's server does, with `--pick-files`). A plugin
+  with `fs:read:in` then gets exactly those files, each mounted **read-only** on its own in `/dock/in`, in place of
+  the in folder, and `invoke.in_dir` is `/dock/in`: a folder of the container, which need not exist on the host. The
+  inputs hold the files' names in it. A file keeps its name, but a later one with an equal name (ignoring case and
+  Unicode form) gets `-2`, `-3` and so on before its extension. Other files, also those next to a picked one, are not
+  visible, with one exception: a plugin with `fs:write:cwd` has the out folder, as in every run, and can **read and
+  change everything in it**. That includes a picked file that lies there (read-only in `/dock/in`, but writable
+  through the out folder) and, when the host has no separate in folder, the in folder's files, since the two are then
+  one folder. dock never sends the plugin the path of a picked file's folder, but a plugin can find the file's full
+  path in the container's mount table (`/proc/self/mountinfo`), as it can for the in and out folders. The files are
+  checked again right before the container starts: when one is gone, or a link, a folder or a file of the dock home is
+  in its place, the run fails and nothing is mounted.
 - Network: none, unless the plugin declares the `network` permission. `network` is all or nothing: it is not limited
   to one endpoint. Model calls need no network: a plugin with the `llm` permission sends `llm.chat` and only
   `dev.dock.llm` reaches Ollama.
@@ -342,8 +354,9 @@ may write there as well as in `cwd`. Plugins that do not know `work` ignore it.
 Single-command runs never carry it. Still protocol v2.
 
 `in_dir` is an optional absolute path string, sent only to plugins that declare `fs:read:in`: the user's in folder,
-mounted read-only at that same path. Plugins without the permission get neither the mount nor the key; older plugins
-ignore the key. Still protocol v2.
+mounted read-only at that same path. In a run with picked files it is `/dock/in`, a folder of the container that holds
+only those files, so do not take it for a path on the host. Plugins without the permission get neither the mount nor the
+key; older plugins ignore the key. Still protocol v2.
 
 
 ## Form hints
@@ -371,7 +384,8 @@ steps = { label = "Steps", group = "Advanced", min = 1, max = 50 }
 | `label` | Shown in place of the input's name, also in error messages. |
 | `help` | Shown under the field. |
 | `group` | Fields with the same group are shown together under that heading, after the others and closed at first. |
-| `widget` | `multiline` (several lines of text), `slider` or `choice` (one of `choices`). Without it, the input's type decides. |
+| `widget` | `multiline` (several lines of text), `slider`, `choice` (one of `choices`) or `file` (the user picks a file, or several for a `list` input). Without it, the input's type decides. |
+| `accept` | The file extensions a `file` field takes, in lower case and without a dot: `["srt", "vtt"]`. Without it, any file. |
 | `min`, `max` | Range of an `int`. A client refuses to start a run outside it. |
 | `step` | How far a `slider` moves at a time; 1 when not given. It affects only the slider. |
 | `choices` | The values a `choice` offers. An optional input without a `default` can also be left unset. |
@@ -385,6 +399,9 @@ The order of fields and groups is that of `inputs`. Installing a plugin fails, n
 - `choices` is on an input that is not `string`, is empty, has duplicates or has more than 256 items;
 - `slider` lacks `min`, `max` or the input's `default`; `choice` lacks `choices`; `multiline` is on an input that is not
   `string`;
+- `file` is on an input that is not `string` or `list`, on one with a `default`, or in a plugin without `fs:read:in`;
+- `accept` is on a field whose widget is not `file`, is not a list, is empty, has duplicates or more than 32 entries, or
+  has an entry that is not 1 to 10 lower-case letters (`a` to `z`) or digits;
 - the input's `default` is outside `min` and `max`, or not among `choices`;
 - a text (`title`, `submit`, `label`, `group`, an entry of `choices`, `help`) is empty or only whitespace, holds control or
   bidi characters, or is longer than 64 characters (`help`: 300).

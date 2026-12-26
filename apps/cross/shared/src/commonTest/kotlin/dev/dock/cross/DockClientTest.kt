@@ -49,6 +49,30 @@ class DockClientTest {
             assertFalse("s3cret-token" in c.toString())
         }
 
+    // file-picker AC17, R18. Bug caught: the picked paths are not sent, are sent as inputs, or an empty `picked` is sent.
+    @Test
+    fun aRunSendsItsPickedFilesAndLeavesOutAnEmptyPicked() =
+        runTest {
+            val transport = answering(welcome)
+            val c = client(transport)
+            c.connect("h", 1, "t")
+            var seen: String? = null
+            val first = c.run("p", "c", null, mapOf("subs" to listOf("/a/x.srt", "/b/x.srt"))) { seen = it }!!
+            transport.connection!!.push("""{"type":"done","run":"$first","code":0}""")
+            val second = c.run("p", "c", null, emptyMap())!!
+            val sent =
+                transport.connection!!
+                    .sent
+                    .drop(1)
+                    .map { obj(it) }
+            assertEquals(first, seen)
+            assertEquals(
+                obj("""{"type":"run","id":"$first","plugin":"p","command":"c","picked":{"subs":["/a/x.srt","/b/x.srt"]}}"""),
+                sent[0],
+            )
+            assertEquals(obj("""{"type":"run","id":"$second","plugin":"p","command":"c"}"""), sent[1])
+        }
+
     // AC2. Bug caught: a rejected token leaves connect hanging or the client looking connected.
     @Test
     fun authErrorLeavesTheClientDisconnected() =

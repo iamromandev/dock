@@ -32,8 +32,11 @@ def parse(text) -> dict:
     return msg
 
 
-def welcome() -> dict:
-    return {"type": "welcome", "version": VERSIONS[-1], "server": SERVER_VERSION}
+def welcome(pick_files: bool = False) -> dict:
+    msg = {"type": "welcome", "version": VERSIONS[-1], "server": SERVER_VERSION}
+    if pick_files:
+        msg["pick_files"] = True
+    return msg
 
 
 def plugins(id, items: list[dict]) -> dict:

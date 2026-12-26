@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import threading
+import traceback
 
 from hostkit.inputs import UsageError, check_values
 from hostkit.lifecycle import Session
@@ -16,6 +17,7 @@ from hostkit.process import PluginError
 from websockets.exceptions import ConnectionClosed
 
 from src.client.asks import Asks
+from src.client.picked import take
 from src.client.remote_ui import RemoteUI
 from src.client.results import result_files
 from src.wire import protocol
@@ -38,6 +40,16 @@ def scrub(text: str, paths) -> str:
     for p in sorted({str(p) for p in paths if len(str(p)) > 1}, key=len, reverse=True):
         text = text.replace(p, "<dock>")
     return text
+
+
+def failure(e: BaseException) -> str:
+    """The error's type and stack and those of the errors behind it, without their text: it may name a picked file."""
+    error: traceback.TracebackException | None = traceback.TracebackException.from_exception(e)
+    parts = []
+    while error is not None:
+        parts.append(f"{error.exc_type_str}\n{''.join(error.stack.format())}")
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return "caused by ".join(parts).rstrip()
 
 
 class Connection:
@@ -107,8 +119,15 @@ class Connection:
             self._closing.add(session)
         try:
             session.close()
-        except Exception:
-            log.exception("closing the session of run %s", self.run_id)
+        except Exception as e:
+            self._log_failure(session, f"closing the session of run {self.run_id}", e)
+
+    @staticmethod
+    def _log_failure(session: Session, what: str, e: Exception) -> None:
+        if session.picked:  # the log never names a picked file
+            log.error("%s: %s", what, failure(e))
+        else:
+            log.exception(what)
 
     def _reject(self, code: str, message: str) -> bool:
         self.send(protocol.error(code, message))
@@ -131,7 +150,7 @@ class Connection:
         version = msg.get("version")
         if type(version) is not int or version not in protocol.VERSIONS:
             return self._reject("version", f"unsupported version; supported: {protocol.VERSIONS}")
-        self.send(protocol.welcome())
+        self.send(protocol.welcome(self.cfg.pick_files))
         return True
 
     def _dispatch(self, msg: dict) -> None:
@@ -210,7 +229,8 @@ class Connection:
             self.send(protocol.error("unknown_plugin", f"{plugin} has no command '{command}'", id=req))
             return
         try:
-            checked = self._check_inputs(cmd, inputs)
+            names, picked = take(msg.get("picked"), cmd, inputs, self.cfg.pick_files, self.store)
+            checked = self._check_inputs(cmd, {**(inputs or {}), **names} if names else inputs)
         except UsageError as e:
             self.send(protocol.error("bad_inputs", str(e), id=req))
             return
@@ -220,7 +240,7 @@ class Connection:
         try:
             # begin() on this thread, before the worker exists: a cancel from a disconnect can never be dropped as stale
             asks = Asks(self._ask_ids)
-            session = Session(self.store, lambda _plugin: RemoteUI(self.send, req, asks))
+            session = Session(self.store, lambda _plugin: RemoteUI(self.send, req, asks), picked=picked)
             session.begin()
             self.session, self.asks = session, asks
             self.run_id = req
@@ -247,12 +267,12 @@ class Connection:
             result = session.invoke_inputs(manifest, command, inputs)
             code = int(result.get("exit_code", 0))
             if code == 0:
-                files, more = self._results(run_id, result.get("outputs"))
+                files, more = self._results(session, run_id, result.get("outputs"))
         except PluginError as e:
-            log.info("run %s failed: %s", run_id, e)
+            log.info("run %s failed: %s", run_id, type(e).__name__ if session.picked else e)
             code, error = 1, self._hide(str(e))
         except Exception as e:  # a host failure must still end the run for the client
-            log.exception("run %s failed", run_id)
+            self._log_failure(session, f"run {run_id} failed", e)
             code, error = 1, f"internal error: {type(e).__name__}"
         finally:
             self._close_session(session)
@@ -260,10 +280,10 @@ class Connection:
             self.slots.release()
         self.send(protocol.done(run_id, code, error, files, more))
 
-    def _results(self, run_id: str, outputs: object) -> tuple[list[dict], bool]:
+    def _results(self, session: Session, run_id: str, outputs: object) -> tuple[list[dict], bool]:
         """The run's result files; a failure to list them must not turn a good run into a failed one."""
         try:
             return result_files(outputs, self.cfg.dirs.out_dir)
-        except Exception:
-            log.exception("listing the result files of run %s failed", run_id)
+        except Exception as e:
+            self._log_failure(session, f"listing the result files of run {run_id} failed", e)
             return [], False

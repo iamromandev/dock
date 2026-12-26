@@ -49,6 +49,7 @@ fun PluginsScreen(
     mac: MacSession,
     scope: CoroutineScope,
     tools: ResultTools = ResultTools(),
+    chooseFiles: ChooseFiles = fileChooser(null),
 ) {
     var selected by remember { mutableStateOf<Selected?>(null) }
     var ownRun by remember { mutableStateOf<String?>(null) }
@@ -94,7 +95,9 @@ fun PluginsScreen(
                         if (sel == null) {
                             Text("Pick a command.")
                         } else {
-                            CommandForm(sel, client, state, scope, ownRun, Modifier.heightIn(max = most)) { ownRun = it }
+                            CommandForm(sel, client, state, scope, ownRun, Modifier.heightIn(max = most), chooseFiles) {
+                                ownRun = it
+                            }
                         }
                         shown?.let { RunView(it, client, scope, Modifier.weight(1f), tools) }
                     }

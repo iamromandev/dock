@@ -1,5 +1,6 @@
 """Session behaviour seen through the UI it builds per plugin, and its cwd. Run `make test`."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import dockenv
-from hostkit import process, server
+from hostkit import isolation, process, server
 from hostkit.lifecycle import Session
 from hostkit.mesh import pull
 from hostkit.store import Store
@@ -72,7 +73,7 @@ class RecordingUI:
         }
 
 
-PLUGINS = (ROOT / "tests" / "fixtures" / "uiprobe", ROOT / "tests" / "fixtures" / "pidprobe")
+PLUGINS = tuple(ROOT / "tests" / "fixtures" / name for name in ("uiprobe", "pidprobe", "picker"))
 
 
 class SessionSeams(unittest.TestCase):
@@ -113,6 +114,21 @@ class SessionSeams(unittest.TestCase):
                 self.events.clear()
                 act(self.session())
                 self.assertIn(("dev.dock.uiprobe", "warn", message), self.events)
+
+    def test_picked_files_are_the_in_folder_of_the_run_and_stay_out_of_the_plugin_log(self):
+        # bug: in_dir names a host folder that is not mounted, or the start line in the log tells the picked path
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dock-seams-picked-"))).resolve()
+        (folder / "film.mp4").write_text("film")
+        session = self.session()
+        session.picked = (isolation.Picked(str(folder / "film.mp4"), "film.mp4"),)
+        result = session.invoke_inputs(self.store.get("dev.dock.picker"), "read", {"video": "film.mp4"})
+        self.assertEqual(result, {"exit_code": 0})
+        said = json.loads(next(text for _, kind, text in self.events if kind == "output"))
+        self.assertEqual((said["in_dir"], said["files"]), ("/dock/in", {"film.mp4": "film"}))
+        log = self.store.log_path("dev.dock.picker").read_text()
+        self.assertIn("(1 picked file)", log)
+        self.assertNotIn(folder.name, log)
+        self.assertNotIn("film.mp4", log)
 
 
 class InvokeInputs(unittest.TestCase):

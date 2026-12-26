@@ -11,6 +11,7 @@ INPUTS = [
     InputSpec("seed", "int"),
     InputSpec("mode", "string", default="a"),
     InputSpec("quiet", "bool"),
+    InputSpec("clips", "list"),
 ]
 
 
@@ -62,6 +63,19 @@ REFUSED = [
     ("default below min", field("width", min=600), "width", "default"),
     ("default above max", field("width", max=500), "width", "default"),
     ("default not a choice", field("mode", choices=["b"]), "mode", "default"),
+    ("file on an int", field("seed", widget="file"), "seed", "string or list"),
+    ("file on a bool", field("quiet", widget="file"), "quiet", "string or list"),
+    ("file with a default", field("mode", widget="file"), "mode", "default"),
+    ("accept without a widget", field("prompt", accept=["srt"]), "prompt", "'accept' needs"),
+    ("accept beside another widget", field("prompt", widget="multiline", accept=["srt"]), "prompt", "'accept' needs"),
+    ("accept type", field("prompt", widget="file", accept="srt"), "prompt", "'accept' must be a list"),
+    ("accept empty", field("prompt", widget="file", accept=[]), "prompt", "1 to 32"),
+    ("accept many", field("prompt", widget="file", accept=[f"a{n}" for n in range(33)]), "prompt", "1 to 32"),
+    ("accept twice", field("prompt", widget="file", accept=["srt", "srt"]), "prompt", "twice"),
+    ("accept not text", field("prompt", widget="file", accept=[1]), "prompt", "without a dot"),
+    ("accept dot and case", field("prompt", widget="file", accept=[".MP4"]), "prompt", "without a dot"),
+    ("accept line end", field("prompt", widget="file", accept=["srt\n"]), "prompt", "without a dot"),
+    ("accept long", field("prompt", widget="file", accept=["a" * 11]), "prompt", "without a dot"),
 ]
 
 
@@ -69,7 +83,7 @@ REFUSED = [
 @pytest.mark.parametrize("raw, name, reason", [c[1:] for c in REFUSED], ids=[c[0] for c in REFUSED])
 def test_a_malformed_section_is_refused_naming_command_and_field(raw, name, reason):
     with pytest.raises(ValueError) as e:
-        ui_from_toml("go", raw, INPUTS)
+        ui_from_toml("go", raw, INPUTS, reads_files=True)
     where = "command 'go': ui: " if name is None else f"command 'go': ui field '{name}': "
     assert str(e.value).startswith(where) and reason in str(e.value), str(e.value)
 
@@ -111,6 +125,13 @@ def test_a_valid_section_is_kept_with_fields_in_the_order_of_the_inputs():
     clean = ui_from_toml("go", raw, INPUTS)
     assert clean == raw
     assert list(clean["fields"]) == ["prompt", "width", "mode"]
+
+
+# file-picker AC2, AC3. Bug caught: the widget or `accept` is dropped as unknown, or refused on a list input.
+def test_a_file_field_is_kept_with_what_it_accepts():
+    accept = [f"a{n}" for n in range(31)] + ["0123456789"]
+    raw = {"fields": {"prompt": {"widget": "file", "accept": accept}, "clips": {"widget": "file"}}}
+    assert ui_from_toml("go", raw, INPUTS, reads_files=True) == raw
 
 
 # Edge case. Bug caught: an empty section is sent as an empty object, or refused.

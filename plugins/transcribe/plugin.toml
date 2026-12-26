@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.transcribe"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Transcribe speech in an audio or video file into text and subtitles with a local Whisper server"
 
@@ -26,7 +26,17 @@ summary = "Transcribe speech in an audio or video file into text and subtitle fi
 keywords = ["transcribe", "speech to text", "subtitles", "captions", "srt", "whisper"]
 inputs = [
   { name = "file", type = "string", required = true },
-  { name = "format", type = "string", flag = "--format" },
+  { name = "format", type = "string", flag = "--format", default = "txt" },
   { name = "language", type = "string", flag = "--language" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
 ]
+
+[commands.ui]
+title = "Transcribe"
+submit = "Transcribe"
+
+[commands.ui.fields]
+file = { label = "File", widget = "file" }
+format = { label = "Formats", help = "txt, srt or vtt, separated by commas" }
+language = { label = "Language", group = "Advanced", help = "A code such as en; found by itself when empty" }
+output = { label = "File name", group = "Advanced" }

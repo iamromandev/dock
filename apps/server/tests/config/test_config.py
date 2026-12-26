@@ -42,12 +42,21 @@ def test_flags_set_port_max_runs_and_folders(store, monkeypatch, tmp_path):
     assert cfg.dirs.out_dir == (tmp_path / "out").resolve() and cfg.dirs.out_dir.is_dir()
 
 
-@pytest.mark.parametrize("argv", [["--host", "0.0.0.0"], ["--port", "abc"], ["--max-runs", "0"], ["--port"], ["--port", "65536"], ["--port", "-1"]])
+@pytest.mark.parametrize("argv", [["--host", "0.0.0.0"], ["--port", "abc"], ["--max-runs", "0"], ["--port"], ["--port", "65536"], ["--port", "-1"], ["--pick-files=yes"], ["--pick-files", "yes"]])
 def test_bad_flags_are_config_errors(store, monkeypatch, argv):
     # bug: a host flag or junk value is accepted (exposing the server or crashing with a traceback)
     monkeypatch.setenv("DOCK_SERVER_TOKEN", "t")
     with pytest.raises(config.ConfigError):
         config.load(store, argv)
+
+
+def test_pick_files_is_off_by_default_and_takes_no_value(store, monkeypatch):
+    # bug: picking is on without being asked for, or the flag swallows the next one
+    monkeypatch.setenv("DOCK_SERVER_TOKEN", "t")
+    assert config.load(store, []).pick_files is False
+    monkeypatch.setenv("DOCK_SERVER_TOKEN", "t")  # load takes it out of the environment
+    cfg = config.load(store, ["--pick-files", "--max-runs", "2"])
+    assert (cfg.pick_files, cfg.max_runs) == (True, 2)
 
 
 def test_token_is_removed_from_the_environment(store, monkeypatch):

@@ -497,6 +497,8 @@ class Manifest:
                 f"{data['id']}: [capabilities].http: HTTP through dock is no longer supported"
             )
 
+        declared = caps.get("permissions")  # checked below, after the commands
+        reads_files = isinstance(declared, list) and "fs:read:in" in declared
         commands = []
         for c in data.get("commands", []):
             if not isinstance(c.get("name"), str) or not _COMMAND_NAME.fullmatch(c["name"]):
@@ -518,7 +520,7 @@ class Manifest:
             ui = None
             if "ui" in c:
                 try:
-                    ui = ui_from_toml(c["name"], c["ui"], inputs)
+                    ui = ui_from_toml(c["name"], c["ui"], inputs, reads_files=reads_files)
                 except ValueError as e:
                     raise ManifestError(f"{path}: {e}") from e
             commands.append(Command(c["name"], c.get("summary", ""), inputs, list(keywords), ui))

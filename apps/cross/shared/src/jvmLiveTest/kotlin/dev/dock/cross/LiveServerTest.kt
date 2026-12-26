@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.junit.AfterClass
 import org.junit.BeforeClass
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -191,6 +192,27 @@ class LiveServerTest {
             client.cancel()
             val done = await(5_000) { client.state.first { it.run?.done != null } }
             assertEquals(130, done.run?.done?.code)
+        }
+    }
+
+    // file-picker AC4, AC17. Bug caught: the welcome's option is not read, or `picked` is not in the shape the server takes.
+    @Test
+    fun aPickedFileReachesThePlugin() {
+        connect()
+        assertEquals(true, assertIs<ConnState.Connected>(client.state.value.conn).pickFiles)
+        val dir = Files.createTempDirectory("dock-cross-picked-").toFile()
+        try {
+            val file = File(dir, "talk, part 2.mp4").apply { writeText("picked content") }
+            val run =
+                runBlocking {
+                    client.run("dev.dock.picker", "read", null, mapOf("video" to listOf(file.absolutePath))) ?: error("run refused")
+                    await(60_000) { client.state.first { it.run?.done != null } }.run!!
+                }
+            assertEquals(0, run.done?.code, "${client.state.value}")
+            val out = run.items.filterIsInstance<RunItem.Text>().joinToString("") { it.text }
+            assertTrue("\"video\": \"talk, part 2.mp4\"" in out && "picked content" in out, out)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

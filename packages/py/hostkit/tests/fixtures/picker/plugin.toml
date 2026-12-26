@@ -1,0 +1,39 @@
+id = "dev.dock.picker"
+version = "0.1.0"
+api_version = "2"
+description = "Test fixture: says what a run with picked files can see"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in"]
+
+[[commands]]
+name = "read"
+summary = "Print the inputs, the in folder and which of the paths in note (a JSON list) exist and can be changed"
+inputs = [
+  { name = "video", type = "string", required = true },
+  { name = "subs", type = "string" },
+  { name = "note", type = "string" },
+]
+
+[commands.ui.fields]
+video = { label = "Video", widget = "file" }
+subs = { label = "Subtitles", widget = "file", accept = ["srt", "vtt"] }
+
+[[commands]]
+name = "many"
+summary = "The same for a list of files"
+inputs = [{ name = "files", type = "list" }]
+
+[commands.ui.fields]
+files = { widget = "file" }
+
+[[commands]]
+name = "wait"
+summary = "Print the container id and wait for a cancel"
+inputs = [{ name = "video", type = "string", required = true }]
+
+[commands.ui.fields]
+video = { widget = "file" }
