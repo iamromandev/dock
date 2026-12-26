@@ -53,7 +53,7 @@ fun main() {
             exitApplication()
         }, title = "dock") {
             MaterialTheme {
-                Surface(Modifier.fillMaxSize()) { App(client, mac, scope, settings, secrets) }
+                Surface(Modifier.fillMaxSize()) { App(client, mac, scope, settings, secrets, fileChooser(window)) }
             }
         }
     }
@@ -66,6 +66,7 @@ private fun App(
     scope: CoroutineScope,
     settings: SettingsStore,
     secrets: SecretStore,
+    chooseFiles: ChooseFiles,
 ) {
     val state by client.state.collectAsState()
     var last by remember { mutableStateOf<Credentials?>(null) }
@@ -93,7 +94,7 @@ private fun App(
     val credentials = last
     when (screenFor(conn, credentials)) {
         Screen.Plugins -> {
-            PluginsScreen(client, state, mac, scope, results)
+            PluginsScreen(client, state, mac, scope, results, chooseFiles)
         }
 
         Screen.Reconnect -> {

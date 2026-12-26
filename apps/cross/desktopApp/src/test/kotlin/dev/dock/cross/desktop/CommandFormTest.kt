@@ -35,7 +35,201 @@ private fun coarse(
 ) = """{"name":"coarse","summary":"","inputs":[{"name":"n","type":"int","required":false,"default":0}],
     "ui":{"fields":{"n":{"label":"$label","widget":"slider","min":0,"max":$max,"step":$step}}}}"""
 
+/** A list, then one file that must be given, then one in a closed group that takes only subtitles. */
+private const val PICK = """{"name":"join","summary":"","inputs":[
+    {"name":"clips","type":"list","required":false,"default":null},
+    {"name":"video","type":"string","required":true,"default":null},
+    {"name":"subs","type":"string","required":false,"default":null}],
+    "ui":{"submit":"Go","fields":{
+    "clips":{"label":"Clips","widget":"file"},
+    "video":{"label":"File","widget":"file","help":"What to read"},
+    "subs":{"label":"Subtitles","widget":"file","accept":["srt","vtt"],"group":"Advanced"}}}}"""
+
+/** Stands in for the system's dialog: each call takes the next of [answers] and is noted in [asked]. */
+private class FakeDialog(
+    vararg answers: List<String>,
+) : ChooseFiles {
+    private val left = answers.toMutableList()
+    val asked = mutableListOf<Triple<String, Boolean, List<String>>>()
+
+    override fun invoke(
+        title: String,
+        many: Boolean,
+        accept: List<String>,
+    ): List<String> {
+        asked += Triple(title, many, accept)
+        return left.removeFirst()
+    }
+}
+
 class CommandFormTest {
+    private fun picking(
+        dialog: FakeDialog,
+        width: Int = 900,
+        test: SceneUi.(FakeServer) -> Unit,
+    ) = formScreen(PICK, width = width, pickFiles = true, chooseFiles = dialog) { server, _ ->
+        click("join")
+        test(server)
+    }
+
+    private val SceneUi.removers: List<String> get() = descriptions.filter { it.startsWith("Remove ") }
+
+    // file-picker AC14, R14, R15. Bug caught: the button has the wrong words, a second choice drops the list or keeps the
+    // single file, a path is listed twice, or a cancelled dialog clears the choice.
+    @Test
+    fun chosenFilesAreListedAddedToAListAndReplaceASingleOne() {
+        val dialog =
+            FakeDialog(
+                listOf("/x/a.mp4", "/x/b.mp4"),
+                listOf("/x/b.mp4", "/x/c.mp4"),
+                emptyList(),
+                listOf("/x/one.mp4"),
+                listOf("/y/two.mp4"),
+            )
+        picking(dialog) {
+            assertTrue(texts.containsAll(listOf("Choose files…", "Choose file…", "File *", "What to read")), "$texts")
+            click("Choose files…")
+            assertEquals(listOf("Remove a.mp4", "Remove b.mp4"), removers)
+            repeat(2) { click("Choose files…") }
+            assertEquals(listOf("Remove a.mp4", "Remove b.mp4", "Remove c.mp4"), removers)
+            assertTrue(texts.containsAll(listOf("a.mp4", "/x")), "$texts")
+            repeat(2) { click("Choose file…") }
+            assertEquals(listOf("Remove a.mp4", "Remove b.mp4", "Remove c.mp4", "Remove two.mp4"), removers)
+            assertEquals(Triple("Clips", true, emptyList<String>()), dialog.asked.first())
+            assertEquals(Triple("File", false, emptyList<String>()), dialog.asked.last())
+        }
+    }
+
+    // file-picker AC15, R16, NFR4. Bug caught: two files of one name are called the same, a button cannot be used by
+    // keyboard, the wrong file goes, or the keyboard is nowhere after its button left.
+    @Test
+    fun theKeyboardChoosesAndRemovesOneOfTwoFilesOfOneName() {
+        val dialog = FakeDialog(listOf("/x/a.mp4", "/y/a.mp4", "/x/b.mp4"))
+        picking(dialog) {
+            tabTo("the choose button") { it.spoken == "Clips: choose file" }
+            press(Key.Enter)
+            assertEquals(listOf("Remove a.mp4, in /x", "Remove a.mp4, in /y", "Remove b.mp4"), removers)
+            assertTrue(texts.containsAll(listOf("/x", "/y")), "$texts")
+            tabTo("the second a.mp4") { it.spoken == "Remove a.mp4, in /y" }
+            press(Key.Enter)
+            assertEquals(listOf("Remove a.mp4", "Remove b.mp4"), removers)
+            // the next row, then the one before for the last row, then the choose button for an empty list
+            assertEquals("Remove b.mp4", focused?.spoken)
+            press(Key.Enter)
+            assertEquals("Remove a.mp4", focused?.spoken)
+            press(Key.Enter)
+            assertEquals(emptyList(), removers)
+            assertEquals("Clips: choose file", focused?.spoken)
+        }
+    }
+
+    // file-picker R16, NFR4. Bug caught: a removal throws a long form back to the top, away from the rows.
+    @Test
+    fun aRemovalInALongListKeepsItsPlace() =
+        picking(FakeDialog(List(60) { "/x/f$it.mp4" })) {
+            click("Choose files…")
+            val list = described("Remove f0.mp4").boundsInRoot.center
+            var turns = 0
+            while (!described("Remove f30.mp4").isWhole && turns++ < 100) scroll(list, 1f)
+            click(described("Remove f30.mp4"))
+            val next = described("Remove f31.mp4")
+            assertEquals("Remove f31.mp4", focused?.spoken)
+            assertTrue(next.isWhole, "${next.boundsInRoot}")
+        }
+
+    // file-picker R14. Bug caught: the files chosen for one command are kept for the next one's input of the same name.
+    @Test
+    fun theFilesOfOneCommandAreNotCarriedToAnother() {
+        fun command(name: String) =
+            """{"name":"$name","summary":"","inputs":[{"name":"file","type":"string","required":false,"default":null}],
+                "ui":{"fields":{"file":{"widget":"file"}}}}"""
+        val dialog = FakeDialog(listOf("/x/a.mp4"))
+        formScreen(command("first"), command("second"), pickFiles = true, chooseFiles = dialog) { server, _ ->
+            click("first")
+            click("Choose file…")
+            assertEquals(listOf("Remove a.mp4"), removers)
+            click("second")
+            assertEquals(emptyList(), removers)
+            click("Run")
+            assertTrue("picked" !in server.runMessages.single())
+        }
+    }
+
+    // file-picker AC17, R18. Bug caught: the paths go into `inputs`, a missing file is not said, or the choice is lost
+    // when the run ends or is refused.
+    @Test
+    fun pickedFilesAreSentInPickedAndStayAfterTheRun() =
+        picking(FakeDialog(listOf("/x/talk, part 2.mp4"))) { server ->
+            click("Go")
+            assertTrue("File is required" in texts, "$texts")
+            assertEquals(emptyList(), server.runs)
+            click("Choose file…")
+            click("Go")
+            val sent = server.runMessages.single()
+            assertEquals("""{"video":["/x/talk, part 2.mp4"]}""", sent["picked"].toString())
+            assertEquals("{}", sent["inputs"].toString())
+            server.push("""{"type":"done","run":${sent["id"]},"code":0}""")
+            frames()
+            assertEquals(listOf("Remove talk, part 2.mp4"), removers)
+            click("Go")
+            val again = server.runMessages.last()
+            server.push("""{"type":"error","id":${again["id"]},"code":"bad_inputs","message":"video: no such file"}""")
+            frames()
+            assertTrue("video: no such file" in texts, "$texts")
+            assertEquals(listOf("Remove talk, part 2.mp4"), removers)
+        }
+
+    // file-picker AC16, R17. Bug caught: a file of another kind is sent, or the message stays in a closed group.
+    @Test
+    fun aFileOfAnotherKindIsRefusedAndItsGroupOpens() {
+        val dialog = FakeDialog(listOf("/x/v.mp4"), listOf("/x/film.txt"), listOf("/x/film.SRT"))
+        picking(dialog) { server ->
+            click("Choose file…")
+            click("Advanced")
+            click(described("Subtitles: choose file"))
+            click("Advanced")
+            click("Go")
+            assertTrue("Subtitles must be one of: srt, vtt" in texts, "$texts")
+            assertEquals(listOf("Remove v.mp4", "Remove film.txt"), removers)
+            assertEquals(emptyList(), server.runs)
+            click(described("Subtitles: choose file"))
+            click("Go")
+            assertEquals("""{"video":["/x/v.mp4"],"subs":["/x/film.SRT"]}""", server.runMessages.single()["picked"].toString())
+            assertEquals(listOf("srt", "vtt"), dialog.asked.last().third)
+        }
+    }
+
+    // file-picker R16. Bug caught: a long name or folder pushes the button out, or a character that turns the text around
+    // is drawn or read as it is.
+    @Test
+    fun aLongNameLeavesTheRemoveButtonInSightAndHidesNoCharacter() {
+        val long = "n".repeat(200)
+        picking(FakeDialog(listOf("/$long/$long.mp4", "/x/a\u202Eb.mp4")), width = 800) {
+            click("Choose files…")
+            val button = described("Remove $long.mp4")
+            assertTrue(button.isWhole && button.boundsInRoot.right <= 800f, "${button.boundsInRoot}")
+            assertTrue("Remove a\uFFFDb.mp4" in removers, "$removers")
+            assertTrue("a\uFFFDb.mp4" in texts, "$texts")
+        }
+    }
+
+    // file-picker AC18, R19, NFR5. Bug caught: a server without the option gets a picker or `picked`, or the note is gone.
+    @Test
+    fun withoutTheOptionAFileIsATypedNameWithANote() {
+        val note = "Files are read from the server's in folder. To choose any file, start the server with --pick-files."
+        formScreen(PICK) { server, _ ->
+            click("join")
+            assertTrue("Choose file…" !in texts && "Choose files…" !in texts, "$texts")
+            assertEquals(2, nodes(note).size, "$texts")
+            type(field("Clips (one per line)"), "a.mp4\nb.mp4")
+            type(field("File *"), "c.mp4")
+            click("Go")
+            val sent = server.runMessages.single()
+            assertEquals("""{"clips":["a.mp4","b.mp4"],"video":"c.mp4"}""", sent["inputs"].toString())
+            assertTrue("picked" !in sent)
+        }
+    }
+
     private fun image(test: SceneUi.(FakeServer) -> Unit) =
         formScreen(IMAGE) { server, _ ->
             click(TITLE)

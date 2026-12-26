@@ -1,6 +1,8 @@
 package dev.dock.cross.desktop
 
 import dev.dock.cross.CommandInfo
+import dev.dock.cross.CommandUi
+import dev.dock.cross.FieldUi
 import dev.dock.cross.InputInfo
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,6 +57,29 @@ class FormStateTest {
         val s = FormState.initial(raw)
         assertTrue(s.withRaw("{oops").build(raw).isFailure)
         assertTrue(s.withRaw("[1]").build(raw).isFailure)
+    }
+
+    // file-picker AC14, AC17. Bug caught: a second choice adds to a single file, a list gets a path twice, or an input
+    // whose last file was removed is still sent in `picked`.
+    @Test
+    fun chosenFilesReplaceOneAddToAListAndAreSentOnlyWhileThereAreSome() {
+        val command =
+            CommandInfo(
+                "go",
+                "",
+                listOf(InputInfo("one", "string", false, null), InputInfo("more", "list", false, null)),
+                CommandUi(fields = listOf("one", "more").associateWith { FieldUi(widget = "file") }),
+            )
+        val chosen =
+            FormState
+                .initial(command, pick = true)
+                .addFiles("one", listOf("/a"))
+                .addFiles("one", listOf("/b"))
+                .addFiles("one", emptyList())
+                .addFiles("more", listOf("/a", "/b"))
+                .addFiles("more", listOf("/b", "/c", "/c"))
+        assertEquals(mapOf("one" to listOf("/b"), "more" to listOf("/a", "/b", "/c")), chosen.picked())
+        assertEquals(mapOf("more" to listOf("/a", "/c")), chosen.removeFile("one", "/b").removeFile("more", "/b").picked())
     }
 
     @Test

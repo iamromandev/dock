@@ -199,6 +199,100 @@ class InputFormTest {
         )
     }
 
+    private val media =
+        listOf(
+            InputInfo("video", "string", true, null),
+            InputInfo("subs", "list", false, null),
+            InputInfo("n", "int", false, null),
+        )
+    private val pickers =
+        CommandUi(
+            fields =
+                mapOf(
+                    "video" to FieldUi(label = "Video", widget = "file"),
+                    "subs" to FieldUi(label = "Subtitles", widget = "file", accept = listOf("srt", "vtt")),
+                    "n" to FieldUi(widget = "file"),
+                ),
+        )
+
+    // file-picker AC18, R19. Bug caught: a list input's widget is not looked at, an int gets a file field, or the note is
+    // missing without the option.
+    @Test
+    fun aFileWidgetIsAPickerOnlyWhenTheServerPicksAndElseATextBoxWithANote() {
+        assertEquals(
+            listOf(
+                Field("video", FieldKind.File, true, "", label = "Video"),
+                Field("subs", FieldKind.File, false, "", label = "Subtitles", many = true, accept = listOf("srt", "vtt")),
+                Field("n", FieldKind.Number, false, ""),
+            ),
+            InputForm.fields(media, pickers, pick = true),
+        )
+        val note = "Files are read from the server's in folder. To choose any file, start the server with --pick-files."
+        assertEquals(
+            listOf(
+                Field("video", FieldKind.Text, true, "", label = "Video", note = note),
+                Field("subs", FieldKind.Lines, false, "", label = "Subtitles", note = note),
+                Field("n", FieldKind.Number, false, ""),
+            ),
+            InputForm.fields(media, pickers),
+        )
+    }
+
+    // file-picker AC17, AC18, R18. Bug caught: a picked file's field reaches `inputs`, a typed text stands in for a file, or
+    // the text of the box without the option is not sent.
+    @Test
+    fun aPickedFileIsNeverInInputsAndARequiredOneMustBeChosen() {
+        val values = mapOf("video" to "typed.mp4", "subs" to "a.srt", "n" to "1")
+        assertEquals(
+            listOf("video" to "Video is required"),
+            InputForm.problems(media, values, pickers, pick = true).map { it.field to it.message },
+        )
+        val files = mapOf("video" to listOf("/m/film.mp4"))
+        assertEquals(buildJsonObject { put("n", 1) }, InputForm.toJson(media, values, pickers, files, pick = true).getOrThrow())
+        assertEquals(
+            buildJsonObject {
+                put("video", "typed.mp4")
+                putJsonArray("subs") { add("a.srt") }
+                put("n", 1)
+            },
+            InputForm.toJson(media, values, pickers).getOrThrow(),
+        )
+    }
+
+    // file-picker AC16, R17. Bug caught: case counts, only the first file is looked at, or a name without an extension or
+    // a folder with a dot passes.
+    @Test
+    fun aPickedFileMustHaveAnAcceptedExtension() {
+        fun messages(vararg subs: String) =
+            InputForm
+                .problems(media, emptyMap(), pickers, mapOf("video" to listOf("/v.any"), "subs" to subs.toList()), pick = true)
+                .map { it.message }
+
+        assertEquals(emptyList(), messages("/m/film.SRT", "/m/a, b.Vtt"))
+        for (wrong in listOf("/m/film.txt", "/m/srt", "/m.srt/film", "/m/film.srt.bak")) {
+            assertEquals(listOf("Subtitles must be one of: srt, vtt"), messages("/m/ok.srt", wrong), wrong)
+        }
+    }
+
+    // file-picker R17. Bug caught: the limit is counted for each field and not for the run, or 100 is already refused.
+    @Test
+    fun atMostAHundredFilesArePickedForOneRun() {
+        fun messages(
+            videos: Int,
+            subs: Int,
+        ): List<String?> {
+            val files = mapOf("video" to List(videos) { "/v$it" }, "subs" to List(subs) { "/s$it.srt" })
+            val inputs = if (videos == 0) media.drop(1) else media
+            return InputForm.problems(inputs, emptyMap(), pickers, files, pick = true).map { it.message }
+        }
+        val over = listOf("Subtitles brings the run over 100 files, the most that can be picked")
+
+        assertEquals(emptyList(), messages(videos = 0, subs = 100))
+        assertEquals(emptyList(), messages(videos = 1, subs = 99))
+        assertEquals(over, messages(videos = 0, subs = 101))
+        assertEquals(over, messages(videos = 1, subs = 100))
+    }
+
     // AC14, R17. Bug caught: a group splits, comes above the ungrouped fields, or takes another order than declared.
     @Test
     fun groupsFollowTheUngroupedFieldsInTheOrderTheyAppear() {

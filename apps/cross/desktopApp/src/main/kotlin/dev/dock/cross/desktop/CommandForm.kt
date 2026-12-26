@@ -19,8 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dock.cross.ClientState
+import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.Field
+import dev.dock.cross.FieldKind
 import dev.dock.cross.InputForm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -37,9 +39,12 @@ internal fun CommandForm(
     scope: CoroutineScope,
     ownRun: String?,
     modifier: Modifier,
+    chooseFiles: ChooseFiles,
     onRun: (String?) -> Unit,
 ) {
-    var form by remember(sel) { mutableStateOf(FormState.initial(sel.command)) }
+    // whether a file field is a picker is up to the server
+    val pick = (state.conn as? ConnState.Connected)?.pickFiles == true
+    var form by remember(sel, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
     var localError by remember(sel) { mutableStateOf<String?>(null) }
     var open by remember(sel) { mutableStateOf(emptySet<String>()) }
     val active = state.run?.let { it.done == null } ?: false
@@ -64,7 +69,22 @@ internal fun CommandForm(
                 )
             } else {
                 val draw: @Composable (Field) -> Unit = { f ->
-                    key(sel, f.name) { FormField(f, form.values[f.name].orEmpty()) { form = form.with(f.name, it) } }
+                    key(sel, f.name) {
+                        if (f.kind == FieldKind.File) {
+                            FileField(
+                                f,
+                                form.files[f.name].orEmpty(),
+                                choose = {
+                                    // the form is read after the dialog closed, not before it opened
+                                    val chosen = chooseFiles(f.label, f.many, f.accept)
+                                    form = form.addFiles(f.name, chosen)
+                                },
+                                remove = { form = form.removeFile(f.name, it) },
+                            )
+                        } else {
+                            FormField(f, form.values[f.name].orEmpty()) { form = form.with(f.name, it) }
+                        }
+                    }
                 }
                 for (group in InputForm.groups(fields)) {
                     val name = group.name
@@ -93,7 +113,8 @@ internal fun CommandForm(
                 form.build(sel.command).fold(
                     {
                         localError = null
-                        scope.launch { onRun(client.run(sel.plugin, sel.command.name, it)) }
+                        val picked = form.picked()
+                        scope.launch { onRun(client.run(sel.plugin, sel.command.name, it, picked)) }
                     },
                     { localError = it.message },
                 )

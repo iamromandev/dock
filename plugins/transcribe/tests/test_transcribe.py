@@ -298,7 +298,7 @@ class Base(unittest.TestCase):
 class Manifest(unittest.TestCase):
     def test_the_manifest_matches_the_spec(self):  # R15
         m = tomllib.loads((PLUGIN / "plugin.toml").read_text(encoding="utf-8"))
-        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.transcribe", "0.1.0", "2"))
+        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.transcribe", "0.1.1", "2"))
         self.assertEqual(m["run"]["container"], {"cmd": "python3", "args": ["/plugin/main.py"]})
         self.assertEqual(m["capabilities"]["permissions"], ["network", "fs:read:in", "fs:write:cwd"])
         self.assertEqual(m["capabilities"]["env"], ["DOCK_TRANSCRIBE_URL", "DOCK_TRANSCRIBE_MAX_SECONDS"])

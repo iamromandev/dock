@@ -31,6 +31,28 @@ maximum can be chosen also when it lies between two steps. The message and the b
 Leaving an optional choice unset is called "Default", or "Default (not set)" where the plugin has a choice "Default" of
 its own.
 
+## Choosing files
+
+A plugin can give an input a file field (see `docs/PLUGINS.md`). When the server was started with `--pick-files`, the
+field is a button, "Choose file…" or "Choose files…", that opens the system's file dialog:
+
+```
+DOCK_SERVER_TOKEN=<a secret> moon run server:run -- --pick-files
+```
+
+Each chosen file is listed with its name, its folder and a "Remove" button. A new choice replaces the file of a field that
+takes one, and adds to the list of a field that takes several. Where the plugin names extensions, the dialog on macOS
+offers only those files, and another file is refused when the run is started. The choice stays after a run.
+One run takes at most 100 picked files, counted over all its file fields; with more, the run is not started.
+
+Without the option the field is a text box, as before: it takes the names of files in the server's in folder (`--in`).
+
+**What the option gives away:** anyone who has the server's token can then read any file that you can read, except those
+in dock's own folder, by running a plugin with a file field. The server cannot tell a path chosen in the dialog from one
+that another program sends. A plugin sees only the chosen files, read-only; one that may also write to the out folder can
+change a chosen file that lies there. So the option is off by default. The full rules are in
+`apps/server/docs/SERVER_PROTOCOL.md` under "Picked files".
+
 ## Result files
 
 When a run ends with files, the app lists each one below the run's output with its name and size. PNG, JPEG, WebP, GIF

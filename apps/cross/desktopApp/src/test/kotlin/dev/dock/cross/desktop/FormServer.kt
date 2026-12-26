@@ -18,9 +18,11 @@ fun formScreen(
     vararg commands: String,
     width: Int = 900,
     height: Int = 700,
+    pickFiles: Boolean = false,
+    chooseFiles: ChooseFiles = { _, _, _ -> error("no dialog in a test") },
     test: SceneUi.(FakeServer, DockClient) -> Unit,
 ) {
-    val server = FakeServer()
+    val server = FakeServer(pickFiles)
     val scope = CoroutineScope(Dispatchers.Unconfined)
     val client = DockClient(server, scope)
     try {
@@ -29,17 +31,17 @@ fun formScreen(
         val mac = MacSession(client, scope, { 0L }) { null }
         SceneUi(width, height) {
             val state by client.state.collectAsState()
-            PluginsScreen(client, state, mac, scope)
+            PluginsScreen(client, state, mac, scope, chooseFiles = chooseFiles)
         }.use { it.test(server, client) }
     } finally {
         scope.cancel()
     }
 }
 
+/** Every `run` message that was sent. */
+val FakeServer.runMessages: List<JsonObject>
+    get() = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["type"]?.jsonPrimitive?.content == "run" }
+
 /** The `inputs` of every run that was asked for. */
 val FakeServer.runs: List<JsonObject>
-    get() =
-        sent
-            .map { Json.parseToJsonElement(it).jsonObject }
-            .filter { it["type"]?.jsonPrimitive?.content == "run" }
-            .map { it["inputs"]!!.jsonObject }
+    get() = runMessages.map { it["inputs"]!!.jsonObject }

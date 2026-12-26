@@ -146,4 +146,35 @@ class ProtocolTest {
         )
         assertEquals(obj("""{"type":"cancel","run":"r1"}"""), obj(ClientFrame.cancel("r1")))
     }
+
+    // file-picker AC18, NFR5. Bug caught: the option is not read, or a text or a number counts as `true`.
+    @Test
+    fun welcomeSaysThatFilesCanBePickedOnlyWithTrue() {
+        fun welcome(rest: String) = Protocol.decode("""{"type":"welcome","version":2,"server":"s"$rest}""")
+        assertEquals(ServerFrame.Welcome(2, "s", true), welcome(""","pick_files":true"""))
+        for (rest in listOf("", ""","pick_files":false""", ""","pick_files":"true"""", ""","pick_files":1""", ""","pick_files":{}""")) {
+            assertEquals(ServerFrame.Welcome(2, "s"), welcome(rest), rest)
+        }
+    }
+
+    // file-picker AC3, NFR5. Bug caught: `accept` is not read, or a malformed one costs the field or the plugin.
+    @Test
+    fun aMalformedAcceptIsDroppedAndTheFieldStays() {
+        fun field(accept: String): FieldUi {
+            val command = """{"name":"c","ui":{"fields":{"f":{"widget":"file","accept":$accept}}}}"""
+            val frame = Protocol.decode("""{"type":"plugins","id":"L","plugins":[{"id":"p","commands":[$command]}]}""")
+            return assertIs<ServerFrame.Plugins>(frame)
+                .plugins
+                .single()
+                .commands
+                .single()
+                .ui!!
+                .fields
+                .getValue("f")
+        }
+        assertEquals(FieldUi(widget = "file", accept = listOf("srt", "mp4")), field("""["srt","mp4"]"""))
+        for (wrong in listOf("\"srt\"", "{}", "null", "[]", "[1]", """["srt",null]""", """[".srt"]""", """[""]""")) {
+            assertEquals(FieldUi(widget = "file"), field(wrong), wrong)
+        }
+    }
 }

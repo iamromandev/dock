@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** A real dock-server on a free port with a throwaway DOCK_HOME holding the probe and uiprobe fixtures. */
+/** A real dock-server on a free port with a throwaway DOCK_HOME holding the probe, uiprobe and picker fixtures, with `--pick-files`. */
 class LiveServer : AutoCloseable {
     private val repo = File(System.getProperty("dock.repo") ?: error("dock.repo is not set (run through the liveTest task)"))
     private val serverDir = File(repo, "apps/server")
@@ -42,7 +42,7 @@ class LiveServer : AutoCloseable {
         }
 
     private fun install() {
-        for (fixture in listOf("probe", "uiprobe")) {
+        for (fixture in listOf("probe", "uiprobe", "picker")) {
             val dir = File(serverDir, "tests/fixtures/$fixture").absolutePath
             val code = "import sys; from hostkit.store import Store; Store(sys.argv[1]).install(sys.argv[2])"
             val out = File(home.parentFile, "${home.name}.install.log")
@@ -65,7 +65,8 @@ class LiveServer : AutoCloseable {
 
     /** Starts the server on [port]; false when the port was already taken. */
     private fun launch(): Boolean {
-        val builder = uv("run", "--project", serverDir.path, "python", "-m", "src", "--port", "$port", "--out", outDir.path)
+        val server = arrayOf("run", "--project", serverDir.path, "python", "-m", "src")
+        val builder = uv(*server, "--port", "$port", "--out", outDir.path, "--pick-files")
         builder.directory(serverDir)
         builder.redirectOutput(logFile)
         builder.environment().putAll(mapOf("DOCK_HOME" to home.path, "DOCK_SERVER_TOKEN" to token, "DOCK_CANCEL_GRACE" to "1"))

@@ -102,3 +102,16 @@ def test_the_story_manifest_loads_with_its_form():
         "length": {"label": "Length", "widget": "choice", "choices": ["short", "medium", "long"]},
         "output": {"label": "File name", "group": "Advanced"},
     }
+
+
+# file-picker AC20, R20. Bug caught: the section of a real plugin is refused, or a key of it is misspelt and dropped.
+def test_the_transcribe_manifest_loads_with_its_form():
+    ui = Manifest.load(PLUGINS / "transcribe").command("transcribe").ui
+    assert ui is not None
+    assert (ui["title"], ui["submit"]) == ("Transcribe", "Transcribe")
+    assert ui["fields"] == {
+        "file": {"label": "File", "widget": "file"},
+        "format": {"label": "Formats", "help": "txt, srt or vtt, separated by commas"},
+        "language": {"label": "Language", "group": "Advanced", "help": "A code such as en; found by itself when empty"},
+        "output": {"label": "File name", "group": "Advanced"},
+    }

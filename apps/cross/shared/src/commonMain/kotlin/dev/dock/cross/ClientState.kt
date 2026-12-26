@@ -13,6 +13,7 @@ sealed interface ConnState {
 
     data class Connected(
         val server: String,
+        val pickFiles: Boolean = false,
     ) : ConnState
 }
 
@@ -87,7 +88,7 @@ fun reduce(
     frame: ServerFrame,
 ): ClientState =
     when (frame) {
-        is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server))
+        is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server, frame.pickFiles))
         is ServerFrame.Plugins -> state.copy(plugins = frame.plugins)
         is ServerFrame.Ui -> onRun(state, frame.run) { run -> run.withUi(frame.method, frame.params) }
         is ServerFrame.Ask -> onRun(state, frame.run) { it.copy(ask = AskState(frame.ask, frame.method, frame.params)) }

@@ -18,14 +18,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -51,6 +55,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import dev.dock.cross.Field
 import dev.dock.cross.FieldKind
+import java.io.File
 import java.math.BigInteger
 import java.math.RoundingMode
 
@@ -94,8 +99,65 @@ internal fun FormField(
             FieldKind.Choice -> {
                 Choice(label, f, value, set)
             }
+
+            // drawn by FileField
+            FieldKind.File -> {}
         }
-        f.help?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Notes(f)
+    }
+}
+
+/** What is said under a field: the manifest's help and the app's own note. */
+@Composable
+private fun Notes(f: Field) {
+    f.help?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    f.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** A field whose files are chosen in the system's dialog: a button for it, and a row for each of the chosen [paths]. */
+@Composable
+internal fun FileField(
+    f: Field,
+    paths: List<String>,
+    choose: () -> Unit,
+    remove: (String) -> Unit,
+) {
+    val button = remember { FocusRequester() }
+    val removers = remember { mutableMapOf<String, FocusRequester>() }
+    val names = paths.map { File(it).name }
+    Column {
+        Text(if (f.required) "${f.label} *" else f.label)
+        OutlinedButton(
+            onClick = choose,
+            modifier = Modifier.focusRequester(button).semantics { contentDescription = "${f.label}: choose file" },
+        ) { Text(if (f.many) "Choose files…" else "Choose file…") }
+        for ((at, path) in paths.withIndex()) {
+            val file = File(path)
+            val name = file.name
+            val folder = file.parent.orEmpty()
+            // two files of one name are told apart by their folder
+            val told = if (names.count { it == name } > 1) "$name, in $folder" else name
+            key(path) {
+                val remover = remember { FocusRequester().also { removers[path] = it } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        MiddleLine(name, MaterialTheme.typography.bodyMedium)
+                        MiddleLine(folder, MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(
+                        onClick = {
+                            // the button leaves with its row, and would take the keyboard with it: the next row's
+                            // takes it over, or the one before, and the choose button when no row is left
+                            val neighbour = paths.getOrNull(at + 1) ?: paths.getOrNull(at - 1)
+                            (neighbour?.let(removers::getValue) ?: button).requestFocus()
+                            remove(path)
+                        },
+                        modifier = Modifier.focusRequester(remover).semantics { contentDescription = "Remove ${visible(told)}" },
+                    ) { Text("Remove") }
+                }
+            }
+        }
+        Notes(f)
     }
 }
 

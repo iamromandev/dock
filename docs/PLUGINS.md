@@ -145,6 +145,44 @@ The limits, choices and defaults here are only what the form shows and checks: t
 the plugin must check its inputs itself. Keep the two equal, and pin that with a test, as `plugins/image/tests/test_ui.py`
 does. A declared `default` is sent to the plugin when the user changes nothing.
 
+### Choosing files
+
+`widget = "file"` on a `string` or `list` input lets the user choose the file, or several for a `list`, in the system's
+file dialog. The input must have no `default`, and the plugin must have the permission `fs:read:in`. `accept` lists the
+extensions that may be chosen, in lower case and without a dot; leave it out when the plugin's code has no such list.
+
+```toml
+id = "dev.example.lines"
+version = "0.1.0"
+api_version = "2"
+description = "Counts the lines of subtitle files"
+kit = "plugkit"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in"]
+
+[[commands]]
+name = "count"
+summary = "Count the lines of subtitle files: count <file>..."
+inputs = [{ name = "files", type = "list", required = true }]
+
+[commands.ui]
+title = "Count subtitle lines"
+submit = "Count"
+
+[commands.ui.fields]
+files = { label = "Subtitles", widget = "file", accept = ["srt", "vtt"] }
+```
+
+The plugin's code does not change. A picked file arrives like a file of the in folder: the input holds its name, and the
+file is in `ctx.in_dir` under that name, so `files.resolve_source` finds it. Do not take the input for a path on the
+host, and do not expect other files next to it. `fs:read:in` therefore also means that the files the user picks are given
+to the plugin. The app picks files only for a server started with `--pick-files`; else the field is a box for the name of
+a file in the in folder. The check of `accept` is the app's alone, so the plugin must check its files itself.
+
 ## Start a new plugin
 
 1. Create `plugins/<name>/` with `plugin.toml`, `src/main.py`, the `src/<group>/` folders, `tests/` and the project files; copy `moon.yml`, `pyproject.toml` and `ruff.toml` from a similar plugin.
