@@ -1,0 +1,1 @@
+"""Opening one untrusted image."""

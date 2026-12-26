@@ -1,0 +1,23 @@
+kit = "plugkit"
+id = "dev.dock.similar"
+version = "0.1.0"
+api_version = "2"
+description = "Find photos of a folder that show nearly the same picture, on one offline HTML page with a suggested photo to keep per group"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in", "fs:write:cwd"]
+env = ["DOCK_SIMILAR_MAX_FILES"]
+
+[[commands]]
+name = "similar"
+summary = "Find similar photos, burst shots, duplicates and resized copies among images from the in folder (heic, jpg, png, webp, tiff, avif), several or a whole folder. Writes one offline HTML page that shows each group side by side with a suggested photo to keep; nothing is deleted or changed: similar <image or folder>… [--subfolders] [--match strict|normal|loose] [-o name]"
+keywords = ["similar", "duplicate", "duplicates", "photo", "picture", "image", "burst", "look-alike", "cleanup", "heic"]
+inputs = [
+  { name = "files", type = "list" },
+  { name = "subfolders", type = "bool", flag = "--subfolders" },
+  { name = "match", type = "string", flag = "--match" },
+  { name = "output",type = "string", flag = "--output", short = "-o" },
+]
