@@ -44,6 +44,20 @@ def test_a_bad_section_fails_the_install_and_the_earlier_version_stays(tmp_path)
     assert store.resolve("dev.dock.sample:go")[0].command("go").ui == {"title": "Go"}
 
 
+# file-picker AC2. Bug caught: a plugin that may not read files installs with a file field, one that may is refused, or a
+# `permissions` of a wrong type ends in a traceback.
+def test_a_file_field_installs_only_with_the_permission_to_read_files(tmp_path):
+    store = Store(tmp_path / "home")
+    ui = '[commands.ui.fields]\nprompt = { widget = "file" }\n'
+    store.install(make_plugin(tmp_path / "good", "1.0.0", ui + '[capabilities]\npermissions = ["fs:read:in"]\n'))
+    for version, caps in (("1.0.1", ""), ("1.0.2", "[capabilities]\npermissions = 5\n")):
+        bad = make_plugin(tmp_path / version, version, ui + caps)
+        with pytest.raises(ManifestError, match=r"command 'go': ui field 'prompt': .*fs:read:in"):
+            store.install(bad)
+    assert store.index()["dev.dock.sample"]["version"] == "1.0.0"
+    assert store.resolve("dev.dock.sample:go")[0].command("go").ui == {"fields": {"prompt": {"widget": "file"}}}
+
+
 # R20, R13. Bug caught: a command without a section gets one.
 def test_a_command_without_a_section_has_no_ui(tmp_path):
     assert Manifest.load(make_plugin(tmp_path / "p", "1.0.0", "")).command("go").ui is None

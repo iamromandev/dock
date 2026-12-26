@@ -1,4 +1,4 @@
-"""dock-server entry point: dock-server [--port N] [--max-runs N] [--in DIR] [--out DIR]"""
+"""dock-server entry point: dock-server [--port N] [--max-runs N] [--in DIR] [--out DIR] [--pick-files]"""
 
 from __future__ import annotations
 
@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"dock-server: cannot listen on {cfg.host}:{cfg.port}: {e.strerror or e}", file=sys.stderr)
         return 1
     logging.info("listening on ws://%s:%s", cfg.host, srv.socket.getsockname()[1])
+    if cfg.pick_files:
+        logging.info("--pick-files is on: a client with the token can have a plugin read any file you can read")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -2,7 +2,7 @@
 
 The server listens on `ws://127.0.0.1:<port>` (default port 7464; loopback only). Every WebSocket text message is one
 JSON object with a `"type"`. Server settings: `DOCK_SERVER_TOKEN` (or `[server] token` in `$DOCK_HOME/config.toml`),
-`--port`, `--max-runs`, `--in`, `--out`.
+`--port`, `--max-runs`, `--in`, `--out`, `--pick-files` (see "Picked files").
 
 ## Handshake
 
@@ -18,14 +18,14 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 
 | Server answers | Fields |
 |---|---|
-| `welcome` | `version` (2), `server` (server version string) |
+| `welcome` | `version` (2), `server` (server version string), `pick_files?` (`true` when the server was started with `--pick-files`, else absent) |
 
 ## Client messages (after `welcome`)
 
 | Type | Fields | Meaning |
 |---|---|---|
 | `list` | `id` | List installed plugins and their commands. |
-| `run` | `id`, `plugin`, `command`, `inputs` | Run `plugin:command` with `inputs` (an object, or omitted for a command that declares none). One run at a time per connection. |
+| `run` | `id`, `plugin`, `command`, `inputs`, `picked?` | Run `plugin:command` with `inputs` (an object, or omitted for a command that declares none) and the files in `picked` (see "Picked files"). One run at a time per connection. |
 | `answer` | `ask`, `result` | Answer an `ask` frame: `ask` is the id from that frame, `result` an object (not an object: `bad_message`). An answer for an unknown or finished ask is ignored (logged on the server, no error frame). |
 | `cancel` | `run` | Cancel the run with that id if it is active; it ends with `done` code 130. No-op when idle or for another run id (no error). |
 
@@ -33,12 +33,66 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `welcome` | `version`, `server` | Handshake accepted. |
-| `plugins` | `id`, `plugins: [{id, commands: [{name, summary, inputs, ui?}]}]` | Reply to `list`. `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. `ui` is there only for a command whose manifest declares a form section (see "Form hints" in `protocol/PROTOCOL.md`): `{title?, submit?, fields?}`, where `fields` maps an input's name to `{label?, help?, group?, widget?, min?, max?, step?, choices?}` (`min`, `max` and `step` are 64-bit integers, `choices` a list of strings). Unknown keys and widgets are left out. An installed plugin whose manifest no longer loads (for example after an update of dock) is not in the list; the server logs its id and the reason. |
+| `welcome` | `version`, `server`, `pick_files?` | Handshake accepted. |
+| `plugins` | `id`, `plugins: [{id, commands: [{name, summary, inputs, ui?}]}]` | Reply to `list`. `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. `ui` is there only for a command whose manifest declares a form section (see "Form hints" in `protocol/PROTOCOL.md`): `{title?, submit?, fields?}`, where `fields` maps an input's name to `{label?, help?, group?, widget?, min?, max?, step?, choices?, accept?}` (`min`, `max` and `step` are 64-bit integers, `choices` and `accept` lists of strings; `accept` comes only with the widget `file`). Unknown keys and widgets are left out. An installed plugin whose manifest no longer loads (for example after an update of dock) is not in the list; the server logs its id and the reason. |
 | `ui` | `run`, `method`, `params` | A plugin's output for a run. `method` is one of `output`, `log`, `bar`, `table`, `panel`, `clear`, `warn`; `params` are cleaned and normalised by the server, as the CLI does (control and bidi characters become U+FFFD): `output` `{text}`, `log` `{level, message}`, `bar` `{id, label, percent, message, done}` (label and message may be `""`, percent is `null` or 0-100), `table` `{id, title, columns, rows}`, `panel` `{id, title, items}`, `clear` `{id, kind}`, `warn` `{message}`. A message that is invalid is not sent; the plugin gets the host's usual error (-32602) or a log line. |
 | `ask` | `run`, `ask`, `method`, `params` | The plugin needs input (`prompt_user`, `form`, `pick`); `ask` is a number, unique within the connection. Reply with `answer`; the run waits for it. `prompt_user` params are `{prompt, kind?}`, where `kind` is only ever `"confirm"`: a yes or no question, which a client may show as two buttons that answer the text `y` or `n` (the server passes on any text); `form` params are `{title, fields}` where each field is `{name, label, type, default, secret?, choices?}` (all text sanitised; `default` is the displayed text for a choice). `pick` params are `{title, columns, rows}` where each row is `{key, cells, group, size, ticked, blocked}`, one cell per column (all text sanitised; `group`, `size` and `blocked` may be `null`; a row with `blocked`, the reason, cannot be chosen). Answer a pick with `{keys: [key]}`, the chosen keys, possibly none; an unknown, blocked or repeated key fails the pick for the plugin. Answer a prompt with `{text}` and a form with `{values: {name: value}}`: a string for `text`, a boolean for `confirm`, and for `choice` one of the displayed `choices` strings; the server maps it to the plugin's raw value (an answer not among the choices fails the form for the plugin). `{eof: true}` ends input. After `cancel` or a disconnect the plugin gets `{"eof": true}` instead, and an ask not yet sent by then is never sent. |
 | `done` | `run`, `code`, `error?`, `files?`, `more?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. `files` and `more` are the run's result files (below). |
 | `error` | `id?`, `code`, `message` | A request failed. `id` is the request's id when it had one. |
+
+## Picked files
+
+With `--pick-files` (off by default, takes no value) a run may read files from anywhere on the machine, for the inputs
+whose field in the `ui` section has the widget `file`. `picked` maps such an input to a list of absolute paths:
+
+```json
+{"type": "run", "id": "r1", "plugin": "dev.dock.subtitle", "command": "subtitle", "inputs": {"burn": true},
+ "picked": {"video": ["/Users/ann/Movies/film.mp4"], "subs": ["/Users/ann/Downloads/film.srt"]}}
+```
+
+The plugin gets the files' names as the values of those inputs (a string for a `string` input, a list in the given order
+for a `list` input) and an in folder that holds exactly the picked files, read-only. The `--in` folder is not mounted in
+such a run, so a name typed for another input is looked for among the picked files only. When two names are equal,
+ignoring case and Unicode form (`é` as one character or as `e` and an accent), the later one gets `-2`, `-3` and so on
+before its extension; a name longer than 255 bytes is cut. `null` and `{}` mean the same as no `picked`.
+
+The server does not enforce a field's `accept`: it is a hint for the client, which should check the extensions itself.
+
+The run is refused with `bad_inputs`, before anything starts, when:
+
+- the server runs without `--pick-files`;
+- `picked` is not an object of lists of strings, names an input that is not declared with the widget `file`, or one that
+  is also in `inputs`;
+- a `string` input does not have exactly one path, a `list` input has none, or there are more than 100 files in all;
+- a path is longer than 4096 bytes;
+- a path is not absolute or, after following links, is not an existing regular file that the server can read;
+- a path is in dock's own folder (`$DOCK_HOME`), as written or after following links;
+- a path, after following links, is one of macOS's special paths: `/.vol/` (a file by its number, which hides its
+  folder), `/.nofollow/` or `/.resolve/`;
+- a path is not valid UTF-8 or holds a control character, or the name or the real path ends in whitespace, which the
+  container runtime does not take.
+
+The message holds the input, the file's name (cut when it is very long) and the reason, never its folder. The server's
+log holds neither the names nor the paths of picked files.
+
+The files are checked again right before the container starts, which can be minutes later when an image has to be built.
+When one is gone by then, or a link, a folder or a file of dock's own folder is in its place, nothing is mounted and the
+run ends with `done` code 1 and an `error` that says that a picked file changed. When the container runtime cannot mount
+a file, the run ends with `done` code 1 as well.
+
+A network drive that does not answer holds up the connection while its files are checked: the server reads no other
+message of that connection until the drive answers, so this cannot be cancelled. Other connections go on.
+
+What the option gives away:
+
+- **Anyone who has the token** can read any file that the user of the server can read, except those in dock's own
+  folder, by running a plugin that has a `file` input. The server cannot tell a path chosen in a dialog from one that
+  another program sends. A hard link to a file in dock's folder is not recognised either.
+- **The plugin** can read the picked files, not change them, and sees nothing next to them, with one exception: a plugin
+  with `fs:write:cwd` has the out folder, as in every run, and can **read and change everything in it**. That includes a
+  picked file that lies there and, when the server has no separate `--in`, the in folder's files, since the two are then
+  one folder. dock never sends the plugin the path of a picked file's folder, but it can find each file's full path in
+  the container's mount table (`/proc/self/mountinfo`).
 
 ## Result files
 
@@ -56,7 +110,7 @@ non-zero `code`, `done` has neither key.
 | `auth` | Missing or wrong token, or the first message was not `hello`. The connection closes. |
 | `version` | `hello` asked for an unsupported version. The connection closes. |
 | `unknown_plugin` | `run` named a plugin or command that is not installed. |
-| `bad_inputs` | `run` inputs are not an object, or do not fit the command's declared inputs (missing required, wrong type, unknown key, any input for a command that declares none). Declared defaults are filled in. |
+| `bad_inputs` | `run` inputs are not an object, or do not fit the command's declared inputs (missing required, wrong type, unknown key, any input for a command that declares none), or the `picked` files are refused (see "Picked files"). Declared defaults are filled in. |
 | `busy` | `run` while this connection already has an active run. |
 | `capacity` | The server is already running `--max-runs` runs (a slot is taken when the run starts). |
 | `bad_message` | Not JSON, not an object, unknown `type`, or missing fields. The connection stays open. |

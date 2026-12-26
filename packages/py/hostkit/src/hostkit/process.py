@@ -182,7 +182,7 @@ class PluginProcess:
         cmd = launch.argv
         self._ended = False
         self._log = open(self.log_path, "a", encoding="utf-8")  # closed in stop()
-        self._log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} start {cmd}\n")
+        self._log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} start {launch.shown or cmd}\n")
         self._log.flush()
 
         # New session/process group: Ctrl-C reaches dock only, and dock

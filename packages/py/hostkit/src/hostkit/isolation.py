@@ -7,15 +7,19 @@ forwards stdin/stdout.
 
 from __future__ import annotations
 
+import csv
 import difflib
+import io
 import itertools
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
-from collections.abc import Collection, Mapping
+import unicodedata
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -27,6 +31,7 @@ LABEL = "dev.dock.owner"  # value: <hostname>:<pid> of the dock process that own
 HOME_LABEL = "dev.dock.home"
 ENV_ALLOW = ("LANG", "TZ")  # the only host variables a container sees (never PATH: the image has its own)
 REMOVE_TIMEOUT = 10
+PICKED_DIR = "/dock/in"  # the in folder of a run with picked files; in the container only
 SWEEP_TIMEOUT = 5  # all of the startup sweep, so a stuck runtime cannot hold up every dock command
 
 _names = itertools.count(1)
@@ -97,6 +102,19 @@ class Launch:
     env: dict[str, str]
     runtime: str  # the container runtime
     container: str  # the container's name, for `rm -f`
+    shown: list[str] | None = None  # argv for the plugin's log, without the picked files; None: argv itself
+
+
+@dataclass(frozen=True)
+class Picked:
+    """One file the user picked for a run, outside the in folder."""
+
+    source: str  # its real path on the host
+    name: str  # its name in PICKED_DIR
+
+
+class PickedError(ManifestError):
+    """A picked file is no longer the one that was checked. The message is for the user and names no file."""
 
 
 def image_tag(m: Manifest) -> str:
@@ -169,6 +187,28 @@ def _folder_mounts(m: Manifest, cwd, in_dir) -> list[str]:
     return [a for path, ro in mounts for a in _bind(path, ro)]
 
 
+def has_control(text: str) -> bool:
+    return any(unicodedata.category(c) == "Cc" for c in text)
+
+
+def _picked_mounts(m: Manifest, picked: Sequence[Picked]) -> list[str]:
+    """One read-only bind for each picked file, for a plugin with fs:read:in; nothing for any other.
+
+    The runtime reads the value of `--mount` as one CSV row, so a quoted field may hold any character of a file name.
+    """
+    if "fs:read:in" not in m.permissions:
+        return []
+    mounts = []
+    for p in picked:
+        if has_control(p.source) or has_control(p.name):
+            raise ManifestError(f"{m.id}: the name or path of a picked file holds a control character")
+        row = io.StringIO()
+        fields = ("type=bind", f"src={p.source}", f"dst={PICKED_DIR}/{p.name}", "readonly")
+        csv.writer(row, lineterminator="").writerow(fields)
+        mounts += ["--mount", row.getvalue()]
+    return mounts
+
+
 def _same_path(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
@@ -185,13 +225,15 @@ def run_argv(
     passthrough=(),
     work_dir=None,
     in_dir=None,
+    picked: Sequence[Picked] = (),
 ) -> list[str]:
     """The `run` command line. uid_gid is None where there is no POSIX user (Windows).
 
     `env` is set by value; `passthrough` names are given as a bare `-e NAME`, so the runtime client reads
     the value from its own environment and a secret never shows up in the process list.
     `work_dir` (a flow's work folder) is mounted read-write at the same path for any plugin.
-    `in_dir` is mounted read-only at the same path for a plugin with fs:read:in.
+    `in_dir` is mounted read-only at the same path for a plugin with fs:read:in; `picked` files take its place, in
+    PICKED_DIR.
     """
     return [
         runtime,
@@ -214,7 +256,8 @@ def run_argv(
         *(["--user", f"{uid_gid[0]}:{uid_gid[1]}"] if uid_gid else []),
         *(["--network", "none"] if "network" not in m.permissions else []),
         *_bind(_mountable(m, data_dir, "data directory")),
-        *_folder_mounts(m, cwd, in_dir),
+        *_folder_mounts(m, cwd, None if picked else in_dir),
+        *_picked_mounts(m, picked),
         *(_bind(_mountable(m, work_dir, "work folder")) if work_dir is not None else []),
         "--workdir",
         "/plugin",
@@ -374,6 +417,36 @@ def _mount_refusal(store, path) -> str | None:
     return None
 
 
+def in_dock_home(store, path) -> bool:
+    """Is the file or folder the dock home or inside it, as `path` is written or once its links are followed?"""
+    home = Path(os.path.realpath(store.home))
+    return any(_same(d, home) for p in (os.path.abspath(path), os.path.realpath(path)) for d in _chain(Path(p)))
+
+
+# macOS opens a file by its number (/.vol/<device>/<inode>), also behind the other two: its folder is hidden
+_SPECIAL_ROOTS = (".vol", ".nofollow", ".resolve")
+
+
+def is_special(real: str) -> bool:
+    """Is a real path one of macOS's special paths? `in_dock_home` cannot tell where such a file is."""
+    return real.lstrip("/").partition("/")[0].casefold() in _SPECIAL_ROOTS
+
+
+def _check_picked(store, picked: Sequence[Picked]) -> None:
+    """PickedError unless each source is still a regular file at its own real path, outside the dock home.
+
+    They were checked when the run was asked for, which may be minutes ago when an image had to be built. As for the
+    in folder, a swap between this check and the runtime's own lookup is not caught.
+    """
+    for p in picked:
+        try:
+            same = os.path.realpath(p.source) == p.source and stat.S_ISREG(os.lstat(p.source).st_mode)
+        except OSError:
+            same = False
+        if not same or is_special(p.source) or in_dock_home(store, p.source):
+            raise PickedError("a picked file changed or is gone; pick it again")
+
+
 mount_refusal = (
     _mount_refusal  # public: other modules apply the same rules to a folder they will hand to dock
 )
@@ -423,9 +496,15 @@ def in_folder(store, m: Manifest, cwd) -> Path | None:
 
 
 def prepare(
-    store, m: Manifest, cwd: str | None = None, work_dir=None, extra_env: Mapping[str, str] | None = None
+    store,
+    m: Manifest,
+    cwd: str | None = None,
+    work_dir=None,
+    extra_env: Mapping[str, str] | None = None,
+    picked: Sequence[Picked] = (),
 ) -> Launch:
-    """Decide how to spawn `m`: in a container, building its image first if needed. `extra_env`: see container_env."""
+    """Decide how to spawn `m`: in a container, building its image first if needed. `extra_env`: see container_env.
+    With `picked`, a plugin with fs:read:in gets those files and no in folder; PickedError when one changed."""
     cfg = _resolved(store)
     _require_dockerfile(m)
     cwd = cwd or os.getcwd()
@@ -434,12 +513,15 @@ def prepare(
     if "fs:write:cwd" in m.permissions:
         _check_cwd_mount(store, m, cwd)
         _mountable(m, cwd, "current directory (fs:write:cwd)")
-    in_dir = in_folder(store, m, cwd)
+    picked_mounts = _picked_mounts(m, picked)
+    in_dir = in_folder(store, m, cwd) if not picked else None
     if in_dir is not None:
         _mountable(m, in_dir, "in folder (fs:read:in)")
     if work_dir is not None:
         _mountable(m, work_dir, "work folder")
     ensure_image(cfg, store, m)
+    if picked_mounts:
+        _check_picked(store, picked)
 
     name = container_name(m)
     argv = run_argv(
@@ -453,10 +535,16 @@ def prepare(
         passthrough=passthrough_env(m, extra_env or ()),
         work_dir=work_dir,
         in_dir=in_dir,
+        picked=picked,
     )
+    shown = None
+    if picked_mounts:  # other users of the machine can read the plugin's log
+        i = argv.index(picked_mounts[1]) - 1
+        count = f"({len(picked)} picked file{'s' if len(picked) > 1 else ''})"
+        shown = [*argv[:i], count, *argv[i + len(picked_mounts) :]]
     # The runtime client keeps the host environment (it needs DOCKER_HOST and friends, and resolves the
     # value-free `-e NAME` entries from it); only the -e entries above reach the plugin.
-    return Launch(argv, dict(os.environ), runtime=cfg.runtime, container=name)
+    return Launch(argv, dict(os.environ), runtime=cfg.runtime, container=name, shown=shown)
 
 
 def remove(launch: Launch, log=None, timeout: float = REMOVE_TIMEOUT) -> None:

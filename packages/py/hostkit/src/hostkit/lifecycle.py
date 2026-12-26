@@ -10,7 +10,7 @@ from __future__ import annotations
 import itertools
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from hostkit import API_VERSION, __version__, approve, hubpins, isolation, server
 from hostkit.broker import LLM_ID, LlmBroker
@@ -39,6 +39,7 @@ class Session:
         verbose: bool = False,
         work_dir=None,
         approver: approve.Approver | None = None,
+        picked: Sequence[isolation.Picked] = (),
     ):
         self.store = store
         # who is asked whether a plugin may use a server on a paired machine (default: nobody, so a first use fails)
@@ -48,6 +49,7 @@ class Session:
         ] = {}  # server name -> its mesh forwarder; stopped when the run ends
         self.ui_factory = ui_factory  # plugin id -> who shows that plugin's messages
         self.work_dir = work_dir  # a flow's work folder: mounted read-write into every plugin
+        self.picked = tuple(picked)  # what the plugin of the run gets in place of the in folder (fs:read:in)
         self.verbose = verbose
         self.hub = Hub()  # all plugins of the session share one inbox
         self.procs: list[PluginProcess] = []  # start order
@@ -64,8 +66,16 @@ class Session:
         return self.ui_factory(plugin_id)
 
     # starting plugins ------------------------------------------------------
-    def start(self, manifest: Manifest, ui: UI, *, work_dir=SESSION_WORK_DIR) -> PluginProcess:
-        """`work_dir` overrides the session's work folder for this plugin (None: no work folder, as for dev.dock.llm)."""
+    def start(
+        self,
+        manifest: Manifest,
+        ui: UI,
+        *,
+        work_dir=SESSION_WORK_DIR,
+        picked: Sequence[isolation.Picked] = (),
+    ) -> PluginProcess:
+        """`work_dir` overrides the session's work folder for this plugin (None: no work folder, as for dev.dock.llm).
+        `picked`: only for the plugin the files were picked for, never by default."""
         # may build an image; raises before anything starts
         self._refuse_peer_job(manifest)  # here too: llm.chat starts dev.dock.llm without a _run of its own
         work_dir = self.work_dir if work_dir is SESSION_WORK_DIR else work_dir
@@ -77,9 +87,16 @@ class Session:
                 None, "llm", forward.LLM_FORWARD_PORT
             )  # who may use it was settled per caller, before the run
             extra_env = {"DOCK_LLM_URL": forward.LLM_URL}
-        launch = isolation.prepare(
-            self.store, manifest, work_dir=work_dir, **({"extra_env": extra_env} if extra_env else {})
-        )
+        try:
+            launch = isolation.prepare(
+                self.store,
+                manifest,
+                work_dir=work_dir,
+                **({"extra_env": extra_env} if extra_env else {}),
+                **({"picked": picked} if picked else {}),
+            )
+        except isolation.PickedError as e:  # the run failed, not the host: its text is for the user
+            raise PluginError(str(e)) from None
         if self.cancelled:  # cancel() came while the image was prepared: stop before a container exists
             raise Cancelled
         proc = PluginProcess(manifest, self.store.log_path(manifest.id), ui.handlers(), launch, self.hub)
@@ -527,7 +544,7 @@ class Session:
                 return {"exit_code": 1}
             if proc is None:
                 try:
-                    proc = self.start(manifest, ui)
+                    proc = self.start(manifest, ui, picked=self.picked)
                 except MeshError as e:  # dev.dock.llm itself, with a route that cannot be used, or a refused job
                     ui.warn(str(e))
                     return {"exit_code": 1}
@@ -550,7 +567,10 @@ class Session:
             }  # what prepare() mounts for fs:write:cwd
             # Checked on every invoke: if the folder is retargeted while a shell runs, the plugin gets a path that
             # is not mounted in its container and fails to read it (nothing leaks).
-            in_dir = isolation.in_folder(self.store, manifest, os.getcwd())  # None without fs:read:in
+            if self.picked and "fs:read:in" in manifest.permissions:
+                in_dir = isolation.PICKED_DIR
+            else:
+                in_dir = isolation.in_folder(self.store, manifest, os.getcwd())  # None without fs:read:in
             if in_dir is not None:
                 params["in_dir"] = str(in_dir)  # mounted read-only at this path
             if inputs is not None:
