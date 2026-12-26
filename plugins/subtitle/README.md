@@ -1,10 +1,10 @@
 # subtitle
 
-Adds one subtitle file to a video with ffmpeg. Plugin id `dev.dock.subtitle` 0.1.0. Needs the `fs:read:in` and `fs:write:cwd` permissions.
+Adds one subtitle file to a video with ffmpeg. Plugin id `dev.dock.subtitle` 0.1.1. Needs the `fs:read:in` and `fs:write:cwd` permissions.
 
     subtitle <video> <subs> [--burn] [--lang xx] [-o name]
 
-The video is `.mp4`, `.mov`, `.mkv` or `.webm`, and the subtitle file `.srt` or `.vtt`, both in the in folder. Any other extension is refused before ffmpeg runs. Subtitles are read as UTF-16 (with a BOM), UTF-8 (with or without a BOM), or else Windows-1252 (undefined bytes become U+FFFD). SRT times may use `,` or `.` and 1 to 3 digits of milliseconds (`00:00:01,5` is 500 ms); hours have up to 3 digits. A cue that starts or ends past 24 hours, or ends before it starts, is refused with the file name and line. A cue that starts after the end of the video is refused too, before ffmpeg runs.
+The video is `.mp4`, `.mov`, `.mkv` or `.webm`, and the subtitle file `.srt` or `.vtt`, both in the in folder. Any other extension is refused before ffmpeg runs. Subtitles are read as UTF-16 (with a BOM), UTF-8 (with or without a BOM), or else Windows-1252 (undefined bytes become U+FFFD). SRT times may use `,` or `.` and 1 to 3 digits of milliseconds (`00:00:01,5` is 500 ms); hours have up to 3 digits. A cue that starts or ends past 24 hours, or ends before it starts, is refused with the file name and line. A cue that starts after the end of the video is refused too, before ffmpeg runs. In the cross app both files can be picked from anywhere, when the server runs with `--pick-files`.
 
 ## Two modes
 

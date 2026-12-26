@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.convert"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "2"
 description = "Convert an audio or video file to another format with ffmpeg, optionally trimmed, scaled or compressed"
 
@@ -24,3 +24,16 @@ inputs = [
   { name = "quality", type = "string", flag = "--quality" },
   { name = "out", type = "string", flag = "--out", short = "-o" },
 ]
+
+[commands.ui]
+title = "Convert media"
+submit = "Convert"
+
+[commands.ui.fields]
+file = { label = "File", widget = "file" }
+to = { label = "Format", widget = "choice", choices = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "mp4", "mkv", "webm", "mov", "gif"] }
+start = { label = "Start", group = "Advanced", help = "ss, mm:ss or hh:mm:ss, such as 90 or 1:30" }
+end = { label = "End", group = "Advanced", help = "ss, mm:ss or hh:mm:ss, such as 90 or 1:30" }
+size = { label = "Size", group = "Advanced", help = "Height of a video or gif, 16p to 4320p, such as 720p" }
+quality = { label = "Quality", widget = "choice", choices = ["low", "medium", "high"] }
+out = { label = "File name", group = "Advanced" }
