@@ -122,6 +122,17 @@ class DockClientTest {
             )
         }
 
+    // R7. Bug caught: the client drops the request for the catalog on the way to the socket.
+    @Test
+    fun aListCanAskForTheCatalog() =
+        runTest {
+            val transport = answering(welcome)
+            val c = client(transport)
+            c.connect("h", 1, "t")
+            val id = c.list(catalog = true)
+            assertEquals(obj("""{"type":"list","id":"$id","catalog":true}"""), obj(transport.connection!!.sent.last()))
+        }
+
     // Bug caught: an answer or cancel meant for one run reaches the question of another, for example after a reconnect.
     @Test
     fun answerRunAndCancelOnlyReachTheRunTheyName() =

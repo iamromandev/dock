@@ -1,5 +1,6 @@
 package dev.dock.cross.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The form of the chosen command, drawn by the rules of its `ui` section where it has one. Its fields scroll
- * within [modifier]; what is wrong and the button stay in sight below them.
+ * within [modifier], below what is [above] them; what is wrong and the button stay in sight below them.
  */
 @Composable
 internal fun CommandForm(
@@ -40,12 +41,14 @@ internal fun CommandForm(
     ownRun: String?,
     modifier: Modifier,
     chooseFiles: ChooseFiles,
+    above: @Composable () -> Unit = {},
     onRun: (String?) -> Unit,
 ) {
     // whether a file field is a picker is up to the server
     val pick = (state.conn as? ConnState.Connected)?.pickFiles == true
     // what the fields depend on: a new summary, version or keyword must not empty them
     val shape = listOf(sel.plugin, sel.command.name, sel.command.inputs, sel.command.ui)
+    val scroll = remember(sel.plugin, sel.command.name) { ScrollState(0) } // another command starts at its top
     var form by remember(shape, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
     var localError by remember(shape) { mutableStateOf<String?>(null) }
     var open by remember(shape) { mutableStateOf(emptySet<String>()) }
@@ -57,9 +60,10 @@ internal fun CommandForm(
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            Modifier.weight(1f, fill = false).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            above()
             Text(ui?.title ?: "${sel.plugin} ${sel.command.name}", style = MaterialTheme.typography.titleMedium)
             if (fields == null) {
                 OutlinedTextField(

@@ -74,6 +74,10 @@ data class RunState(
 data class ClientState(
     val conn: ConnState = ConnState.Disconnected(null),
     val plugins: List<PluginInfo> = emptyList(),
+    /** The catalog's plugins that are not installed, from the last list. */
+    val available: List<AvailablePlugin> = emptyList(),
+    /** The ids of the installed plugins, also of those that do not load, so are not in [plugins]. */
+    val installed: Set<String> = emptySet(),
     /** How many plugin lists have arrived, so that one equal to the last is still seen. */
     val lists: Int = 0,
     val run: RunState? = null,
@@ -91,13 +95,24 @@ fun reduce(
 ): ClientState =
     when (frame) {
         is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server, frame.pickFiles))
-        is ServerFrame.Plugins -> state.copy(plugins = frame.plugins, lists = state.lists + 1)
+        is ServerFrame.Plugins -> onList(state, frame)
         is ServerFrame.Ui -> onRun(state, frame.run) { run -> run.withUi(frame.method, frame.params) }
         is ServerFrame.Ask -> onRun(state, frame.run) { it.copy(ask = AskState(frame.ask, frame.method, frame.params)) }
         is ServerFrame.Done -> onRun(state, frame.run) { it.copy(ask = null, done = frame.info()) }
         is ServerFrame.Error -> onError(state, frame)
         is ServerFrame.Unknown -> state
     }
+
+private fun onList(
+    state: ClientState,
+    frame: ServerFrame.Plugins,
+): ClientState =
+    state.copy(
+        plugins = frame.plugins,
+        available = frame.available,
+        installed = frame.installed ?: frame.plugins.map { it.id }.toSet(),
+        lists = state.lists + 1,
+    )
 
 private fun ServerFrame.Done.info() = DoneInfo(code, error, files, more)
 

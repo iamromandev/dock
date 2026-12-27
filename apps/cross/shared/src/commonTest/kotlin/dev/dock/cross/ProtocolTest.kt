@@ -1,5 +1,6 @@
 package dev.dock.cross
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -204,5 +205,83 @@ class ProtocolTest {
         for (wrong in listOf("\"srt\"", "{}", "null", "[]", "[1]", """["srt",null]""", """[".srt"]""", """[""]""")) {
             assertEquals(FieldUi(widget = "file"), field(wrong), wrong)
         }
+    }
+}
+
+private fun plugins(text: String): ServerFrame.Plugins = assertIs<ServerFrame.Plugins>(Protocol.decode(text))
+
+class CatalogProtocolTest {
+    // AC6, AC7, R7. Bug caught: a field of the catalog is not read or is read under another name.
+    @Test
+    fun theCatalogAndTheUpdateOfAnInstalledPluginAreRead() {
+        val frame =
+            plugins(
+                """{"type":"plugins","id":"L","plugins":[{"id":"a","version":"1.0.0","commands":[],"needs":["n"],
+                "program":{"command":"serve","port":2000,"approved":true},
+                "update":{"version":"1.1.0","adds":["perm:llm"],"program":{"command":"serve -x","port":2001},"several":true,"needs":["m"]}}],"installed":["a","z"],
+                "available":[{"id":"b","version":"0.1.0","description":"d","grants":["env:X"],"needs":["a"],
+                "program":{"command":"run","port":3000},"several":true,
+                "commands":[{"name":"c","summary":"s","keywords":["k"],"title":"T"}]}]}""",
+            )
+        assertEquals(
+            PluginInfo(
+                "a",
+                emptyList(),
+                "1.0.0",
+                needs = listOf("n"),
+                program = ProgramInfo("serve", 2000, true),
+                update = UpdateInfo("1.1.0", listOf("perm:llm"), ProgramInfo("serve -x", 2001), true, listOf("m")),
+            ),
+            frame.plugins.single(),
+        )
+        val command = CommandInfo("c", "s", null, CommandUi(title = "T"), listOf("k"))
+        assertEquals(
+            listOf(AvailablePlugin("b", "0.1.0", "d", listOf("env:X"), listOf("a"), ProgramInfo("run", 3000), true, listOf(command))),
+            frame.available,
+        )
+        assertEquals(setOf("a", "z"), frame.installed)
+        assertEquals(emptyList(), plugins("""{"type":"plugins","plugins":[]}""").available)
+    }
+
+    // R11, NFR5. Bug caught: the user is shown less than is asked for, or one wrong entry costs the whole list.
+    @Test
+    fun aMalformedGrantAddsOrProgramDropsItsEntryWholeAndKeepsTheRest() {
+        val good = """"id":"g","version":"1","grants":[],"commands":[]"""
+        val wrongGrants = listOf("\"perm:network\"", "[\"a\",1]", "null").map { """{"id":"x","version":"1","grants":$it,"commands":[]}""" }
+        val wrongPrograms =
+            listOf("[]", """{"command":1,"port":2}""", """{"command":"c","port":"2"}""", """{"command":"c"}""")
+                .map { """{"id":"x","version":"1","grants":[],"program":$it,"commands":[]}""" }
+        val others = listOf("""{"version":"1","grants":[],"commands":[]}""", "3")
+        val entries = wrongGrants + wrongPrograms + others + "{$good}"
+        val available = plugins("""{"type":"plugins","plugins":[],"available":[${entries.joinToString()}]}""").available
+        assertEquals(listOf("g"), available.map { it.id })
+
+        for (update in listOf(
+            """{"version":"2"}""",
+            """{"version":"2","adds":[1]}""",
+            """{"adds":[]}""",
+            """{"version":"2","adds":[],"program":{"port":1}}""",
+            "\"2\"",
+        )) {
+            val frame = plugins("""{"type":"plugins","plugins":[{"id":"p","commands":[],"needs":"n","update":$update}]}""")
+            assertEquals(PluginInfo("p", emptyList()), frame.plugins.single(), update)
+        }
+
+        // wrong `needs` of an update or a wrong `installed` costs only itself
+        val frame =
+            plugins(
+                """{"type":"plugins","installed":[1],
+                "plugins":[{"id":"p","commands":[],"update":{"version":"2","adds":[],"needs":[1]}}]}""",
+            )
+        assertEquals(UpdateInfo("2", emptyList(), null, false), frame.plugins.single().update)
+        assertEquals(null, frame.installed)
+    }
+
+    // R7, NFR7. Bug caught: a plain list asks for the catalog, or the request for it is not understood by the server.
+    @Test
+    fun aListAsksForTheCatalogOnlyWhenToldTo() {
+        fun obj(text: String) = Json.parseToJsonElement(text)
+        assertEquals(obj("""{"type":"list","id":"L1","catalog":true}"""), obj(ClientFrame.list("L1", catalog = true)))
+        assertEquals(obj("""{"type":"list","id":"L1"}"""), obj(ClientFrame.list("L1", catalog = false)))
     }
 }

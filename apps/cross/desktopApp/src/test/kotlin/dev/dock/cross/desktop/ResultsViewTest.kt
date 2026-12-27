@@ -57,7 +57,7 @@ private class FakeActions(
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-private class FakeClipboard : Clipboard {
+internal class FakeClipboard : Clipboard {
     var text: String? = null
 
     @Suppress("OVERRIDE_DEPRECATION")

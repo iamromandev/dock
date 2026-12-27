@@ -1,7 +1,9 @@
 package dev.dock.cross.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalClipboard
 import dev.dock.cross.DockClient
 import dev.dock.cross.MacSession
 import kotlinx.coroutines.CoroutineScope
@@ -14,12 +16,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** The plugins screen on a [FakeServer] that offers the plugin `p` with [commands]. */
-fun formScreen(
+internal fun formScreen(
     vararg commands: String,
     width: Int = 900,
     height: Int = 700,
     pickFiles: Boolean = false,
     chooseFiles: ChooseFiles = { _, _, _ -> error("no dialog in a test") },
+    // never the clipboard of the machine
+    clipboard: FakeClipboard = FakeClipboard(),
     test: SceneUi.(FakeServer, DockClient) -> Unit,
 ) {
     val server = FakeServer(pickFiles)
@@ -31,7 +35,9 @@ fun formScreen(
         val mac = MacSession(client, scope, { 0L }) { null }
         SceneUi(width, height) {
             val state by client.state.collectAsState()
-            PluginsScreen(client, state, mac, scope, chooseFiles = chooseFiles)
+            CompositionLocalProvider(LocalClipboard provides clipboard) {
+                PluginsScreen(client, state, mac, scope, chooseFiles = chooseFiles)
+            }
         }.use { it.test(server, client) }
     } finally {
         scope.cancel()

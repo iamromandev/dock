@@ -63,6 +63,39 @@ class PluginRowsTest {
         assertTrue(took < 100.milliseconds, "$took")
     }
 
+    // AC8, R9. Bug caught: a plugin that is not installed reads as installed, has no title, is unsorted or is not found
+    // by the search.
+    @Test
+    fun notInstalledPluginsAreRowsSortedAndSearchedLikeTheOthers() {
+        fun offered(
+            id: String,
+            vararg commands: CommandInfo,
+        ) = AvailablePlugin(id, "1.0.0", "", emptyList(), emptyList(), null, false, commands.toList())
+        val cut = command("cut", title = "Background", keywords = listOf("MP4"))
+        val rows = availableRows(listOf(offered("z", command("zip")), offered("b", cut)))
+        assertEquals(listOf("Background", "zip"), rows.map { it.name })
+        assertEquals(RowState.NotInstalled, rows[0].state)
+        assertEquals(listOf("Background"), rows.matching("mp4").map { it.name })
+    }
+
+    // AC8, R10. Bug caught: an update is not marked, or a broken plugin that has one gets no row to open.
+    @Test
+    fun anInstalledRowWithAnUpdateSaysSoAlsoWhenThePluginNoLongerLoads() {
+        val update = UpdateInfo("2.0.0", emptyList(), null, false)
+        val rows =
+            installedRows(
+                listOf(
+                    PluginInfo("p", listOf(command("c")), "1.0.0", update = update),
+                    PluginInfo("q.broken", emptyList(), "1.0.0", update = update),
+                    PluginInfo("r.empty", emptyList(), "1.0.0"),
+                ),
+            )
+        assertEquals(listOf("c", "q.broken"), rows.map { it.name })
+        assertEquals(listOf(RowState.UpdateAvailable, RowState.UpdateAvailable), rows.map { it.state })
+        assertEquals(listOf("2.0.0", "2.0.0"), rows.map { it.update })
+        assertEquals(null, rows[1].command)
+    }
+
     // AC4, R5. Bug caught: a new summary or keyword resets the form, a changed input or section keeps it, or a missing
     // command is kept.
     @Test

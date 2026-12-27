@@ -10,6 +10,7 @@ import re
 import threading
 import traceback
 
+from hostkit import manage
 from hostkit.inputs import UsageError, check_values
 from hostkit.lifecycle import Session
 from hostkit.manifest import ManifestError
@@ -188,7 +189,14 @@ class Connection:
         def left_out(pid: str, e: ManifestError) -> None:
             log.warning("plugin %s is left out of the list: %s", pid, e)
 
-        self.send(protocol.plugins(msg.get("id"), listing.installed(self.store, left_out)))
+        shelf = None
+        if msg.get("catalog") is True:  # only the JSON true: the catalog is read on request
+            shelf = manage.shelf(self.store, lambda text: log.warning("%s", text))
+        items = listing.installed(self.store, left_out, shelf.updates if shelf else None)
+        offered = listing.available(shelf.missing) if shelf else None
+        # also those that do not load and so may be missing from `items`
+        ids = list(self.store.index()) if shelf else None
+        self.send(protocol.plugins(msg.get("id"), items, offered, ids))
 
     def _run(self, msg: dict) -> None:
         req = msg.get("id")

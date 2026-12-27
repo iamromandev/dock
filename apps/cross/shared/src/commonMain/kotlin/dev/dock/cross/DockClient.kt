@@ -65,10 +65,13 @@ class DockClient(
         if (mutable.value.conn !is ConnState.Connected) conn.close()
     }
 
-    /** Asks for the plugin list; returns the request id the `plugins` reply carries. */
-    suspend fun list(): String =
+    /**
+     * Asks for the plugin list, with [catalog] also for what the catalog offers; returns the request id the `plugins`
+     * reply carries.
+     */
+    suspend fun list(catalog: Boolean = false): String =
         sendLock.withLock {
-            newId().also { sendLocked(ClientFrame.list(it)) }
+            newId().also { sendLocked(ClientFrame.list(it, catalog)) }
         }
 
     /**

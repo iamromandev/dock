@@ -23,6 +23,23 @@ class ClientStateTest {
         assertEquals(listOf(info), reduce(ClientState(), ServerFrame.Plugins("L1", listOf(info))).plugins)
     }
 
+    // R7. Bug caught: the catalog is not stored, or a list without it keeps plugins that are no longer offered.
+    @Test
+    fun theCatalogOfTheLastListIsKept() {
+        val offered = AvailablePlugin("b", "1", "", emptyList(), emptyList(), null, false, emptyList())
+        val listed = reduce(ClientState(), ServerFrame.Plugins("L1", emptyList(), listOf(offered)))
+        assertEquals(listOf(offered), listed.available)
+        assertEquals(emptyList(), reduce(listed, ServerFrame.Plugins("L2", emptyList())).available)
+    }
+
+    // AC8. Bug caught: a plugin that is installed but left out of `plugins` counts as not installed.
+    @Test
+    fun theInstalledIdsAreThoseSentElseThoseOfThePlugins() {
+        val plugins = listOf(PluginInfo("a", emptyList()))
+        assertEquals(setOf("a", "b"), reduce(ClientState(), ServerFrame.Plugins("L1", plugins, installed = setOf("a", "b"))).installed)
+        assertEquals(setOf("a"), reduce(ClientState(), ServerFrame.Plugins("L1", plugins)).installed)
+    }
+
     // AC9. Bug caught: an error is dropped, or attached to the wrong request.
     @Test
     fun everyErrorCodeIsAttachedToItsRequest() {

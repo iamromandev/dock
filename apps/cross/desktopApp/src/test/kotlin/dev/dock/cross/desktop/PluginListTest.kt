@@ -116,6 +116,40 @@ class PluginListTest {
             assertEquals(1, server.runMessages.size)
         }
 
+    // AC8, R9, R10, NFR6. Bug caught: plugins that are not installed are mixed with the others or miss their heading,
+    // the search leaves one section out, or a row does not say its state or its update.
+    @Test
+    fun notInstalledPluginsAreASecondSectionThatTheSearchCoversToo() {
+        val update = ""","update":{"version":"1.1.0","adds":[]}"""
+        catalogScreen(listOf(installed("zip", more = update)), listOf(offered("bg"), offered("apt"))) {
+            val zip = "zip, dev.dock.zip, version 1.0.0, update available"
+            val apt = "apt, dev.dock.apt, version 0.1.0, not installed"
+            val bg = "bg, dev.dock.bg, version 0.1.0, not installed"
+            assertEquals(listOf(zip, apt, bg), pluginRows)
+            assertTrue("1.0.0, update to 1.1.0" in texts, "$texts")
+            val heading = node("Not installed").boundsInRoot.top
+            assertTrue(described(zip).boundsInRoot.top < heading && heading < described(apt).boundsInRoot.top)
+            type(search, "key-bg")
+            assertEquals(listOf(bg), pluginRows)
+            assertTrue("Not installed" in texts && texts.none { it.startsWith("Nothing matches") }, "$texts")
+            type(search, "zip")
+            assertEquals(listOf(zip), pluginRows)
+            assertTrue("Not installed" !in texts, "$texts")
+        }
+    }
+
+    // R3, R4. Bug caught: with two sections the list no longer stays at its top, or a search leaves matches above it.
+    @Test
+    fun theListKeepsItsTopWithBothSections() =
+        catalogScreen(emptyList(), (10..49).map { offered("p$it") }) { server ->
+            server.catalog(listOf(installed("dm")), (10..49).map { offered("p$it") })
+            frames()
+            assertEquals("dm, dev.dock.dm, version 1.0.0, installed", topRow)
+            scrollDown()
+            type(search, "p")
+            assertEquals("p10, dev.dock.p10, version 0.1.0, not installed", topRow)
+        }
+
     // AC2, R3. Bug caught: the box does not filter, no match shows an empty list without a word, or clearing it keeps
     // the filter.
     @Test
@@ -139,6 +173,7 @@ class PluginListTest {
             val before = server.listRequests
             click("Refresh")
             assertEquals(before + 1, server.listRequests)
+            assertTrue(server.sent.last().endsWith(""""catalog":true}"""), server.sent.last())
             server.list(DM, IMAGE)
             frames()
             assertEquals(listOf(IMAGE_ROW, DM_ROW), pluginRows)

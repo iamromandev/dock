@@ -432,6 +432,13 @@ class Manifest:
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
         """any_api: skip the protocol check, to read an old install (to compare permissions, or to remove it)."""
+        try:
+            return cls._load(root, any_api)
+        except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as e:  # not UTF-8, wrong type, too deep
+            raise ManifestError(f"{Path(root).resolve() / 'plugin.toml'} is not a valid manifest: {e}") from e
+
+    @classmethod
+    def _load(cls, root: Path, any_api: bool) -> Manifest:
         root = Path(root).resolve()
         path = root / "plugin.toml"
         if not path.is_file():

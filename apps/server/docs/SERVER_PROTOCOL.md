@@ -24,7 +24,7 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `list` | `id` | List installed plugins and their commands. |
+| `list` | `id`, `catalog?` | List installed plugins and their commands. With `catalog: true` (only the JSON `true` counts) also what the catalog offers, see "The catalog". |
 | `run` | `id`, `plugin`, `command`, `inputs`, `picked?` | Run `plugin:command` with `inputs` (an object, or omitted for a command that declares none) and the files in `picked` (see "Picked files"). One run at a time per connection. |
 | `answer` | `ask`, `result` | Answer an `ask` frame: `ask` is the id from that frame, `result` an object (not an object: `bad_message`). An answer for an unknown or finished ask is ignored (logged on the server, no error frame). |
 | `cancel` | `run` | Cancel the run with that id if it is active; it ends with `done` code 130. No-op when idle or for another run id (no error). |
@@ -34,11 +34,41 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 | Type | Fields | Meaning |
 |---|---|---|
 | `welcome` | `version`, `server`, `pick_files?` | Handshake accepted. |
-| `plugins` | `id`, `plugins: [{id, version, description, commands: [{name, summary, inputs, keywords, ui?}]}]` | Reply to `list`; the installed plugins are read anew for each one. `version` and `description` are those of the plugin's manifest, `keywords` the command's extra search words (an empty list when it has none). `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. `ui` is there only for a command whose manifest declares a form section (see "Form hints" in `protocol/PROTOCOL.md`): `{title?, submit?, fields?}`, where `fields` maps an input's name to `{label?, help?, group?, widget?, min?, max?, step?, choices?, accept?}` (`min`, `max` and `step` are 64-bit integers, `choices` and `accept` lists of strings; `accept` comes only with the widget `file`). Unknown keys and widgets are left out. An installed plugin whose manifest no longer loads (for example after an update of dock) is not in the list; the server logs its id and the reason. |
+| `plugins` | `id`, `plugins: [{id, version, description, needs?, program?, update?, commands: [{name, summary, inputs, keywords, ui?}]}]`, `available?`, `installed?` | Reply to `list`; `needs`, `program`, `update`, `available` and `installed` are explained in "The catalog". The installed plugins are read anew for each one. `version` and `description` are those of the plugin's manifest, `keywords` the command's extra search words (an empty list when it has none). `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. `ui` is there only for a command whose manifest declares a form section (see "Form hints" in `protocol/PROTOCOL.md`): `{title?, submit?, fields?}`, where `fields` maps an input's name to `{label?, help?, group?, widget?, min?, max?, step?, choices?, accept?}` (`min`, `max` and `step` are 64-bit integers, `choices` and `accept` lists of strings; `accept` comes only with the widget `file`). Unknown keys and widgets are left out. An installed plugin whose manifest no longer loads (for example after an update of dock) is not in the list; the server logs its id and the reason. |
 | `ui` | `run`, `method`, `params` | A plugin's output for a run. `method` is one of `output`, `log`, `bar`, `table`, `panel`, `clear`, `warn`; `params` are cleaned and normalised by the server, as the CLI does (control and bidi characters become U+FFFD): `output` `{text}`, `log` `{level, message}`, `bar` `{id, label, percent, message, done}` (label and message may be `""`, percent is `null` or 0-100), `table` `{id, title, columns, rows}`, `panel` `{id, title, items}`, `clear` `{id, kind}`, `warn` `{message}`. A message that is invalid is not sent; the plugin gets the host's usual error (-32602) or a log line. |
 | `ask` | `run`, `ask`, `method`, `params` | The plugin needs input (`prompt_user`, `form`, `pick`); `ask` is a number, unique within the connection. Reply with `answer`; the run waits for it. `prompt_user` params are `{prompt, kind?}`, where `kind` is only ever `"confirm"`: a yes or no question, which a client may show as two buttons that answer the text `y` or `n` (the server passes on any text); `form` params are `{title, fields}` where each field is `{name, label, type, default, secret?, choices?}` (all text sanitised; `default` is the displayed text for a choice). `pick` params are `{title, columns, rows}` where each row is `{key, cells, group, size, ticked, blocked}`, one cell per column (all text sanitised; `group`, `size` and `blocked` may be `null`; a row with `blocked`, the reason, cannot be chosen). Answer a pick with `{keys: [key]}`, the chosen keys, possibly none; an unknown, blocked or repeated key fails the pick for the plugin. Answer a prompt with `{text}` and a form with `{values: {name: value}}`: a string for `text`, a boolean for `confirm`, and for `choice` one of the displayed `choices` strings; the server maps it to the plugin's raw value (an answer not among the choices fails the form for the plugin). `{eof: true}` ends input. After `cancel` or a disconnect the plugin gets `{"eof": true}` instead, and an ask not yet sent by then is never sent. |
 | `done` | `run`, `code`, `error?`, `files?`, `more?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. `files` and `more` are the run's result files (below). |
 | `error` | `id?`, `code`, `message` | A request failed. `id` is the request's id when it had one. |
+
+## The catalog
+
+The catalog holds the plugins that `dock plugin install <id>` can install: those in the folders of `[catalog] paths` in
+dock's `config.toml`, then the `plugins/` folder of the checkout dock runs from. Listing it starts and installs nothing,
+and no folder of it is sent. All its text is cleaned as the UI messages are.
+
+Every installed plugin in `plugins` has, with or without `catalog`:
+
+- `needs`: the ids of the other plugins that a run of it starts; absent when there are none.
+- `program`: `{command, port, approved}`, the plugin's own program, which dock starts on the server's machine, outside
+  the container; `approved` says whether the user allowed this command and port. Absent when it has none.
+
+With `catalog: true` in `list`, a plugin also has `update` when the catalog holds a newer version, compared as
+`dock plugin update` does: `{version, adds, program?, several?, needs?}`. `adds` lists the grants that the installed
+version does not have. `program` (`{command, port}`) is there only while the new version's program still needs a yes.
+`needs` is that of the new version; absent when there are none. An installed plugin that no longer loads is then listed
+too when it has an `update`, with `commands: []`.
+
+The message then also has `installed`: the ids of all installed plugins, also of those that do not load and are not
+in `plugins`.
+
+The message then also has `available`, the catalog's plugins that are not installed, each in its highest version:
+
+`[{id, version, description, grants, needs, program?, several?, commands: [{name, summary, keywords, title?}]}]`
+
+A grant is `perm:<permission>` or `env:<NAME>`; the own program is only in `program`. `several` is `true` when more than
+one catalog folder holds the id: such a plugin cannot be installed by its id. A catalog folder that cannot be read, and
+a plugin in it that does not load, has a version that is not dotted numbers or has an own program whose command is not
+printable, is left out and logged. A wrong `[catalog]` table is logged and gives an empty catalog.
 
 ## Picked files
 
