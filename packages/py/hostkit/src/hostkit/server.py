@@ -61,7 +61,14 @@ def healthy(port: int, path: str, timeout: float = 2.0) -> bool:
 
 # process identity -----------------------------------------------------------------------------------------------
 def _alive(entry) -> bool:
-    """Whether the record is still the process dock started: the pid answers, leads its group, and started when it did."""
+    """Whether the record may still be the process dock started. One that cannot be checked right now counts as alive: a
+    record that is dropped is never found again, and its server could not be stopped any more."""
+    return _is_ours(entry) is not False
+
+
+def _is_ours(entry) -> bool | None:
+    """Whether the record is still the process dock started: the pid answers, leads its group, and started when it did.
+    None when the process is there but its start time cannot be read (`ps` failed or was too slow)."""
     if not isinstance(entry, dict):
         return False
     pid, pgid, lstart = entry.get("pid"), entry.get("pgid"), entry.get("lstart")
@@ -75,7 +82,8 @@ def _alive(entry) -> bool:
             return False
     except OSError:  # gone, or (PermissionError) not ours
         return False
-    return _fingerprint(pid) == lstart
+    now = _fingerprint(pid)
+    return None if now is None else now == lstart
 
 
 def _reap(pid) -> bool:
@@ -243,8 +251,9 @@ def _claim(
     store: Store, plugin_ids, expected: Mapping[str, tuple[int, str]] | None
 ) -> list[tuple[str, int, int]]:
     """Under the registry lock: drop the live records of these ids (only those matching `expected` (pid, lstart),
-    when given) and return (id, pid, pgid) of each. The signals are sent after the lock is released."""
-    claimed = []
+    when given) and return (id, pid, pgid) of each. The signals are sent after the lock is released. A record that
+    cannot be checked stays, with a notice: its pid may be another process by now."""
+    claimed, unsure = [], []
     with _registry(store) as live:
         for plugin_id in plugin_ids:
             entry = live.get(plugin_id)
@@ -252,13 +261,19 @@ def _claim(
                 expected is not None and expected.get(plugin_id) != (entry["pid"], entry["lstart"])
             ):
                 continue
+            if _is_ours(entry) is None:
+                unsure.append((plugin_id, entry["pid"]))
+                continue
             del live[plugin_id]
             claimed.append((plugin_id, entry["pid"], entry["pgid"]))
+    for plugin_id, pid in unsure:
+        store.notice(f"dock: did not stop the {plugin_id} server: process {pid} could not be checked; try again")
     return claimed
 
 
 def stop(store: Store, plugin_id: str, grace: float = 5.0) -> bool:
-    """Stop the server dock started for this plugin; False when dock started none (or it is gone already)."""
+    """Stop the server dock started for this plugin; False when dock started none, it is gone already, or it could not
+    be checked (then a notice says so and the record stays)."""
     return bool(stop_many(store, [plugin_id], grace))
 
 
