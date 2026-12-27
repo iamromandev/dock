@@ -368,6 +368,23 @@ class Group(ServerCase):
         self.assertIsNone(other.poll())
 
 
+    def test_a_server_that_cannot_be_checked_keeps_its_record_and_is_not_signalled(self):
+        # bug: one slow or failed `ps` makes dock forget a running server, which it can then never stop
+        procs = self.spy_popen()
+        self.ensure(self.plugin())
+        with (
+            mock.patch.object(server, "_fingerprint", return_value=None),
+            mock.patch.object(server.os, "killpg") as killpg,
+        ):
+            self.assertEqual([e["id"] for e in server.running(self.store)], [PID])
+            self.assertFalse(server.stop(self.store, PID))  # it may be another process by now
+            killpg.assert_not_called()
+        self.assertEqual(len(self.notices), 1)
+        self.assertIn(PID, self.notices[0])
+        self.assertTrue(server.stop(self.store, PID))
+        self.assertTrue(dead(procs[-1].pid))
+
+
 class Concurrency(ServerCase):
     def test_two_ensures_start_one_server(self):
         # bug: two docks both start the server, the second dies on the port

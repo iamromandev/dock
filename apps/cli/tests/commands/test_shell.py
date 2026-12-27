@@ -667,6 +667,11 @@ class SlashCommands(unittest.TestCase):
         self.assertEqual([r[4] for r in rows], ["ok", "ok"])
         self.assertEqual(rows[0][2], str(self._pid_of("dev.t.mine")))
         self.shell.started_servers.add(("dev.t.mine", 1, "lstart"))
+        with mock.patch.object(server, "_fingerprint", return_value=None):  # `ps` failed: it runs, so say no "no server"
+            _, out, err = self.run_line("/servers stop dev.t.mine")
+        self.assertEqual(out, "")
+        self.assertIn("could not be checked", err)
+        self.assertNotIn("no server started", err)
         self.assertEqual(self.run_line("/servers stop dev.t.mine")[1:], ("stopped dev.t.mine\n", ""))
         self.assertEqual(self.shell.started_servers, set())
         self.assertEqual([e["id"] for e in server.running(self.store)], ["dev.t.theirs"])

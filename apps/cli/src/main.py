@@ -402,7 +402,8 @@ def cmd_server(store: Store, args: list[str]) -> int:
         if server.stop(store, args[1]):
             print(f"stopped {args[1]}")
             return 0
-        print(f"no server started by dock for {uimsg.sanitize(args[1])}", file=sys.stderr)
+        if all(e["id"] != args[1] for e in server.running(store)):  # else a notice has said why it still runs
+            print(f"no server started by dock for {uimsg.sanitize(args[1])}", file=sys.stderr)
         return 1
     print("usage: dock server list | dock server stop <id>", file=sys.stderr)
     return 2
