@@ -32,6 +32,17 @@ The form of the chosen command keeps what you typed and chose, and a run goes on
 form section stay the same. When they changed, the form starts anew and says so; when the command is gone, the form
 closes and names it.
 
+Below them, under "Not installed", are the plugins of the catalog that dock does not have yet (see "The catalog" in
+`apps/server/docs/SERVER_PROTOCOL.md`), sorted and searched the same way. Opening one shows its description and version,
+what it asks for and what other plugins it needs, and starts nothing. An installed plugin with a newer version in the
+catalog shows it in its row ("0.2.3, update to 0.2.4") and above its form, with what the new version adds. One that no
+longer loads is listed only when there is an update for it.
+
+The app installs, updates and removes nothing. It shows the command for a terminal with a "Copy" button:
+`dock plugin install <id>` to install or update, and in the group "Manage" above a form `dock plugin remove <id>`. Press
+"Refresh" after running one. A plugin that is in several catalog folders has to be installed by its folder, so no install
+command is shown for it.
+
 ## Forms
 
 A command's form has one field per declared input, or one box for a JSON object when the command declares none. A plugin

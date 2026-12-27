@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,16 +39,21 @@ import dev.dock.cross.matching
 internal const val SEARCH_TAG = "search"
 internal const val ROW_TAG = "row"
 
-/** The search box, the Refresh button and below them the rows that the search keeps. */
+/**
+ * The search box, the Refresh button and below them the rows that the search keeps: those of the installed plugins,
+ * then under their own heading those of the plugins that are not.
+ */
 @Composable
 internal fun PluginList(
     rows: List<PluginRow>,
+    missing: List<PluginRow>,
     onRefresh: () -> Unit,
     onOpen: (PluginRow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     val shown = remember(rows, query) { keyed("installed", rows.matching(query)) }
+    val others = remember(missing, query) { keyed("available", missing.matching(query)) }
     val list = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
 
@@ -55,7 +62,7 @@ internal fun PluginList(
         list.requestScrollToItem(0)
     }
     // the list holds on to its first row by key, which at the very top would put a new row above the view
-    DisposableEffect(shown) {
+    DisposableEffect(shown, others) {
         Snapshot.withoutReadObservation { if (!list.canScrollBackward) list.requestScrollToItem(0) }
         onDispose {}
     }
@@ -78,13 +85,30 @@ internal fun PluginList(
             ) { Text("Clear") }
             TextButton(onClick = onRefresh) { Text("Refresh") }
         }
-        if (shown.isEmpty() && query.isNotBlank()) Text("Nothing matches \"${query.trim()}\".")
+        if (shown.isEmpty() && others.isEmpty() && query.isNotBlank()) Text("Nothing matches \"${query.trim()}\".")
         LazyColumn(Modifier.weight(1f), state = list) {
-            items(shown, key = { it.first }) { (_, row) ->
-                PluginListRow(row) { onOpen(row) }
-                HorizontalDivider()
+            section(shown, onOpen)
+            if (others.isNotEmpty()) {
+                item(key = "not installed") {
+                    Text(
+                        "Not installed",
+                        Modifier.padding(top = 12.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                section(others, onOpen)
             }
         }
+    }
+}
+
+private fun LazyListScope.section(
+    rows: List<Pair<String, PluginRow>>,
+    onOpen: (PluginRow) -> Unit,
+) {
+    items(rows, key = { it.first }) { (_, row) ->
+        PluginListRow(row) { onOpen(row) }
+        HorizontalDivider()
     }
 }
 
@@ -125,7 +149,10 @@ private fun PluginListRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.key.plugin, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
-            row.version?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            row.version?.let {
+                val version = row.update?.let { newer -> "$it, update to $newer" } ?: it
+                Text(version, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

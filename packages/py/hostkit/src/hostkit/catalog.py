@@ -286,11 +286,20 @@ def check_updates(store, ids: list[str], warn: Callable[[str], None] | None = No
             f"no catalog folders configured ([catalog] paths in {store.home / 'config.toml'})"
         )
     warn = warn or _warner(store)
+    return compare(store, ids, load(store, warn), warn)
+
+
+def compare(
+    store, ids: list[str], available: list[Available], warn: Callable[[str], None] | None = None
+) -> list[Check]:
+    """check_updates on a catalog that is already read, also without [catalog] paths. A tie of the highest newer
+    version is an "error" that still names it in `new`."""
+    warn = warn or _warner(store)
     index = store.index()
     named = bool(ids)
     wanted = sorted(set(ids)) if named else sorted(index)
     by_id: dict[str, list[tuple[tuple[int, ...], Available]]] = {}
-    for a in load(store, warn):
+    for a in available:
         parsed = parse_version(a.manifest.version)
         if parsed is None:
             warn(f"catalog plugin {a.folder} skipped: version '{a.manifest.version}' is not dotted numbers")
@@ -324,6 +333,7 @@ def check_updates(store, ids: list[str], warn: Callable[[str], None] | None = No
                     pid,
                     "error",
                     old,
+                    top[0].manifest.version,
                     message=(
                         f"{pid} {top[0].manifest.version} is in several catalog folders; "
                         f"update by installing one by path: {each}"

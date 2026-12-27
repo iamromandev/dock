@@ -39,8 +39,15 @@ def welcome(pick_files: bool = False) -> dict:
     return msg
 
 
-def plugins(id, items: list[dict]) -> dict:
-    return {"type": "plugins", "id": id, "plugins": items}
+def plugins(
+    id, items: list[dict], available: list[dict] | None = None, installed: list[str] | None = None
+) -> dict:
+    msg = {"type": "plugins", "id": id, "plugins": items}
+    if available is not None:
+        msg["available"] = available
+    if installed is not None:
+        msg["installed"] = installed
+    return msg
 
 
 def ui(run: str, method: str, params: dict) -> dict:

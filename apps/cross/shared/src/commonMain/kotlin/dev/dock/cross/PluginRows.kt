@@ -9,6 +9,8 @@ enum class RowState(
     val words: String,
 ) {
     Installed("installed"),
+    UpdateAvailable("update available"),
+    NotInstalled("not installed"),
 }
 
 /** One command in the list. [name] is the title of its form where it has one, else the command's name. */
@@ -18,21 +20,48 @@ data class PluginRow(
     val summary: String,
     val version: String?,
     val state: RowState,
-    val command: CommandInfo,
+    /** Null for an installed plugin that no longer loads, which has an update only. */
+    val command: CommandInfo?,
+    /** The newer version that the catalog has. */
+    val update: String? = null,
 ) {
     /** What the search looks through, lower cased once. */
     internal val searched: List<String> =
-        (listOf(name, command.name, summary, key.plugin) + command.keywords).map { it.lowercase() }
+        (listOfNotNull(name, command?.name, summary, key.plugin) + command?.keywords.orEmpty()).map { it.lowercase() }
 }
 
-/** One row per command, sorted by name ignoring case, then by plugin id. */
+/**
+ * One row per command, sorted by name ignoring case, then by plugin id. A plugin that no longer loads has no commands:
+ * when it has an update it gets one row under its id.
+ */
 fun installedRows(plugins: List<PluginInfo>): List<PluginRow> =
     plugins
         .flatMap { plugin ->
-            plugin.commands.map {
-                PluginRow(RowKey(plugin.id, it.name), it.ui?.title ?: it.name, it.summary, plugin.version, RowState.Installed, it)
+            val update = plugin.update?.version
+            val state = if (update == null) RowState.Installed else RowState.UpdateAvailable
+            if (plugin.commands.isEmpty() && update != null) {
+                val key = RowKey(plugin.id, "") // no command has an empty name
+                listOf(PluginRow(key, plugin.id, "It no longer loads.", plugin.version, state, null, update))
+            } else {
+                plugin.commands.map { row(plugin.id, it, plugin.version, state, update) }
             }
-        }.sortedWith(compareBy({ it.name.lowercase() }, { it.key.plugin }))
+        }.sorted()
+
+/** The rows of the plugins that are not installed, sorted as [installedRows]. */
+fun availableRows(available: List<AvailablePlugin>): List<PluginRow> =
+    available
+        .flatMap { plugin -> plugin.commands.map { row(plugin.id, it, plugin.version, RowState.NotInstalled, null) } }
+        .sorted()
+
+private fun row(
+    plugin: String,
+    command: CommandInfo,
+    version: String?,
+    state: RowState,
+    update: String?,
+) = PluginRow(RowKey(plugin, command.name), command.ui?.title ?: command.name, command.summary, version, state, command, update)
+
+private fun List<PluginRow>.sorted(): List<PluginRow> = sortedWith(compareBy({ it.name.lowercase() }, { it.key.plugin }))
 
 private val SPACE = Regex("\\s+")
 

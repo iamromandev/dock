@@ -11,6 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,6 +29,10 @@ sealed interface ServerFrame {
     data class Plugins(
         val id: String?,
         val plugins: List<PluginInfo>,
+        /** The catalog's plugins that are not installed; empty when the list did not ask for them. */
+        val available: List<AvailablePlugin> = emptyList(),
+        /** The ids of all installed plugins, also of those that do not load; null when the server does not say. */
+        val installed: Set<String>? = null,
     ) : ServerFrame
 
     data class Ui(
@@ -76,6 +81,40 @@ data class PluginInfo(
     /** Null when the server does not say. */
     val version: String? = null,
     val description: String = "",
+    /** The ids of the other plugins that a run of it starts. */
+    val needs: List<String> = emptyList(),
+    val program: ProgramInfo? = null,
+    /** Null when there is no newer version, or the list did not ask for the catalog. */
+    val update: UpdateInfo? = null,
+)
+
+/** A plugin's own program, which dock starts on the server's machine; [approved] once the user allowed it. */
+data class ProgramInfo(
+    val command: String,
+    val port: Int,
+    val approved: Boolean = false,
+)
+
+/** A newer version in the catalog: [adds] are its new grants, [program] is there while it still needs a yes. */
+data class UpdateInfo(
+    val version: String,
+    val adds: List<String>,
+    val program: ProgramInfo?,
+    val several: Boolean,
+    /** The ids of the other plugins that a run of the new version starts. */
+    val needs: List<String> = emptyList(),
+)
+
+/** A catalog plugin that is not installed. With [several] it cannot be installed by its id. */
+data class AvailablePlugin(
+    val id: String,
+    val version: String,
+    val description: String,
+    val grants: List<String>,
+    val needs: List<String>,
+    val program: ProgramInfo?,
+    val several: Boolean,
+    val commands: List<CommandInfo>,
 )
 
 /** `inputs` is null when the command declares none (it takes whatever it is given); empty means it takes none. */
@@ -125,7 +164,7 @@ object Protocol {
             val o = Json.parseToJsonElement(text).jsonObject
             when (o.str("type")) {
                 "welcome" -> ServerFrame.Welcome(o.int("version"), o.str("server"), o.isTrue("pick_files"))
-                "plugins" -> ServerFrame.Plugins(o.strOrNull("id"), o.array("plugins").map { plugin(it.jsonObject) })
+                "plugins" -> plugins(o)
                 "ui" -> ServerFrame.Ui(o.str("run"), o.str("method"), o.obj("params"))
                 "ask" -> ServerFrame.Ask(o.str("run"), o.int("ask"), o.str("method"), o.obj("params"))
                 "done" -> done(o)
@@ -156,14 +195,82 @@ object Protocol {
         return ResultFile(path, size)
     }
 
-    /** `version`, `description` and `keywords` are read leniently: an old server sends none of them. */
+    private fun plugins(o: JsonObject) =
+        ServerFrame.Plugins(
+            o.strOrNull("id"),
+            o.array("plugins").map { plugin(it.jsonObject) },
+            (o["available"] as? JsonArray).orEmpty().mapNotNull(::available),
+            strings(o["installed"])?.toSet(),
+        )
+
+    /**
+     * `version`, `description`, `keywords` and what the catalog adds are read leniently: an old server sends none of
+     * them.
+     */
     private fun plugin(o: JsonObject) =
         PluginInfo(
             o.str("id"),
             o.array("commands").map { command(it.jsonObject) },
             o.text("version"),
             o.text("description").orEmpty(),
+            strings(o["needs"]).orEmpty(),
+            program(o["program"]),
+            update(o["update"]),
         )
+
+    /** The whole entry or nothing: with a part of its grants or program the user would be shown less than is asked for. */
+    private fun available(e: JsonElement): AvailablePlugin? {
+        val o = e as? JsonObject ?: return null
+        val program = program(o["program"])
+        if (program == null && o.has("program")) return null
+        return AvailablePlugin(
+            o.text("id") ?: return null,
+            o.text("version") ?: return null,
+            o.text("description").orEmpty(),
+            strings(o["grants"]) ?: return null,
+            strings(o["needs"]).orEmpty(),
+            program,
+            o.isTrue("several"),
+            (o["commands"] as? JsonArray ?: return null).mapNotNull(::offered),
+        )
+    }
+
+    /** Whole or nothing, as [available]. */
+    private fun update(e: JsonElement?): UpdateInfo? {
+        val o = e as? JsonObject ?: return null
+        val program = program(o["program"])
+        if (program == null && o.has("program")) return null
+        return UpdateInfo(
+            o.text("version") ?: return null,
+            strings(o["adds"]) ?: return null,
+            program,
+            o.isTrue("several"),
+            strings(o["needs"]).orEmpty(),
+        )
+    }
+
+    private fun program(e: JsonElement?): ProgramInfo? {
+        val o = e as? JsonObject ?: return null
+        val port = (o["port"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return null
+        return ProgramInfo(o.text("command") ?: return null, port, o.isTrue("approved"))
+    }
+
+    /** A command of a plugin that is not installed: it has no form, only a title for its row. */
+    private fun offered(e: JsonElement): CommandInfo? {
+        val o = e as? JsonObject ?: return null
+        val keywords = (o["keywords"] as? JsonArray).orEmpty().mapNotNull { it.text() }
+        val title = o.text("title")?.let { CommandUi(title = it) }
+        return CommandInfo(o.text("name") ?: return null, o.text("summary").orEmpty(), null, title, keywords)
+    }
+
+    /** A list that holds only strings, else null. */
+    private fun strings(e: JsonElement?): List<String>? {
+        val all = e as? JsonArray ?: return null
+        val good = all.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+        return good.takeIf { it.size == all.size }
+    }
+
+    private fun JsonObject.has(key: String): Boolean = get(key).let { it != null && it !is JsonNull }
 
     private fun command(o: JsonObject): CommandInfo {
         val inputs = o["inputs"]?.takeIf { it !is JsonNull }?.jsonArray?.map { input(it.jsonObject) }
@@ -238,10 +345,14 @@ object ClientFrame {
             put("token", token)
         }.toString()
 
-    fun list(id: String): String =
+    fun list(
+        id: String,
+        catalog: Boolean = false,
+    ): String =
         buildJsonObject {
             put("type", "list")
             put("id", id)
+            if (catalog) put("catalog", true)
         }.toString()
 
     fun run(

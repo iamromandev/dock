@@ -81,7 +81,7 @@ private fun App(
                 settings.save(ConnectionSettings(c.host, c.port))
                 rememberToken(secrets, c.host, c.port, c.token)
             }
-            client.list()
+            client.list(catalog = true)
         }
     }
 
