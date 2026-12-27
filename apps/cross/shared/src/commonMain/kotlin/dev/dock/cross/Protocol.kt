@@ -73,6 +73,9 @@ data class ResultFile(
 data class PluginInfo(
     val id: String,
     val commands: List<CommandInfo>,
+    /** Null when the server does not say. */
+    val version: String? = null,
+    val description: String = "",
 )
 
 /** `inputs` is null when the command declares none (it takes whatever it is given); empty means it takes none. */
@@ -81,6 +84,8 @@ data class CommandInfo(
     val summary: String,
     val inputs: List<InputInfo>?,
     val ui: CommandUi? = null,
+    /** Extra words the search matches. */
+    val keywords: List<String> = emptyList(),
 )
 
 /** How the manifest asks for a command's form to be drawn; [fields] is by input name. Every part is optional. */
@@ -151,11 +156,19 @@ object Protocol {
         return ResultFile(path, size)
     }
 
-    private fun plugin(o: JsonObject) = PluginInfo(o.str("id"), o.array("commands").map { command(it.jsonObject) })
+    /** `version`, `description` and `keywords` are read leniently: an old server sends none of them. */
+    private fun plugin(o: JsonObject) =
+        PluginInfo(
+            o.str("id"),
+            o.array("commands").map { command(it.jsonObject) },
+            o.text("version"),
+            o.text("description").orEmpty(),
+        )
 
     private fun command(o: JsonObject): CommandInfo {
         val inputs = o["inputs"]?.takeIf { it !is JsonNull }?.jsonArray?.map { input(it.jsonObject) }
-        return CommandInfo(o.str("name"), o.strOrNull("summary") ?: "", inputs, ui(o["ui"]))
+        val keywords = (o["keywords"] as? JsonArray).orEmpty().mapNotNull { it.text() }
+        return CommandInfo(o.str("name"), o.strOrNull("summary") ?: "", inputs, ui(o["ui"]), keywords)
     }
 
     /** `ui` is read leniently: a wrong part is dropped, so that one manifest never costs the whole plugin list. */

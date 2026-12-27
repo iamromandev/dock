@@ -76,8 +76,14 @@ class SceneUi(
 
     val texts: List<String> get() = nodes.flatMap { it.texts() }
 
-    /** The content descriptions, which is how a picture is read. */
-    val descriptions: List<String> get() = nodes.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+    /** The content descriptions, which is how a picture is read, but for those of the plugin list. */
+    val descriptions: List<String> get() =
+        nodes.filterNot { it.tag == ROW_TAG }.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
+    /** What a screen reader says of each row of the plugin list, from top to bottom. */
+    val pluginRows: List<String> get() = nodes.filter { it.tag == ROW_TAG }.sortedBy { it.boundsInRoot.top }.mapNotNull { it.spoken }
+
+    private val SemanticsNode.tag: String? get() = config.getOrNull(SemanticsProperties.TestTag)
 
     val rows: List<SemanticsNode> get() =
         nodes.filter { SemanticsProperties.ToggleableState in it.config && it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
@@ -91,8 +97,13 @@ class SceneUi(
     /** The one that a screen reader calls [description]. */
     fun described(description: String): SemanticsNode = nodes.single { it.spoken == description }
 
-    /** The text fields, from top to bottom. */
-    val fields: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetText in it.config }
+    /** The text fields, from top to bottom, but for the search field above the list. */
+    val fields: List<SemanticsNode> get() = nodes.filter { SemanticsActions.SetText in it.config && !it.isSearch }
+
+    /** The search field above the plugin list. */
+    val search: SemanticsNode get() = nodes.single { it.isSearch }
+
+    val SemanticsNode.isSearch: Boolean get() = tag == SEARCH_TAG
 
     /** The field whose label is [label]. */
     fun field(label: String): SemanticsNode = fields.single { label in it.texts() }

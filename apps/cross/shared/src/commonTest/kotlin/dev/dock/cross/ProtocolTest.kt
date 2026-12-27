@@ -77,6 +77,34 @@ class ProtocolTest {
         for (path in listOf("/o/sub/a.png", """C:\o\a.png""", "a.png")) assertEquals("a.png", ResultFile(path, 1).name, path)
     }
 
+    // AC5, R1, R6. Bug caught: a new field is not read, an old server's list shows "null", or a field of a wrong type costs
+    // the whole list.
+    @Test
+    fun versionDescriptionAndKeywordsAreReadWhereTheyAreWellFormed() {
+        fun plugin(
+            plugin: String,
+            command: String,
+        ): PluginInfo {
+            val frame =
+                Protocol.decode(
+                    """{"type":"plugins","plugins":[{"id":"p"$plugin,"commands":[{"name":"c","inputs":null$command}]}]}""",
+                )
+            return assertIs<ServerFrame.Plugins>(frame).plugins.single()
+        }
+        val full = plugin(""","version":"0.2.4","description":"d"""", ""","keywords":["mp3","wav"]""")
+        assertEquals(Triple("0.2.4", "d", listOf("mp3", "wav")), Triple(full.version, full.description, full.commands[0].keywords))
+        for ((of, command) in listOf(
+            "" to "",
+            ""","version":null,"description":null""" to ""","keywords":null""",
+            ""","version":3,"description":["d"]""" to ""","keywords":"mp3"""",
+            ""","version":{},"description":{}""" to ""","keywords":{}""",
+        )) {
+            val bare = plugin(of, command)
+            assertEquals(Triple(null, "", emptyList<String>()), Triple(bare.version, bare.description, bare.commands[0].keywords), of)
+        }
+        assertEquals(listOf("a"), plugin("", ""","keywords":[1,"a",null,{}]""").commands[0].keywords)
+    }
+
     // AC10, R15, R18. Bug caught: a key of the `ui` section is misread or dropped, or a large number is rounded.
     @Test
     fun aCommandsUiSectionIsDecoded() {

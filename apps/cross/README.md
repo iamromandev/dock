@@ -20,6 +20,18 @@ moon run cross:run
 
 The client asks for the host, port and token on its connect screen.
 
+## Finding a plugin
+
+The list on the left has one row for each command of the installed plugins, sorted by name, with the command's summary,
+the plugin's id and its version. A server that does not send versions gives rows without one. The search box keeps the
+rows in which every typed word occurs, ignoring case, in the name, the command's name, the summary, a keyword or the
+plugin's id. "Clear" shows all rows again.
+
+"Refresh" asks the server for the list again, so that a plugin installed in a terminal shows up without connecting again.
+The form of the chosen command keeps what you typed and chose, and a run goes on, as long as the command's inputs and its
+form section stay the same. When they changed, the form starts anew and says so; when the command is gone, the form
+closes and names it.
+
 ## Forms
 
 A command's form has one field per declared input, or one box for a JSON object when the command declares none. A plugin
