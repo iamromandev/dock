@@ -44,9 +44,11 @@ internal fun CommandForm(
 ) {
     // whether a file field is a picker is up to the server
     val pick = (state.conn as? ConnState.Connected)?.pickFiles == true
-    var form by remember(sel, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
-    var localError by remember(sel) { mutableStateOf<String?>(null) }
-    var open by remember(sel) { mutableStateOf(emptySet<String>()) }
+    // what the fields depend on: a new summary, version or keyword must not empty them
+    val shape = listOf(sel.plugin, sel.command.name, sel.command.inputs, sel.command.ui)
+    var form by remember(shape, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
+    var localError by remember(shape) { mutableStateOf<String?>(null) }
+    var open by remember(shape) { mutableStateOf(emptySet<String>()) }
     val active = state.run?.let { it.done == null } ?: false
     val ui = sel.command.ui
 
@@ -69,7 +71,7 @@ internal fun CommandForm(
                 )
             } else {
                 val draw: @Composable (Field) -> Unit = { f ->
-                    key(sel, f.name) {
+                    key(shape, f.name) {
                         if (f.kind == FieldKind.File) {
                             FileField(
                                 f,

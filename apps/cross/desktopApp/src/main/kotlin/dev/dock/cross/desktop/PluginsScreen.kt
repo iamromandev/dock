@@ -1,23 +1,19 @@
 package dev.dock.cross.desktop
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +25,11 @@ import androidx.compose.ui.unit.dp
 import dev.dock.cross.ClientState
 import dev.dock.cross.CommandInfo
 import dev.dock.cross.DockClient
+import dev.dock.cross.Kept
 import dev.dock.cross.MAC_PLUGIN
 import dev.dock.cross.MacSession
+import dev.dock.cross.installedRows
+import dev.dock.cross.keep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -53,19 +52,54 @@ fun PluginsScreen(
 ) {
     var selected by remember { mutableStateOf<Selected?>(null) }
     var ownRun by remember { mutableStateOf<String?>(null) }
-    Row(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.width(280.dp).fillMaxHeight().padding(8.dp)) {
-            items(state.plugins) { plugin ->
-                Text(plugin.id, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-                for (command in plugin.commands) {
-                    Column(Modifier.fillMaxWidth().clickable { selected = Selected(plugin.id, command) }.padding(vertical = 4.dp)) {
-                        Text(command.ui?.title ?: command.name)
-                        if (command.summary.isNotEmpty()) Text(command.summary, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                HorizontalDivider()
+    // what the last new list did to the chosen command
+    var note by remember { mutableStateOf<String?>(null) }
+    // the chosen command that a list no longer had, which the note names
+    var gone by remember { mutableStateOf<Selected?>(null) }
+
+    fun open(command: Selected) {
+        selected = command
+        note = null
+        gone = null
+    }
+    // the count also moves for a list that equals the one before
+    LaunchedEffect(state.lists, state.plugins) {
+        val old = selected
+        if (old == null) {
+            val missing = gone ?: return@LaunchedEffect
+            if (keep(missing.plugin, missing.command, state.plugins) != Kept.Gone) {
+                note = null
+                gone = null
+            }
+            return@LaunchedEffect
+        }
+        when (val kept = keep(old.plugin, old.command, state.plugins)) {
+            is Kept.Same -> {
+                selected = old.copy(command = kept.command)
+                note = null
+            }
+
+            is Kept.Changed -> {
+                selected = old.copy(command = kept.command)
+                // drawn above a form only, so never on the mac screen
+                note = "The form of this command has changed, so it starts anew."
+            }
+
+            Kept.Gone -> {
+                selected = null
+                gone = old
+                note = "${old.command.ui?.title ?: old.command.name} is no longer in the list."
             }
         }
+    }
+    Row(Modifier.fillMaxSize()) {
+        val rows = remember(state.plugins) { installedRows(state.plugins) }
+        PluginList(
+            rows,
+            onRefresh = { scope.launch { client.list() } },
+            onOpen = { open(Selected(it.key.plugin, it.command)) },
+            modifier = Modifier.width(280.dp).fillMaxHeight().padding(8.dp),
+        )
         Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val sel = selected
             val onMac = sel != null && isMac(sel.plugin)
@@ -80,7 +114,7 @@ fun PluginsScreen(
                             .firstOrNull { isMac(it.id) }
                             ?.commands
                             ?.firstOrNull()
-                    if (command != null) selected = Selected(MAC_PLUGIN, command)
+                    if (command != null) open(Selected(MAC_PLUGIN, command))
                 }
             }
             val shown = other?.takeIf { !onMac || it.done == null }
@@ -93,8 +127,9 @@ fun PluginsScreen(
                     val most = if (shown == null) maxHeight else maxHeight / 2
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (sel == null) {
-                            Text("Pick a command.")
+                            Text(note ?: "Pick a command.")
                         } else {
+                            note?.let { Text(it) }
                             CommandForm(sel, client, state, scope, ownRun, Modifier.heightIn(max = most), chooseFiles) {
                                 ownRun = it
                             }

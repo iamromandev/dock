@@ -74,6 +74,8 @@ data class RunState(
 data class ClientState(
     val conn: ConnState = ConnState.Disconnected(null),
     val plugins: List<PluginInfo> = emptyList(),
+    /** How many plugin lists have arrived, so that one equal to the last is still seen. */
+    val lists: Int = 0,
     val run: RunState? = null,
     /** Request id -> message; [GENERAL_ERROR] holds errors that carry no id. */
     val errors: Map<String, String> = emptyMap(),
@@ -89,7 +91,7 @@ fun reduce(
 ): ClientState =
     when (frame) {
         is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server, frame.pickFiles))
-        is ServerFrame.Plugins -> state.copy(plugins = frame.plugins)
+        is ServerFrame.Plugins -> state.copy(plugins = frame.plugins, lists = state.lists + 1)
         is ServerFrame.Ui -> onRun(state, frame.run) { run -> run.withUi(frame.method, frame.params) }
         is ServerFrame.Ask -> onRun(state, frame.run) { it.copy(ask = AskState(frame.ask, frame.method, frame.params)) }
         is ServerFrame.Done -> onRun(state, frame.run) { it.copy(ask = null, done = frame.info()) }

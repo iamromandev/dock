@@ -16,6 +16,7 @@ from hostkit.manifest import ManifestError
 from hostkit.process import PluginError
 from websockets.exceptions import ConnectionClosed
 
+from src.client import listing
 from src.client.asks import Asks
 from src.client.picked import take
 from src.client.remote_ui import RemoteUI
@@ -184,29 +185,10 @@ class Connection:
             asks.release_all()
 
     def _list(self, msg: dict) -> None:
-        items = []
-        for pid, entry in self.store.index().items():
-            try:
-                items.append({"id": pid, "commands": self._describe(pid, entry["commands"])})
-            except ManifestError as e:  # one bad manifest must not cost the client the other plugins
-                log.warning("plugin %s is left out of the list: %s", pid, e)
-        self.send(protocol.plugins(msg.get("id"), items))
+        def left_out(pid: str, e: ManifestError) -> None:
+            log.warning("plugin %s is left out of the list: %s", pid, e)
 
-    def _describe(self, plugin: str, names: list[str]) -> list[dict]:
-        """The wire form of a plugin's commands: name, summary, declared inputs (None when undeclared) and, only
-        for a command that declares one, its `ui` section."""
-        out = []
-        for name in names:
-            manifest, _ = self.store.resolve(f"{plugin}:{name}")
-            cmd = manifest.command(name)
-            inputs = None if cmd.inputs is None else [
-                {"name": i.name, "type": i.type, "required": i.required, "default": i.default} for i in cmd.inputs
-            ]
-            entry = {"name": name, "summary": cmd.summary, "inputs": inputs}
-            if cmd.ui is not None:
-                entry["ui"] = cmd.ui
-            out.append(entry)
-        return out
+        self.send(protocol.plugins(msg.get("id"), listing.installed(self.store, left_out)))
 
     def _run(self, msg: dict) -> None:
         req = msg.get("id")
