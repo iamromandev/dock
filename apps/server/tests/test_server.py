@@ -532,23 +532,31 @@ def test_disconnect_while_blocked_on_an_ask_ends_the_worker_itself(built_store, 
         assert not conns[0].worker.is_alive()
 
 
-def test_session_close_runs_once_even_when_worker_and_handler_both_try():
-    # bug: after the join timeout the handler closes the session while the worker closes it too
+def test_session_close_runs_once_and_the_second_caller_waits_until_it_has_ended():
+    # bug: after the join timeout the handler closes the session while the worker closes it too, or the one that comes
+    # second goes on to free the plugins while their containers still run
     class Fake:
         calls = 0
+        entered, go = threading.Event(), threading.Event()
 
         def close(self):
             Fake.calls += 1
-            time.sleep(0.2)
+            Fake.entered.set()
+            assert Fake.go.wait(10)
 
     conn_ = conn.Connection(None, None, None, threading.BoundedSemaphore(1))
     fake = Fake()
-    ts = [threading.Thread(target=conn_._close_session, args=(fake,)) for _ in range(2)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join()
-    assert Fake.calls == 1
+    first, second = (threading.Thread(target=conn_._close_session, args=(fake,)) for _ in range(2))
+    first.start()
+    assert Fake.entered.wait(10)
+    second.start()
+    second.join(0.3)
+    waited = second.is_alive()
+    Fake.go.set()
+    for t in (first, second):
+        t.join(10)
+        assert not t.is_alive()
+    assert waited and Fake.calls == 1
 
 
 def test_ask_released_before_the_send_is_not_sent_and_answers_eof():

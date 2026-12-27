@@ -26,6 +26,7 @@ class Config:
     port: int = DEFAULT_PORT
     max_runs: int = DEFAULT_MAX_RUNS
     pick_files: bool = False  # a run may read any file its client names
+    allow_install: bool = False  # a client may install, update, approve and remove plugins
 
 
 def _token(store) -> str:
@@ -57,7 +58,7 @@ def _int(flag: str, value: str, minimum: int, maximum: int | None = None) -> int
 
 
 def _flags(argv: list[str]) -> dict[str, str]:
-    switches = {"--pick-files"}
+    switches = {"--pick-files", "--allow-install"}
     known = {"--port", "--max-runs", "--in", "--out"} | switches
     found: dict[str, str] = {}
     rest = list(argv)
@@ -89,4 +90,5 @@ def load(store, argv: list[str]) -> Config:
         port=_int("--port", flags["--port"], 0, 65535) if "--port" in flags else DEFAULT_PORT,
         max_runs=_int("--max-runs", flags["--max-runs"], 1) if "--max-runs" in flags else DEFAULT_MAX_RUNS,
         pick_files="--pick-files" in flags,
+        allow_install="--allow-install" in flags,
     )

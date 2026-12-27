@@ -2,6 +2,7 @@
 
 plugin/<id>/<version>/    installed plugin files
 index.json                cached manifests -> command lookup without spawning anything
+index.lock                held while the installed plugins change (Store.changing)
 data/<id>/                each plugin's private data dir
 logs/<id>.log             each plugin's stderr
 history                   shell input history
@@ -14,10 +15,14 @@ config.toml               optional; [container] runtime names the container runt
 
 from __future__ import annotations
 
+import fcntl
+import functools
 import json
 import os
 import shutil
 import tempfile
+import threading
+import time
 import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -26,6 +31,15 @@ from pathlib import Path
 from hostkit import catalog, isolation, kit, server
 from hostkit.manifest import Manifest, ManifestError, NotAContainerPlugin, check_removed_tables
 from hostkit.notice import default_notice
+
+LOCK_WAIT = 30.0  # seconds a change of the installed plugins waits for its turn
+
+
+class StoreBusy(ManifestError):
+    """Another process or thread kept the installed plugins locked for too long; nothing was changed."""
+
+    def __init__(self):
+        super().__init__("another change of the installed plugins is under way; try again")
 
 
 def child(root: Path, name: str, what: str) -> Path:
@@ -111,6 +125,17 @@ def _make_writable(path: Path) -> None:
         path.chmod(mode | 0o200)
 
 
+def _in_turn(method):
+    """A method of Store that runs whole inside `changing()`."""
+
+    @functools.wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.changing():
+            return method(self, *args, **kwargs)
+
+    return locked
+
+
 class Store:
     def __init__(self, home: Path | None = None, notice: Callable[[str], None] | None = None):
         self.home = Path(
@@ -122,6 +147,7 @@ class Store:
         self.index_path = self.home / "index.json"
         self.history_path = self.home / "history"
         self._warned_idle_timeout = False
+        self._turn = threading.local()  # .depth: how often this thread is inside changing()
         self.notice = notice or default_notice  # every line the core says to the user
         self.dirs = None  # paths.Dirs, set by main() once the in/out folders are resolved
         for d in (self.plugin_dir, self.data_root, self.logs_dir):
@@ -138,12 +164,60 @@ class Store:
         tmp.write_text(json.dumps(idx, indent=2), encoding="utf-8")
         tmp.replace(self.index_path)
 
+    def _put_index_back(self, before: bytes | None) -> None:
+        """Undo what a failed change wrote; `before` is the index file as it was, None when there was none."""
+        if before is None:
+            self.index_path.unlink(missing_ok=True)
+        elif self.index_path.read_bytes() != before:
+            tmp = self.index_path.with_suffix(".tmp")
+            tmp.write_bytes(before)
+            tmp.replace(self.index_path)
+
+    @contextmanager
+    def changing(self) -> Iterator[None]:
+        """Held from the first read of the index to its last write, so that no two changes lose each other: neither
+        of two processes nor of two threads, since each opens the lock file itself. A thread may enter it again.
+
+        StoreBusy after LOCK_WAIT seconds. Never held while a user is asked something."""
+        depth = getattr(self._turn, "depth", 0)
+        if depth:
+            self._turn.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._turn.depth = depth
+            return
+        fd = os.open(self.home / "index.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            end = time.monotonic() + LOCK_WAIT
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise StoreBusy from None
+                    time.sleep(0.05)
+            self._turn.depth = 1
+            try:
+                yield
+            finally:
+                self._turn.depth = 0
+        finally:
+            os.close(fd)  # releases the lock
+
     # install / remove ----------------------------------------------------
+    @_in_turn
     def install(self, src: Path, server_granted: bool = False) -> Manifest:
         manifest = Manifest.load(src)
         dest = child(child(self.plugin_dir, manifest.id, "plugin id"), manifest.version, "plugin version")
         _refuse_own_kit(manifest, allow_copy=True)  # before anything is replaced
         _refuse_escaping_symlinks(manifest.root, _IGNORE)
+        for other in self.index():
+            if other != manifest.id and other.casefold() == manifest.id.casefold():
+                raise ManifestError(  # on a disk that ignores case they would share one folder
+                    f"{manifest.id} differs only in upper and lower case from the installed {other}; remove that first"
+                )
         plugin_root = dest.parent
         if plugin_root.is_symlink():
             raise ManifestError(f"{plugin_root} is a symlink; not installing through it")
@@ -156,42 +230,53 @@ class Store:
             _copy_plugin(manifest.root, new)
             if Manifest.load(new).kit and not os.path.lexists(new / kit.KIT):
                 kit.add_kit(new)
-            moved = os.path.lexists(dest)
-            if moved:
-                dest.rename(old)
+            replaces = os.path.lexists(dest)
+            index_before = self.index_path.read_bytes() if self.index_path.exists() else None
             try:
+                if replaces:
+                    dest.rename(old)
                 new.rename(dest)
-            except BaseException:
-                if moved:
-                    old.rename(dest)
+                installed = Manifest.load(dest)
+                idx = self.index()
+                reinstall = installed.id in idx  # a first install has no image of its own to go stale
+                idx[installed.id] = {
+                    "version": installed.version,
+                    "path": str(dest),
+                    "description": installed.description,
+                    "commands": {c.name: c.summary for c in installed.commands},
+                    "keywords": {c.name: c.keywords for c in installed.commands if c.keywords},
+                }
+                if server_granted and installed.server:  # the key, not a flag: another command line is another grant
+                    idx[installed.id]["server_granted"] = installed.server.key()
+                self._save_index(idx)
+            except BaseException:  # the files and the index change together or not at all
+                try:
+                    self._put_index_back(index_before)
+                except Exception as e:  # the files must still come back, and the first error is the one to tell
+                    self.notice(f"dock: could not put {self.index_path} back: {e}")
+                finally:
+                    moved = os.path.lexists(old)
+                    if os.path.lexists(dest) and (moved or not replaces):  # else dest still is the old install
+                        dest.rename(stage / "failed")
+                    if moved:
+                        old.rename(dest)
                 raise
         finally:
             _make_writable(stage)  # a read-only old install would stop the removal
             shutil.rmtree(stage, ignore_errors=True)  # never follows a link
-        installed = Manifest.load(dest)
-
-        idx = self.index()
-        reinstall = installed.id in idx  # a first install has no image of its own to go stale
-        idx[installed.id] = {
-            "version": installed.version,
-            "path": str(dest),
-            "description": installed.description,
-            "commands": {c.name: c.summary for c in installed.commands},
-            "keywords": {c.name: c.keywords for c in installed.commands if c.keywords},
-        }
-        if server_granted and installed.server:  # the key, not a flag: another command line is another grant
-            idx[installed.id]["server_granted"] = installed.server.key()
-        self._save_index(idx)
         if reinstall:
             isolation.forget_image(self, installed)
         return installed
 
+    @_in_turn
     def update(self, plugin_id: str, folder: Path, server_granted: bool = False) -> tuple[str, Manifest]:
         """Install `folder` over the installed plugin, then drop the old version's folder and image.
 
         The old folder goes only after the index names the new version; a failed install changes nothing.
         """
-        entry = self.index()[plugin_id]
+        entry = self.index().get(plugin_id)
+        if entry is None:  # removed while this change waited for its turn
+            raise ManifestError(f"{plugin_id} is not installed")
         old_version = entry["version"]
         plugin_root = child(self.plugin_dir, plugin_id, "plugin id")
         if plugin_root.is_symlink():
@@ -239,6 +324,7 @@ class Store:
             isolation.forget_image(self, old_manifest)
         return old_version, manifest
 
+    @_in_turn
     def remove(self, plugin_id: str) -> None:
         idx = self.index()
         if plugin_id not in idx:
@@ -281,6 +367,17 @@ class Store:
             return False
         entry = self.index().get(m.id)
         return entry is not None and entry.get("server_granted") == m.server.key()
+
+    @_in_turn
+    def approve_server(self, plugin_id: str, key: str) -> Manifest:
+        """Record the user's yes to the [server] with this key; ManifestError when the installed plugin has another."""
+        manifest = self.get(plugin_id)
+        if manifest.server is None or manifest.server.key() != key:
+            raise ManifestError(f"{plugin_id}: its [server] is not the one that was approved")
+        idx = self.index()
+        idx[plugin_id]["server_granted"] = key
+        self._save_index(idx)
+        return manifest
 
     # lookup ----------------------------------------------------------------
     def get(self, plugin_id: str, any_api: bool = False) -> Manifest:
