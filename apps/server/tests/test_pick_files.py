@@ -12,6 +12,7 @@ import dockenv
 import pytest
 import serverkit
 from hostkit import isolation
+from hostkit.manifest import ManifestError
 from hostkit.store import Store
 from serverkit import Client
 
@@ -260,6 +261,21 @@ def test_an_unexpected_failure_of_a_run_with_picked_files_is_logged_without_its_
     assert done == {"type": "done", "run": "r1", "code": 1, "error": "internal error: RuntimeError"}
     assert caplog.text.count(": RuntimeError\n") == caplog.text.count("caused by FileNotFoundError\n") == 2
     assert "in fail" in caplog.text and "secretf" not in caplog.text
+
+
+# AC10
+def test_a_host_error_of_a_run_with_picked_files_is_logged_without_its_text(store, tmp_path, monkeypatch, caplog):
+    # bug: the reason that the host gives, unlike the plugin's own error, goes into the log with the picked file
+    caplog.set_level(logging.DEBUG, logger="dock.server")
+    film = write(tmp_path / "secretfolder" / "secretfilm.mp4")
+
+    def fail(*_args):
+        raise ManifestError(f"cannot mount {film}")
+
+    monkeypatch.setattr(conn.Session, "invoke_inputs", fail)
+    with serverkit.running(store, pick_files=True) as (u, _srv):
+        assert run(authed(u), "read", {"video": [film]})[0]["code"] == 1
+    assert "run r1 failed: ManifestError" in caplog.text and "secretf" not in caplog.text
 
 
 # AC11

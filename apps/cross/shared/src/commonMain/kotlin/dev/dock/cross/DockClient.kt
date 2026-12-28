@@ -38,7 +38,8 @@ class DockClient(
         token: String,
     ) {
         disconnect()
-        mutable.value = ClientState(conn = ConnState.Connecting)
+        // nobody told how a lost change ended, which the new connection does not tell either
+        mutable.update { ClientState(conn = ConnState.Connecting, change = it.change?.takeIf { c -> c.end == ChangeEnd.Lost }) }
         val conn =
             try {
                 transport.connect("ws://$host:$port")
@@ -71,7 +72,10 @@ class DockClient(
      */
     suspend fun list(catalog: Boolean = false): String =
         sendLock.withLock {
-            newId().also { sendLocked(ClientFrame.list(it, catalog)) }
+            newId().also { id ->
+                mutable.update { if (it.conn is ConnState.Connected) it.copy(listing = it.listing + id) else it }
+                sendLocked(ClientFrame.list(id, catalog))
+            }
         }
 
     /**
@@ -94,6 +98,41 @@ class DockClient(
             starting(id)
             mutable.update { runStarted(it, id, plugin, command) }
             sendLocked(ClientFrame.run(id, plugin, command, inputs, picked))
+            id
+        }
+
+    /**
+     * Installs or updates [plugin] as the user was shown it; returns the request's id, which [ClientState.change] carries.
+     * Returns null, sending nothing, while another change is under way (the server allows one per connection) or without
+     * a connection. [program] is the plugin's own one, only when the user allowed it.
+     */
+    suspend fun install(
+        plugin: String,
+        version: String,
+        grants: List<String>,
+        program: ProgramInfo?,
+        kind: ChangeKind = ChangeKind.Install,
+    ): String? = change(plugin, kind) { ClientFrame.install(it, plugin, version, grants, program) }
+
+    /** Approves the own [program] of an installed plugin; else as [install]. */
+    suspend fun approve(
+        plugin: String,
+        program: ProgramInfo,
+    ): String? = change(plugin, ChangeKind.Approve) { ClientFrame.approve(it, plugin, program) }
+
+    private suspend fun change(
+        plugin: String,
+        kind: ChangeKind,
+        frame: (String) -> String,
+    ): String? =
+        sendLock.withLock {
+            val id = newId()
+            mutable.update {
+                val free = it.conn is ConnState.Connected && (it.change == null || it.change.end != null)
+                if (free) changeStarted(it, id, plugin, kind) else it
+            }
+            if (mutable.value.change?.id != id) return@withLock null
+            sendLocked(frame(id))
             id
         }
 
@@ -132,6 +171,11 @@ class DockClient(
 
     fun clearError(id: String) {
         mutable.update { clearError(it, id) }
+    }
+
+    /** Forgets how the last change ended. */
+    fun clearChange() {
+        mutable.update { if (it.change?.end == null) it else it.copy(change = null) }
     }
 
     fun disconnect() {

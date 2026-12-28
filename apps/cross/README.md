@@ -2,7 +2,8 @@
 
 A desktop client for the dock server (`apps/server`), written in Kotlin Multiplatform. It connects to the server over
 its WebSocket protocol (version 2, see `apps/server/docs/SERVER_PROTOCOL.md`), lists the installed plugins, runs their
-commands, shows their output, bars, tables and panels live, and answers their prompts and forms.
+commands, shows their output, bars, tables and panels live, and answers their prompts and forms. It also installs and
+updates plugins when the server allows it.
 
 ## Toolchain
 
@@ -38,10 +39,39 @@ what it asks for and what other plugins it needs, and starts nothing. An install
 catalog shows it in its row ("0.2.3, update to 0.2.4") and above its form, with what the new version adds. One that no
 longer loads is listed only when there is an update for it.
 
-The app installs, updates and removes nothing. It shows the command for a terminal with a "Copy" button:
-`dock plugin install <id>` to install or update, and in the group "Manage" above a form `dock plugin remove <id>`. Press
-"Refresh" after running one. A plugin that is in several catalog folders has to be installed by its folder, so no install
-command is shown for it.
+The app removes nothing. The group "Manage" above a form shows the command for a terminal, `dock plugin remove <id>`, with a
+"Copy" button. Press "Refresh" after running it.
+
+## Installing and updating
+
+The app installs and updates plugins only when the server was started with `--allow-install`:
+
+```
+DOCK_SERVER_TOKEN=<a secret> moon run server:run -- --allow-install
+```
+
+Without the option the app shows `dock plugin install <id>` with a "Copy" button, which installs or updates in a terminal.
+Press "Refresh" after running it. A plugin that is in several catalog folders has to be installed by its folder, so there
+is no button and no install command for it.
+
+- **Install** first shows everything the plugin asks for, and which plugins it needs that are not installed; those are not
+  installed with it. **Update** shows only what the new version adds, and updates at once when it adds nothing. Queued and
+  scheduled flows that use an updated plugin have to be added again.
+- A plugin's own program runs on your Mac, outside the container. A second question shows its command and port:
+  "Allow and install" allows it, and "Install without it" installs the plugin and never starts the program. "Allow…" above
+  the form allows it later.
+- What is sent is what the question showed. When the plugin changes in the catalog while a question is open, the question
+  closes; when the server finds that it has changed, the app asks again. Escape cancels, and the arrow keys and Page Up and
+  Page Down scroll a long question.
+- The rest of the app works during a change, but only one change is made at a time, and the plugin that is changed cannot
+  run. An update is refused while a run uses the plugin; an open list of the mac screen is such a run.
+- After an install the plugin's form opens, unless you went on to something else. Its image is built on the first run,
+  which can take minutes. When the connection drops during a change, the list after connecting again shows the result.
+
+**What the option gives away:** anyone who has the server's token can then install every plugin of the catalog with all it
+asks for, and have its own program started on your Mac as you. The server cannot tell whether a person saw the questions.
+It takes no folder or path from a client, so only what is in the catalog's folders can be installed. So the option is off by
+default. The full rules are in `apps/server/docs/SERVER_PROTOCOL.md` under "Installing plugins".
 
 ## Forms
 

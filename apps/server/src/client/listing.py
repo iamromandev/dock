@@ -30,7 +30,7 @@ def installed(
                         "version": sanitize(entry["version"]),
                         "description": "",
                         "commands": [],
-                        "update": _update(store, offer, _old(store, pid)),
+                        "update": _update(store, offer, manage.held(store, pid)),
                     }
                 )
             continue
@@ -69,14 +69,6 @@ def available(missing: list[manage.Offer]) -> list[dict]:
             item["several"] = True
         items.append(item)
     return items
-
-
-def _old(store, plugin_id: str) -> Manifest | None:
-    """The manifest of an install that no longer loads, as far as it can still be read: what it was granted."""
-    try:
-        return store.get(plugin_id, any_api=True)
-    except ManifestError:
-        return None
 
 
 def _update(store, offer: manage.Offer, old: Manifest | None) -> dict:

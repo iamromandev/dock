@@ -108,6 +108,7 @@ private fun App(
                     Text("Disconnected${reason?.let { ": $it" }.orEmpty()}", color = MaterialTheme.colorScheme.error)
                     Button(onClick = { credentials?.let(::connect) }) { Text("Reconnect") }
                 }
+                lostText(state.change, connected = false)?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
                 if (run != null && !mac.owns(run.id)) RunView(run, client, scope, tools = results)
             }
         }

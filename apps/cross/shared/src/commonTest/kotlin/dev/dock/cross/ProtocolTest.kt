@@ -54,6 +54,11 @@ class ProtocolTest {
             Protocol.decode("""{"type":"error","id":"r2","code":"busy","message":"m"}"""),
         )
         assertEquals(ServerFrame.Error(null, "auth", "m"), Protocol.decode("""{"type":"error","code":"auth","message":"m"}"""))
+        assertEquals(
+            ServerFrame.Changed("i1", "dev.dock.bg", "0.1.0"),
+            Protocol.decode("""{"type":"changed","id":"i1","plugin":"dev.dock.bg","version":"0.1.0"}"""),
+        )
+        assertEquals(ServerFrame.Changed("i1", "p", null), Protocol.decode("""{"type":"changed","id":"i1","plugin":"p"}"""))
     }
 
     // AC3, AC4, NFR5. Bug caught: files are not read, or a bad entry turns `done` into Unknown and the run never ends.

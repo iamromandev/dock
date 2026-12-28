@@ -194,7 +194,7 @@ class ResultsViewTest {
             server.push("""{"type":"ui","run":$id,"method":"output","params":{"text":"$text"}}""")
             ui.frames()
             // the window is 700 high, with a margin of 12 for the screen and 4 for the button
-            assertEquals(684f, ui.node("Cancel").boundsInRoot.bottom, 1f)
+            assertEquals(684f, ui.node("Cancel run").boundsInRoot.bottom, 1f)
         }
 
     private val many = (1..20).map { ResultFile("/o/$it.png", 1) }.toTypedArray()

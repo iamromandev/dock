@@ -40,6 +40,7 @@ class Session:
         work_dir=None,
         approver: approve.Approver | None = None,
         picked: Sequence[isolation.Picked] = (),
+        building: Callable[[UI, str], None] | None = None,
     ):
         self.store = store
         # who is asked whether a plugin may use a server on a paired machine (default: nobody, so a first use fails)
@@ -50,6 +51,8 @@ class Session:
         self.ui_factory = ui_factory  # plugin id -> who shows that plugin's messages
         self.work_dir = work_dir  # a flow's work folder: mounted read-write into every plugin
         self.picked = tuple(picked)  # what the plugin of the run gets in place of the in folder (fs:read:in)
+        self.building = building  # told the run's UI and a plugin id right before that plugin's image is built
+        self._run_ui: UI | None = None  # of the run under way: dev.dock.llm, which a call starts, has none
         self.verbose = verbose
         self.hub = Hub()  # all plugins of the session share one inbox
         self.procs: list[PluginProcess] = []  # start order
@@ -87,6 +90,7 @@ class Session:
                 None, "llm", forward.LLM_FORWARD_PORT
             )  # who may use it was settled per caller, before the run
             extra_env = {"DOCK_LLM_URL": forward.LLM_URL}
+        building, shown = self.building, self._run_ui or ui
         try:
             launch = isolation.prepare(
                 self.store,
@@ -94,6 +98,7 @@ class Session:
                 work_dir=work_dir,
                 **({"extra_env": extra_env} if extra_env else {}),
                 **({"picked": picked} if picked else {}),
+                **({"building": lambda: building(shown, manifest.id)} if building else {}),
             )
         except isolation.PickedError as e:  # the run failed, not the host: its text is for the user
             raise PluginError(str(e)) from None
@@ -462,9 +467,11 @@ class Session:
         # every plugin run records this home's pins (a home installed before records existed gets one now); cheap
         # when nothing changed, and a failure is only a warning
         hubpins.refresh(self.store, warn=ui.warn)
+        self._run_ui = ui
         try:
             return self._run(manifest, command, args, ui, inputs)
         finally:
+            self._run_ui = None
             self._stop_forwards()  # the run is over: its local ports are not open to the machine's other processes
 
     def _run(self, manifest: Manifest, command: str, args: list[str], ui: UI, inputs: dict | None) -> dict:

@@ -12,6 +12,8 @@ from hostkit import catalog
 from hostkit.store import Store
 from serverkit import Client
 
+from src.client import listing
+
 MANIFEST = """\
 id = "dev.dock.{name}"
 version = "{version}"
@@ -273,6 +275,26 @@ def test_an_installed_manifest_of_the_wrong_shape_does_not_cost_the_client_the_l
         c.hello()
         reply = listed(c)
     assert [p["id"] for p in reply["plugins"]] == ["dev.dock.dm"]
+
+
+def test_a_list_that_fails_is_answered_with_the_id_of_its_request(tmp_path, monkeypatch):
+    # bug: the client cannot tell which request failed, so it waits for that list for ever
+    def broken(*_args):
+        raise RuntimeError("boom")
+
+    store = Store(dockenv.make_home("dock-server-", plugin(tmp_path, "dm")))
+    with serverkit.running(store) as (url, _srv):
+        c = Client(url)
+        c.hello()
+        with monkeypatch.context() as m:
+            m.setattr(listing, "installed", broken)
+            c.send(type="list", id="L7")
+            c.send(type="list", id=["no string"])
+            failed, unnamed = c.recv(), c.recv()
+        assert (failed["type"], failed["code"], failed["id"]) == ("error", "internal", "L7")
+        assert unnamed["code"] == "internal" and "id" not in unnamed
+        assert "boom" not in failed["message"]
+        assert [p["id"] for p in listed(c)["plugins"]] == ["dev.dock.dm"]
 
 
 def test_only_true_asks_for_the_catalog(tmp_path, monkeypatch):

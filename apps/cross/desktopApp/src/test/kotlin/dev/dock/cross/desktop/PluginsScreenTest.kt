@@ -50,7 +50,7 @@ class PluginsScreenTest {
             click("More")
             repeat(5) { scroll(Offset(600f, 200f), 100f) }
             assertTrue(node("Go").boundsInRoot.height > 0f && field("f20").boundsInRoot.height > 0f)
-            assertTrue(node("Go").boundsInRoot.bottom <= node("Cancel").boundsInRoot.top)
+            assertTrue(node("Go").boundsInRoot.bottom <= node("Cancel run").boundsInRoot.top)
         }
     }
 }

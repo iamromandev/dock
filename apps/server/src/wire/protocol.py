@@ -7,8 +7,21 @@ import json
 VERSIONS = [2]
 SERVER_VERSION = "0.1.0"
 
-CLIENT_TYPES = {"hello", "list", "run", "answer", "cancel"}
-CODES = ("auth", "version", "unknown_plugin", "bad_inputs", "busy", "capacity", "bad_message", "internal")
+CLIENT_TYPES = {"hello", "list", "run", "answer", "cancel", "install", "approve", "remove"}
+CODES = (
+    "auth",
+    "version",
+    "unknown_plugin",
+    "bad_inputs",
+    "busy",
+    "capacity",
+    "bad_message",
+    "not_allowed",
+    "stale",
+    "in_use",
+    "change_failed",
+    "internal",
+)
 
 
 class ProtocolError(Exception):
@@ -32,10 +45,12 @@ def parse(text) -> dict:
     return msg
 
 
-def welcome(pick_files: bool = False) -> dict:
+def welcome(pick_files: bool = False, allow_install: bool = False) -> dict:
     msg = {"type": "welcome", "version": VERSIONS[-1], "server": SERVER_VERSION}
     if pick_files:
         msg["pick_files"] = True
+    if allow_install:
+        msg["allow_install"] = True
     return msg
 
 
@@ -66,6 +81,13 @@ def done(run: str, code: int, error: str | None = None, files=(), more: bool = F
         msg["files"] = list(files)
     if more:
         msg["more"] = True
+    return msg
+
+
+def changed(id: str, plugin: str, version: str | None = None) -> dict:
+    msg = {"type": "changed", "id": id, "plugin": plugin}
+    if version is not None:
+        msg["version"] = version
     return msg
 
 

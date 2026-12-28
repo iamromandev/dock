@@ -24,9 +24,10 @@ internal fun FakeServer.catalog(
     plugins: List<String>,
     available: List<String>,
     installed: List<String>? = null,
+    id: String = "L",
 ) {
     val ids = installed?.let { all -> ""","installed":[${all.joinToString { "\"$it\"" }}]""" }.orEmpty()
-    push("""{"type":"plugins","id":"L","plugins":[${plugins.joinToString()}],"available":[${available.joinToString()}]$ids}""")
+    push("""{"type":"plugins","id":"$id","plugins":[${plugins.joinToString()}],"available":[${available.joinToString()}]$ids}""")
 }
 
 /** The plugins screen after the server sent these plugins. */
@@ -37,8 +38,9 @@ internal fun catalogScreen(
     width: Int = 900,
     height: Int = 700,
     installed: List<String>? = null,
+    allowInstall: Boolean = false,
     test: SceneUi.(FakeServer) -> Unit,
-) = formScreen(clipboard = clipboard, width = width, height = height) { server, _ ->
+) = formScreen(clipboard = clipboard, width = width, height = height, allowInstall = allowInstall) { server, _ ->
     server.catalog(plugins, available, installed)
     frames()
     test(server)
@@ -94,8 +96,8 @@ class MissingPaneTest {
         }
     }
 
-    // AC10, R12. Bug caught: Copy puts another text on the clipboard than the one shown, or there is a button that
-    // installs.
+    // AC10, R12. Bug caught: Copy puts another text on the clipboard than the one shown, there is a button that installs, or
+    // nothing says how to get one.
     @Test
     fun theInstallCommandIsShownAndCopiedAndThereIsNoInstallButton() {
         val clipboard = FakeClipboard()
@@ -104,17 +106,17 @@ class MissingPaneTest {
             assertTrue("dock plugin install dev.dock.bg" in texts && "It asks for nothing." in texts, "$texts")
             click("Copy")
             assertEquals("dock plugin install dev.dock.bg", clipboard.text)
-            assertTrue(texts.none { it == "Install" || "--allow-install" in it }, "$texts")
+            assertTrue(TURN_ON in texts && "Install" !in texts, "$texts")
         }
     }
 
-    // AC11, R13. Bug caught: a command that the terminal refuses is offered for a plugin in several folders.
+    // AC11, R13. Bug caught: a command or a button that the server refuses is offered for a plugin in several folders.
     @Test
-    fun aPluginInSeveralFoldersOffersNoCommand() =
-        catalogScreen(emptyList(), listOf(offered("bg", ""","several":true"""))) {
+    fun aPluginInSeveralFoldersOffersNoCommandAndNoButton() =
+        catalogScreen(emptyList(), listOf(offered("bg", ""","several":true""")), allowInstall = true) {
             open("bg")
             assertTrue("It is in several catalog folders, so install it by its folder in a terminal." in texts, "$texts")
-            assertTrue("Copy" !in texts && texts.none { it.startsWith("dock plugin") }, "$texts")
+            assertTrue(texts.none { it == "Copy" || it == "Install" || it.startsWith("dock plugin") }, "$texts")
         }
 
     // R4, R9. Bug caught: after the command was run in a terminal, Refresh leaves the pane of a plugin that is now

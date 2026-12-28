@@ -2,7 +2,8 @@
 
 The server listens on `ws://127.0.0.1:<port>` (default port 7464; loopback only). Every WebSocket text message is one
 JSON object with a `"type"`. Server settings: `DOCK_SERVER_TOKEN` (or `[server] token` in `$DOCK_HOME/config.toml`),
-`--port`, `--max-runs`, `--in`, `--out`, `--pick-files` (see "Picked files").
+`--port`, `--max-runs`, `--in`, `--out`, `--pick-files` (see "Picked files"),
+`--allow-install` (see "Installing plugins").
 
 ## Handshake
 
@@ -18,7 +19,7 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 
 | Server answers | Fields |
 |---|---|
-| `welcome` | `version` (2), `server` (server version string), `pick_files?` (`true` when the server was started with `--pick-files`, else absent) |
+| `welcome` | `version` (2), `server` (server version string), `pick_files?` (`true` when the server was started with `--pick-files`, else absent), `allow_install?` (`true` when it was started with `--allow-install`, else absent) |
 
 ## Client messages (after `welcome`)
 
@@ -27,18 +28,22 @@ WebSocket upgrade (HTTP 403): only no `Origin` header, `null`, or `http(s)://loc
 | `list` | `id`, `catalog?` | List installed plugins and their commands. With `catalog: true` (only the JSON `true` counts) also what the catalog offers, see "The catalog". |
 | `run` | `id`, `plugin`, `command`, `inputs`, `picked?` | Run `plugin:command` with `inputs` (an object, or omitted for a command that declares none) and the files in `picked` (see "Picked files"). One run at a time per connection. |
 | `answer` | `ask`, `result` | Answer an `ask` frame: `ask` is the id from that frame, `result` an object (not an object: `bad_message`). An answer for an unknown or finished ask is ignored (logged on the server, no error frame). |
+| `install` | `id`, `plugin`, `version`, `grants`, `program?` | Install a plugin of the catalog, or update an installed one, see "Installing plugins". |
+| `approve` | `id`, `plugin`, `program` | Approve the own program of an installed plugin. |
+| `remove` | `id`, `plugin` | Remove an installed plugin. Not supported yet: `change_failed`. |
 | `cancel` | `run` | Cancel the run with that id if it is active; it ends with `done` code 130. No-op when idle or for another run id (no error). |
 
 ## Server messages
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `welcome` | `version`, `server`, `pick_files?` | Handshake accepted. |
+| `welcome` | `version`, `server`, `pick_files?`, `allow_install?` | Handshake accepted. |
 | `plugins` | `id`, `plugins: [{id, version, description, needs?, program?, update?, commands: [{name, summary, inputs, keywords, ui?}]}]`, `available?`, `installed?` | Reply to `list`; `needs`, `program`, `update`, `available` and `installed` are explained in "The catalog". The installed plugins are read anew for each one. `version` and `description` are those of the plugin's manifest, `keywords` the command's extra search words (an empty list when it has none). `inputs` is `null` when the command declares none (it takes whatever it is given), else a list of `{name, type, required, default}` (`type` is `string`, `int`, `bool` or `list`, a list of strings; `default` is `null` when there is none). An empty list means the command takes no inputs. `ui` is there only for a command whose manifest declares a form section (see "Form hints" in `protocol/PROTOCOL.md`): `{title?, submit?, fields?}`, where `fields` maps an input's name to `{label?, help?, group?, widget?, min?, max?, step?, choices?, accept?}` (`min`, `max` and `step` are 64-bit integers, `choices` and `accept` lists of strings; `accept` comes only with the widget `file`). Unknown keys and widgets are left out. An installed plugin whose manifest no longer loads (for example after an update of dock) is not in the list; the server logs its id and the reason. |
 | `ui` | `run`, `method`, `params` | A plugin's output for a run. `method` is one of `output`, `log`, `bar`, `table`, `panel`, `clear`, `warn`; `params` are cleaned and normalised by the server, as the CLI does (control and bidi characters become U+FFFD): `output` `{text}`, `log` `{level, message}`, `bar` `{id, label, percent, message, done}` (label and message may be `""`, percent is `null` or 0-100), `table` `{id, title, columns, rows}`, `panel` `{id, title, items}`, `clear` `{id, kind}`, `warn` `{message}`. A message that is invalid is not sent; the plugin gets the host's usual error (-32602) or a log line. |
 | `ask` | `run`, `ask`, `method`, `params` | The plugin needs input (`prompt_user`, `form`, `pick`); `ask` is a number, unique within the connection. Reply with `answer`; the run waits for it. `prompt_user` params are `{prompt, kind?}`, where `kind` is only ever `"confirm"`: a yes or no question, which a client may show as two buttons that answer the text `y` or `n` (the server passes on any text); `form` params are `{title, fields}` where each field is `{name, label, type, default, secret?, choices?}` (all text sanitised; `default` is the displayed text for a choice). `pick` params are `{title, columns, rows}` where each row is `{key, cells, group, size, ticked, blocked}`, one cell per column (all text sanitised; `group`, `size` and `blocked` may be `null`; a row with `blocked`, the reason, cannot be chosen). Answer a pick with `{keys: [key]}`, the chosen keys, possibly none; an unknown, blocked or repeated key fails the pick for the plugin. Answer a prompt with `{text}` and a form with `{values: {name: value}}`: a string for `text`, a boolean for `confirm`, and for `choice` one of the displayed `choices` strings; the server maps it to the plugin's raw value (an answer not among the choices fails the form for the plugin). `{eof: true}` ends input. After `cancel` or a disconnect the plugin gets `{"eof": true}` instead, and an ask not yet sent by then is never sent. |
-| `done` | `run`, `code`, `error?`, `files?`, `more?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. `files` and `more` are the run's result files (below). |
-| `error` | `id?`, `code`, `message` | A request failed. `id` is the request's id when it had one. |
+| `done` | `run`, `code`, `error?`, `files?`, `more?` | The run ended. `code` is the plugin's exit code, 1 when the plugin failed (then `error` says why), 130 when cancelled. A failed build of the plugin's image ends the run with code 1. `files` and `more` are the run's result files (below). |
+| `changed` | `id`, `plugin`, `version?` | The `install` or `approve` with this id was carried out; `version` is the installed one. |
+| `error` | `id?`, `code`, `message` | A request failed. `id` is the request's id when it had one. A `list` that the server fails to make gets `internal` with its id; any other message that the server fails to handle gets `internal` without one. |
 
 ## The catalog
 
@@ -69,6 +74,53 @@ A grant is `perm:<permission>` or `env:<NAME>`; the own program is only in `prog
 one catalog folder holds the id: such a plugin cannot be installed by its id. A catalog folder that cannot be read, and
 a plugin in it that does not load, has a version that is not dotted numbers or has an own program whose command is not
 printable, is left out and logged. A wrong `[catalog]` table is logged and gives an empty catalog.
+
+## Installing plugins
+
+With `--allow-install` (off by default, takes no value) a client may install, update and approve plugins. Without it
+each of `install`, `approve` and `remove` gets `not_allowed`, before the server reads or checks anything else.
+
+```json
+{"type": "install", "id": "i1", "plugin": "dev.dock.bgremove", "version": "0.1.0",
+ "grants": ["perm:network", "perm:fs:write:cwd", "perm:fs:read:in", "env:DOCK_BGREMOVE_URL"],
+ "program": {"command": "uv run --project server python server/src/serve.py", "port": 7868}}
+```
+
+A plugin is named by its id only and taken from the catalog; a folder is an unknown id. The request repeats what the user
+was shown: `version`, and in `grants` everything the plugin asks for when it is not installed (`available[].grants`), or
+only what is new for an update (`update.adds`); order and repeated entries do not matter. The server copies the plugin to
+a private folder, compares the copy with the request and installs that copy. When id, version or grants differ, or the
+`program` of the request is not the plugin's, or the version is not newer than the installed one, nothing is changed and
+the answer is `stale`: list again and ask the user again. A plugin that several catalog folders hold is refused with
+`change_failed`, and so is one whose id differs from an installed one only in upper and lower case.
+
+`program` says that the user allowed the plugin's own program, with exactly this command and port as the list shows them.
+Leave it out to install without that approval: dock then never starts the program, and `approve` with the same `program`
+can allow it later without a reinstall. A program that has changed since the list is then not `stale`: the plugin is
+installed and the program is not approved. An update keeps an approval that holds for the same command and port; for
+another one it is lost, unless the request has the new `program`. An installed program whose command has unprintable
+characters can only be approved in a terminal.
+
+The request is answered by `changed`, or by `error` with its id. It runs beside the connection's run, and one change at a
+time per connection (else `busy`). A change that has started is finished or undone, also when the client disconnects or
+the server is stopped with one Ctrl-C. A second Ctrl-C ends the server at once, and what was being copied may stay behind
+in the plugin's folder. A failed change leaves the installed version and its approval as they were. A change waits up to
+30 seconds for one that another process or client makes, then it fails with `change_failed`.
+
+`install` gets `in_use` while a run on this server uses the plugin, as its own or as one it needs, or while another client
+changes it. A `run` of a plugin that is being changed, or that needs such a one, gets `in_use` too. Runs in a terminal, a
+flow or the queue are not known to the server. The next request after the run's `done` or the change's answer works.
+
+An install does not build the plugin's image: the first run does. The client of that run then gets a `warn` message that
+the plugin is being prepared, which can take minutes.
+
+The server's log has one line for each change that was made: the id, the old and new version, the grants and whether the
+own program is approved.
+
+What the option gives away: **anyone who has the token** can install every plugin of the catalog with all it asks for,
+have its image built, and have its own program started on the server's machine, outside the container and as the user of
+the server. The server cannot tell whether a person saw the question. It takes no folder and no path, so what can be
+installed is what the owner of the machine put in the catalog's folders.
 
 ## Picked files
 
@@ -139,9 +191,13 @@ non-zero `code`, `done` has neither key.
 |---|---|
 | `auth` | Missing or wrong token, or the first message was not `hello`. The connection closes. |
 | `version` | `hello` asked for an unsupported version. The connection closes. |
-| `unknown_plugin` | `run` named a plugin or command that is not installed. |
+| `unknown_plugin` | `run` named a plugin or command that is not installed, `install` an id that the catalog does not have, or `approve` one that is not installed. |
 | `bad_inputs` | `run` inputs are not an object, or do not fit the command's declared inputs (missing required, wrong type, unknown key, any input for a command that declares none), or the `picked` files are refused (see "Picked files"). Declared defaults are filled in. |
-| `busy` | `run` while this connection already has an active run. |
+| `busy` | `run` while this connection already has an active run, or a change while it already has one under way. |
+| `not_allowed` | `install`, `approve` or `remove`, and the server runs without `--allow-install`. |
+| `stale` | `install` or `approve` does not match what the catalog or the installed plugin has now. Nothing was changed. |
+| `in_use` | A run uses the plugin to install or update, or the plugin to run (or one it needs) is being changed. The message names the plugin. |
+| `change_failed` | An `install` or `approve` could not be carried out, for the reason in the message. Nothing was changed. |
 | `capacity` | The server is already running `--max-runs` runs (a slot is taken when the run starts). |
 | `bad_message` | Not JSON, not an object, unknown `type`, or missing fields. The connection stays open. |
 | `internal` | The server failed while handling a message. Details stay in the server log; the connection stays open. |
@@ -150,7 +206,7 @@ non-zero `code`, `done` has neither key.
 
 When the client disconnects, the server cancels the active run (as `cancel` would), releases any `ask` it waits on
 (the plugin gets `{"eof": true}`), waits up to 10 seconds for it to stop, then stops its containers and frees its slot.
-Frames the run still sends to the closed socket are dropped.
+Frames the run still sends to the closed socket are dropped. A change that is under way is finished.
 
 Error text sent to clients (`done.error`, `error.message`) has host folders replaced by `<dock>`. `done.files` is the one
 field in which the server itself sends host paths; what a plugin writes in its messages may hold paths too.

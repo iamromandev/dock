@@ -40,6 +40,20 @@ class ClientStateTest {
         assertEquals(setOf("a"), reduce(ClientState(), ServerFrame.Plugins("L1", plugins)).installed)
     }
 
+    // R20. Bug caught: a failed or lost list request counts as answered, or one whose failure had no id is waited for after a
+    // later list with the catalog has come.
+    @Test
+    fun onlyAListAnswersItsRequestAndThoseBeforeIt() {
+        val open = ClientState(listing = setOf("1", "2", "3"))
+
+        fun ids(s: ClientState) = s.listing to s.listed
+        assertEquals(setOf("3") to setOf("1", "2"), ids(reduce(open, ServerFrame.Plugins("2", emptyList(), installed = emptySet()))))
+        assertEquals(setOf("1", "3") to setOf("2"), ids(reduce(open, ServerFrame.Plugins("2", emptyList()))))
+        assertEquals(open.listing to emptySet(), ids(reduce(open, ServerFrame.Plugins("other", emptyList(), installed = emptySet()))))
+        assertEquals(setOf("1", "3") to emptySet(), ids(reduce(open, ServerFrame.Error("2", "internal", "m"))))
+        assertEquals(emptySet<String>() to emptySet<String>(), ids(connectionLost(open)))
+    }
+
     // AC9. Bug caught: an error is dropped, or attached to the wrong request.
     @Test
     fun everyErrorCodeIsAttachedToItsRequest() {
@@ -61,6 +75,25 @@ class ClientStateTest {
     @Test
     fun theWelcomeSaysWhetherFilesCanBePicked() {
         assertEquals(ConnState.Connected("s", true), reduce(ClientState(), ServerFrame.Welcome(2, "s", true)).conn)
+    }
+
+    // R14, R22. Bug caught: the end of a change is taken from another request, its reason also shows among the errors, or
+    // a change stays under way for good after the connection dropped.
+    @Test
+    fun aChangeEndsWithItsAnswerOrWithTheConnection() {
+        val open = changeStarted(running(), "i1", "p", ChangeKind.Update)
+        assertEquals(open, reduce(open, ServerFrame.Changed("other", "p", "2")))
+        assertNull(reduce(open, ServerFrame.Error("other", "stale", "m")).change!!.end)
+
+        val done = reduce(open, ServerFrame.Changed("i1", "p", "2"))
+        assertEquals(ChangeState("i1", "p", ChangeKind.Update, ChangeEnd.Done("2")), done.change)
+        val refused = reduce(open, ServerFrame.Error("i1", "in_use", "a run uses p"))
+        assertEquals(ChangeEnd.Refused("in_use", "a run uses p"), refused.change!!.end)
+        assertEquals(emptyMap(), refused.errors)
+        assertEquals("r1", refused.run!!.id)
+
+        assertEquals(ChangeEnd.Lost, connectionLost(open).change!!.end)
+        assertEquals(done.change, connectionLost(done).change)
     }
 
     // AC2. Bug caught: an auth or version rejection leaves the client looking connected.

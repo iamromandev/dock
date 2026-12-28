@@ -1,4 +1,4 @@
-"""dock-server entry point: dock-server [--port N] [--max-runs N] [--in DIR] [--out DIR] [--pick-files]"""
+"""dock-server entry point: dock-server [--port N] [--max-runs N] [--in DIR] [--out DIR] [--pick-files] [--allow-install]"""
 
 from __future__ import annotations
 
@@ -31,6 +31,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.info("listening on ws://%s:%s", cfg.host, srv.socket.getsockname()[1])
     if cfg.pick_files:
         logging.info("--pick-files is on: a client with the token can have a plugin read any file you can read")
+    if cfg.allow_install:
+        logging.info(
+            "--allow-install is on: a client with the token can install plugins of the catalog and approve the "
+            "programs they start on this Mac"
+        )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

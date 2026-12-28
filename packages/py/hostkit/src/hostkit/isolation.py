@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import unicodedata
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -299,8 +299,11 @@ def _resolved(store) -> Config:
     return replace(cfg, runtime=resolve_runtime(cfg, store))
 
 
-def ensure_image(cfg: Config, store, m: Manifest, force: bool = False) -> None:
-    """Build the plugin's image unless it exists (or always, with force). Output goes to the plugin log."""
+def ensure_image(
+    cfg: Config, store, m: Manifest, force: bool = False, building: Callable[[], None] | None = None
+) -> None:
+    """Build the plugin's image unless it exists (or always, with force). Output goes to the plugin log. `building` is
+    called once, right before a build starts."""
     tag = image_tag(m)
     if not force:
         try:
@@ -311,6 +314,8 @@ def ensure_image(cfg: Config, store, m: Manifest, force: bool = False) -> None:
             return
 
     log_path = store.log_path(m.id)
+    if building is not None:
+        building()
     store.notice(f"dock: building image {tag} …")
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} build {tag}\n")
@@ -502,9 +507,11 @@ def prepare(
     work_dir=None,
     extra_env: Mapping[str, str] | None = None,
     picked: Sequence[Picked] = (),
+    building: Callable[[], None] | None = None,
 ) -> Launch:
     """Decide how to spawn `m`: in a container, building its image first if needed. `extra_env`: see container_env.
-    With `picked`, a plugin with fs:read:in gets those files and no in folder; PickedError when one changed."""
+    With `picked`, a plugin with fs:read:in gets those files and no in folder; PickedError when one changed.
+    `building`: see ensure_image."""
     cfg = _resolved(store)
     _require_dockerfile(m)
     cwd = cwd or os.getcwd()
@@ -519,7 +526,7 @@ def prepare(
         _mountable(m, in_dir, "in folder (fs:read:in)")
     if work_dir is not None:
         _mountable(m, work_dir, "work folder")
-    ensure_image(cfg, store, m)
+    ensure_image(cfg, store, m, **({"building": building} if building else {}))
     if picked_mounts:
         _check_picked(store, picked)
 

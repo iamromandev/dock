@@ -1,4 +1,4 @@
-"""One client connection: the handshake, then list and run."""
+"""One client connection: the handshake, then list, run and the changes of the installed plugins."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hmac
 import itertools
 import json
 import logging
+import os
 import re
 import threading
 import traceback
@@ -15,13 +16,16 @@ from hostkit.inputs import UsageError, check_values
 from hostkit.lifecycle import Session
 from hostkit.manifest import ManifestError
 from hostkit.process import PluginError
+from hostkit.ui import UI
 from websockets.exceptions import ConnectionClosed
 
-from src.client import listing
+from src.client import changes, listing
 from src.client.asks import Asks
+from src.client.hide import hide, scrub
 from src.client.picked import take
 from src.client.remote_ui import RemoteUI
 from src.client.results import result_files
+from src.client.uses import Hold, Uses
 from src.wire import protocol
 from src.wire.protocol import ProtocolError
 
@@ -37,13 +41,6 @@ def origin_allowed(origin: str | None) -> bool:
     return origin is None or origin == "null" or _LOCAL_ORIGIN.fullmatch(origin) is not None
 
 
-def scrub(text: str, paths) -> str:
-    """`text` without absolute host paths (longest first): clients get no view of the host's folders."""
-    for p in sorted({str(p) for p in paths if len(str(p)) > 1}, key=len, reverse=True):
-        text = text.replace(p, "<dock>")
-    return text
-
-
 def failure(e: BaseException) -> str:
     """The error's type and stack and those of the errors behind it, without their text: it may name a picked file."""
     error: traceback.TracebackException | None = traceback.TracebackException.from_exception(e)
@@ -55,22 +52,25 @@ def failure(e: BaseException) -> str:
 
 
 class Connection:
-    def __init__(self, ws, cfg, store, slots: threading.BoundedSemaphore):
+    def __init__(self, ws, cfg, store, slots: threading.BoundedSemaphore, uses: Uses | None = None):
         self.ws = ws
         self.cfg = cfg
         self.store = store
         self.slots = slots
+        self.uses = uses or Uses()  # shared by the server's connections
+        self.changing = False  # whether a change this client asked for is under way
         self.run_id: str | None = None  # the active run, None when idle
         self.worker: threading.Thread | None = None
         self.session: Session | None = None
         self.asks: Asks | None = None  # the active run's open questions
         self._close_lock = threading.Lock()
-        self._closing: set[Session] = set()  # sessions whose close() has started
+        self._closing: dict[Session, threading.Event] = {}  # sessions whose close() has started -> it has ended
         self._ask_ids = itertools.count(1)  # unique per connection, across runs
 
     def _hide(self, text: str) -> str:
         d = self.cfg.dirs
-        return scrub(text, [self.store.home, d.in_dir, d.out_dir])
+        folders = [str(p) for p in (self.store.home, d.in_dir, d.out_dir) if p is not None]
+        return scrub(text, [*folders, *(os.path.realpath(p) for p in folders)])
 
     def send(self, msg: dict) -> None:
         try:
@@ -116,13 +116,18 @@ class Connection:
         """Close the session exactly once: the worker (normal end) and the handler (after the join timeout) both
         call this, and a second close() racing a stuck first one must not touch the same containers."""
         with self._close_lock:
-            if session in self._closing:
-                return
-            self._closing.add(session)
+            closed = self._closing.get(session)
+            if closed is None:
+                self._closing[session] = threading.Event()
+        if closed is not None:
+            closed.wait(JOIN_TIMEOUT)  # the caller may go on to free the plugins: their containers must be gone
+            return
         try:
             session.close()
         except Exception as e:
             self._log_failure(session, f"closing the session of run {self.run_id}", e)
+        finally:
+            self._closing[session].set()
 
     @staticmethod
     def _log_failure(session: Session, what: str, e: Exception) -> None:
@@ -152,7 +157,7 @@ class Connection:
         version = msg.get("version")
         if type(version) is not int or version not in protocol.VERSIONS:
             return self._reject("version", f"unsupported version; supported: {protocol.VERSIONS}")
-        self.send(protocol.welcome(self.cfg.pick_files))
+        self.send(protocol.welcome(self.cfg.pick_files, self.cfg.allow_install))
         return True
 
     def _dispatch(self, msg: dict) -> None:
@@ -165,6 +170,8 @@ class Connection:
             self._answer(msg)
         elif kind == "cancel":
             self._cancel(msg)
+        elif kind in changes.KINDS:
+            self._change(msg)
         else:
             raise ProtocolError("bad_message", f"unexpected message type {kind!r}")
 
@@ -186,6 +193,14 @@ class Connection:
             asks.release_all()
 
     def _list(self, msg: dict) -> None:
+        try:
+            self._send_list(msg)
+        except Exception:
+            log.exception("making the list of plugins failed")
+            req = msg.get("id")  # named, or the client waits for this list for ever
+            self.send(protocol.error("internal", "the server failed to list the plugins", id=req if isinstance(req, str) else None))
+
+    def _send_list(self, msg: dict) -> None:
         def left_out(pid: str, e: ManifestError) -> None:
             log.warning("plugin %s is left out of the list: %s", pid, e)
 
@@ -198,6 +213,51 @@ class Connection:
         ids = list(self.store.index()) if shelf else None
         self.send(protocol.plugins(msg.get("id"), items, offered, ids))
 
+    def _change(self, msg: dict) -> None:
+        """Install, update, approve or remove on a thread of its own: the run of this connection goes on meanwhile."""
+        req = msg.get("id")
+        if not self.cfg.allow_install:  # before anything is read or checked: the answer tells nothing else
+            self.send(protocol.error("not_allowed", changes.OFF, id=req if isinstance(req, str) else None))
+            return
+        if not isinstance(req, str):
+            raise ProtocolError("bad_message", f"{msg['type']} needs a string id")
+        try:
+            changes.check(msg)
+        except ProtocolError as e:
+            self.send(protocol.error(e.code, e.message, id=req))
+            return
+        if self.changing:
+            self.send(protocol.error("busy", "this connection already has a change under way", id=req))
+            return
+        hold = None
+        if msg["type"] == "install":  # an approval replaces no file, so a run may go on beside it
+            hold = self.uses.change(msg["plugin"])
+            if isinstance(hold, str):
+                text = f"{hold} is used by a run or being changed; try again when that has ended"
+                self.send(protocol.error("in_use", text, id=req))
+                return
+        self.changing = True
+        try:
+            # not a daemon: neither a disconnect nor the end of the server leaves a change half done
+            threading.Thread(target=self._carry_out, args=(msg, hold), name=f"change {req}", daemon=False).start()
+        except Exception:
+            self._changed(hold)
+            log.exception("a change could not be started")
+            self.send(protocol.error("internal", changes.FAILED, id=req))
+
+    def _carry_out(self, msg: dict, hold: Hold | None) -> None:
+        reply = protocol.error("internal", changes.FAILED, id=msg["id"])
+        try:
+            reply = changes.carry_out(msg, self.cfg, self.store)
+        finally:
+            self._changed(hold)  # before the answer, so that the client's next request works
+            self.send(reply)
+
+    def _changed(self, hold: Hold | None) -> None:
+        if hold is not None:
+            hold.release()
+        self.changing = False
+
     def _run(self, msg: dict) -> None:
         req = msg.get("id")
         plugin, command, inputs = msg.get("plugin"), msg.get("command"), msg.get("inputs")
@@ -209,37 +269,65 @@ class Connection:
         if self.run_id is not None:
             self.send(protocol.error("busy", "this connection already has an active run", id=req))
             return
+        # before the plugin is read, so that no change can come between that and the run
+        hold = self.uses.run([plugin])
+        if isinstance(hold, str):
+            self.send(protocol.error("in_use", self._being_changed(hold), id=req))
+            return
+        started = False
+        try:
+            started = self._start(req, msg, hold)
+        finally:
+            if not started:
+                hold.release()
+
+    @staticmethod
+    def _being_changed(plugin: str) -> str:
+        return f"{plugin} is being changed; try again when that has ended"
+
+    def _start(self, req: str, msg: dict, hold: Hold) -> bool:
+        """Start the run; False when it is refused. From then on its worker releases `hold`."""
+        plugin, command, inputs = msg["plugin"], msg["command"], msg.get("inputs")
         try:
             manifest, name = self.store.resolve(f"{plugin}:{command}")
         except ManifestError as e:
-            self.send(protocol.error("unknown_plugin", self._hide(str(e)), id=req))
-            return
+            self.send(protocol.error("unknown_plugin", hide(str(e), self.cfg, self.store), id=req))
+            return False
         cmd = manifest.command(name)
         if cmd is None:
             self.send(protocol.error("unknown_plugin", f"{plugin} has no command '{command}'", id=req))
-            return
+            return False
         try:
             names, picked = take(msg.get("picked"), cmd, inputs, self.cfg.pick_files, self.store)
             checked = self._check_inputs(cmd, {**(inputs or {}), **names} if names else inputs)
         except UsageError as e:
             self.send(protocol.error("bad_inputs", str(e), id=req))
-            return
+            return False
+        changing = hold.add(manage.needs(manifest))
+        if changing is not None:
+            self.send(protocol.error("in_use", self._being_changed(changing), id=req))
+            return False
         if not self.slots.acquire(blocking=False):
             self.send(protocol.error("capacity", "the server is already running its maximum number of runs", id=req))
-            return
+            return False
         try:
             # begin() on this thread, before the worker exists: a cancel from a disconnect can never be dropped as stale
             asks = Asks(self._ask_ids)
-            session = Session(self.store, lambda _plugin: RemoteUI(self.send, req, asks), picked=picked)
+            session = Session(self.store, lambda _plugin: RemoteUI(self.send, req, asks), picked=picked, building=self._building)
             session.begin()
             self.session, self.asks = session, asks
             self.run_id = req
-            self.worker = threading.Thread(target=self._work, args=(req, session, manifest, name, checked), daemon=True)
+            self.worker = threading.Thread(target=self._work, args=(req, session, manifest, name, checked, hold), daemon=True)
             self.worker.start()
+            return True
         except BaseException:
             self.run_id = None
             self.slots.release()
             raise
+
+    @staticmethod
+    def _building(ui: UI, plugin: str) -> None:
+        ui.warn(f"Preparing {plugin}: its image is built once, which can take minutes.")
 
     @staticmethod
     def _check_inputs(cmd, inputs: dict | None) -> dict | None:
@@ -249,7 +337,7 @@ class Connection:
         checked = check_values(cmd.inputs, inputs or {})
         return checked if cmd.inputs else None
 
-    def _work(self, run_id: str, session: Session, manifest, command: str, inputs: dict | None) -> None:
+    def _work(self, run_id: str, session: Session, manifest, command: str, inputs: dict | None, hold: Hold) -> None:
         """One run in its own Session. Always ends with exactly one `done`."""
         code, error = 0, None
         files, more = [], False
@@ -261,6 +349,9 @@ class Connection:
         except PluginError as e:
             log.info("run %s failed: %s", run_id, type(e).__name__ if session.picked else e)
             code, error = 1, self._hide(str(e))
+        except ManifestError as e:  # a failed build, no container runtime, a folder that is not mounted
+            log.info("run %s failed: %s", run_id, type(e).__name__ if session.picked else e)
+            code, error = 1, hide(str(e), self.cfg, self.store)
         except Exception as e:  # a host failure must still end the run for the client
             self._log_failure(session, f"run {run_id} failed", e)
             code, error = 1, f"internal error: {type(e).__name__}"
@@ -268,6 +359,7 @@ class Connection:
             self._close_session(session)
             self.run_id = None
             self.slots.release()
+            hold.release()  # its containers are gone; before `done`, so that the client's next request works
         self.send(protocol.done(run_id, code, error, files, more))
 
     def _results(self, session: Session, run_id: str, outputs: object) -> tuple[list[dict], bool]:

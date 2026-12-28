@@ -216,6 +216,39 @@ class LiveServerTest {
         }
     }
 
+    // AC16, AC17, AC18. Bug caught: `allow_install`, an answer or a request is not in the shape that the server uses, so that
+    // what was shown is stale, or a program is approved without a yes.
+    @Test
+    fun installsAPluginOfTheCatalogAsShownAndItsProgramAllowedLater() {
+        connect()
+        assertEquals(true, assertIs<ConnState.Connected>(client.state.value.conn).allowInstall)
+
+        suspend fun list(): ClientState {
+            val id = client.list(catalog = true)
+            return await(30_000) { client.state.first { id !in it.listing } }
+        }
+
+        suspend fun end(request: String?): ChangeEnd? {
+            checkNotNull(request) { "the change was not sent" }
+            return await(60_000) { client.state.first { it.change?.end != null } }.change!!.end
+        }
+        runBlocking {
+            val offer = list().available.single { it.id == LiveServer.OFFERED }
+            val wanted = offer.wantedInstall(emptySet())!!
+            assertEquals(ChangeEnd.Refused::class, end(client.install(wanted.plugin, wanted.version, emptyList(), null))!!::class)
+            assertEquals(ChangeEnd.Done("0.1.0"), end(client.install(wanted.plugin, wanted.version, wanted.grants, null)))
+            val after = list()
+            assertTrue(after.available.none { it.id == LiveServer.OFFERED })
+            val approval =
+                after.plugins
+                    .single { it.id == LiveServer.OFFERED }
+                    .wantedApproval()!!
+            assertEquals(ProgramInfo("serve 'a b'", 2000), approval.program)
+            assertEquals(ChangeEnd.Done("0.1.0"), end(client.approve(approval.plugin, approval.program!!)))
+            assertEquals(null, list().plugins.single { it.id == LiveServer.OFFERED }.wantedApproval())
+        }
+    }
+
     // Bug caught: a wrong token is reported as anything but an authentication failure.
     @Test
     fun wrongTokenIsRefused() {

@@ -10,14 +10,16 @@ from websockets.sync.server import Server
 from websockets.sync.server import serve as ws_serve
 
 from src.client.conn import Connection, origin_allowed
+from src.client.uses import Uses
 
 
 def serve(cfg, store) -> Server:
     """A server bound to cfg.host:cfg.port (port 0 picks a free one: read it from `.socket`). Call serve_forever()."""
     slots = threading.BoundedSemaphore(cfg.max_runs)
+    uses = Uses()
 
     def handler(ws) -> None:
-        Connection(ws, cfg, store, slots).handle()
+        Connection(ws, cfg, store, slots, uses).handle()
 
     def check_origin(_ws, request):
         if not origin_allowed(request.headers.get("Origin")):

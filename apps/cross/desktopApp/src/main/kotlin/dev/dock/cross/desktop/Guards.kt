@@ -1,5 +1,7 @@
 package dev.dock.cross.desktop
 
+import dev.dock.cross.ChangeEnd
+import dev.dock.cross.ChangeState
 import dev.dock.cross.ConnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,6 +29,16 @@ fun screenFor(
         conn is ConnState.Connected -> Screen.Plugins
         conn is ConnState.Disconnected && last != null -> Screen.Reconnect
         else -> Screen.Connect
+    }
+
+/** What to say about a change whose answer never came, or null when there is none; [connected]: again. */
+fun lostText(
+    change: ChangeState?,
+    connected: Boolean,
+): String? =
+    change?.takeIf { it.end == ChangeEnd.Lost }?.let {
+        val then = if (connected) "Refresh shows the result." else "The list shows the result after connecting again."
+        "The connection was lost while ${it.plugin} was being changed. $then"
     }
 
 /** The connect form starts from the last connection when there is one, else from the saved settings. */
