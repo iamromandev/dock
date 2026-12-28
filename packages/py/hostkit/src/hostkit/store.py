@@ -1,6 +1,7 @@
 """The local plugin store under $DOCK_HOME (default ~/.dock).
 
 plugin/<id>/<version>/    installed plugin files
+plugin/.gone-<id>-*/      the files of a plugin that is being removed (Store.settle)
 index.json                cached manifests -> command lookup without spawning anything
 index.lock                held while the installed plugins change (Store.changing)
 data/<id>/                each plugin's private data dir
@@ -15,6 +16,7 @@ config.toml               optional; [container] runtime names the container runt
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import functools
 import json
@@ -25,7 +27,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from hostkit import catalog, isolation, kit, server
@@ -33,6 +35,9 @@ from hostkit.manifest import Manifest, ManifestError, NotAContainerPlugin, check
 from hostkit.notice import default_notice
 
 LOCK_WAIT = 30.0  # seconds a change of the installed plugins waits for its turn
+
+
+_GONE = ".gone-"  # begins the folder that holds a plugin while it is removed; no plugin id starts with "."
 
 
 class StoreBusy(ManifestError):
@@ -125,6 +130,38 @@ def _make_writable(path: Path) -> None:
         path.chmod(mode | 0o200)
 
 
+def _delete(path: Path) -> Exception | None:
+    """Delete a file, a link or a folder tree as far as possible; why something is left, if anything is.
+
+    Links are deleted, never followed, not even `path` itself."""
+    failed: list[Exception] = []
+    if path.is_dir() and not path.is_symlink():
+        _open_folders(path)
+        shutil.rmtree(path, onexc=lambda _call, _path, e: failed.append(e))  # goes on after each
+    else:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            failed.append(e)
+    return failed[0] if failed and os.path.lexists(path) else None
+
+
+def _open_folders(path: Path) -> None:
+    """Give the owner access to every folder of a tree, to empty it; where that fails, deleting says why."""
+    with suppress(OSError):
+        path.chmod(path.stat().st_mode | 0o700)
+    for here, dirs, _files in os.walk(path):  # each folder is opened before os.walk goes into it
+        for folder in (Path(here, name) for name in dirs):
+            with suppress(OSError):
+                if not folder.is_symlink():
+                    folder.chmod(folder.stat().st_mode | 0o700)
+
+
+def _disk_full(e: BaseException) -> bool:
+    cause = e.__cause__ if isinstance(e, ManifestError) else e
+    return isinstance(cause, OSError) and cause.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
 def _in_turn(method):
     """A method of Store that runs whole inside `changing()`."""
 
@@ -147,7 +184,8 @@ class Store:
         self.index_path = self.home / "index.json"
         self.history_path = self.home / "history"
         self._warned_idle_timeout = False
-        self._turn = threading.local()  # .depth: how often this thread is inside changing()
+        # .depth: how often this thread is inside changing(); .settled: see settle()
+        self._turn = threading.local()
         self.notice = notice or default_notice  # every line the core says to the user
         self.dirs = None  # paths.Dirs, set by main() once the in/out folders are resolved
         for d in (self.plugin_dir, self.data_root, self.logs_dir):
@@ -198,7 +236,7 @@ class Store:
                     if time.monotonic() >= end:
                         raise StoreBusy from None
                     time.sleep(0.05)
-            self._turn.depth = 1
+            self._turn.depth, self._turn.settled = 1, {}
             try:
                 yield
             finally:
@@ -218,6 +256,7 @@ class Store:
                 raise ManifestError(  # on a disk that ignores case they would share one folder
                     f"{manifest.id} differs only in upper and lower case from the installed {other}; remove that first"
                 )
+        cut_off = self.settle(manifest.id)
         plugin_root = dest.parent
         if plugin_root.is_symlink():
             raise ManifestError(f"{plugin_root} is a symlink; not installing through it")
@@ -264,7 +303,7 @@ class Store:
         finally:
             _make_writable(stage)  # a read-only old install would stop the removal
             shutil.rmtree(stage, ignore_errors=True)  # never follows a link
-        if reinstall:
+        if reinstall or cut_off:  # a removal that was cut off may have left its image
             isolation.forget_image(self, installed)
         return installed
 
@@ -274,6 +313,7 @@ class Store:
 
         The old folder goes only after the index names the new version; a failed install changes nothing.
         """
+        self.settle(plugin_id)
         entry = self.index().get(plugin_id)
         if entry is None:  # removed while this change waited for its turn
             raise ManifestError(f"{plugin_id} is not installed")
@@ -326,10 +366,16 @@ class Store:
 
     @_in_turn
     def remove(self, plugin_id: str) -> None:
+        """Move the plugin's folder aside, take it from the index, then delete its files: it is removed whole or
+        not at all. Files that cannot be deleted after that are said, not raised.
+
+        On a full disk the first two steps fail for want of space, so there the files are deleted before the
+        index is written: only then can a failure leave a plugin that is listed without its files."""
+        self.settle(plugin_id)
         idx = self.index()
         if plugin_id not in idx:
             raise ManifestError(f"{plugin_id} is not installed")
-        folder = self.plugin_dir / plugin_id
+        folder = child(self.plugin_dir, plugin_id, "plugin id")
         try:
             installed = Manifest.load(
                 Path(idx[plugin_id]["path"]), any_api=True
@@ -337,22 +383,115 @@ class Store:
         except ManifestError, OSError, KeyError:
             installed = None  # damaged or old install: there is nothing to name an image by
         self._stop_server(plugin_id)  # it runs from this folder
-        _make_writable(folder)
+        del idx[plugin_id]
+        stage, ended, full = None, None, False
         try:
-            if folder.is_symlink():
-                folder.unlink()  # only the link: what it points to is not ours
-            else:
-                shutil.rmtree(folder)
-        except FileNotFoundError:
-            pass  # already gone: only the index entry was left
+            try:
+                if folder.is_dir() and not folder.is_symlink():
+                    # macOS moves no folder that cannot be written
+                    folder.chmod(folder.stat().st_mode | 0o700)
+                stage = Path(tempfile.mkdtemp(dir=self.plugin_dir, prefix=f"{_GONE}{plugin_id}-"))
+                if os.path.lexists(folder):  # else only the index entry was left
+                    folder.rename(stage / "old")  # of a link only the link: what it points to is not ours
+            except OSError as e:
+                raise ManifestError(f"cannot remove {folder}: {e}") from e
+            self._save_index(idx)
+        except BaseException as e:
+            listed = self._still_listed(plugin_id)
+            full = listed is True and _disk_full(e)
+            if listed is not False and not full:
+                self._put_folder_back(stage, folder)
+                raise
+            # removed, or about to be: its files go too before an interrupt goes on
+            ended = None if isinstance(e, Exception) else e
+        try:
+            if installed is not None:  # before the files: they tell `settle` that a removal was cut off
+                isolation.forget_image(self, installed)
+        finally:
+            if full:
+                self._delete_and_unlist(plugin_id, folder, idx)
+            elif stage is not None:
+                self._delete_or_say(stage, f"{plugin_id} is removed, but its files")
+        if ended is not None:
+            raise ended
+
+    def _still_listed(self, plugin_id: str) -> bool | None:
+        """None when the index cannot be read: then nothing may be deleted."""
+        try:
+            return plugin_id in self.index()
+        except (OSError, ValueError):
+            return None
+
+    def _put_folder_back(self, stage: Path | None, folder: Path) -> None:
+        """Undo the first half of a removal; what cannot be put back is kept, and said."""
+        if stage is None:
+            return
+        old = stage / "old"
+        try:
+            if os.path.lexists(old):
+                old.rename(folder)
+            stage.rmdir()
+        except OSError as e:
+            self.notice(f"dock: could not put {old} back to {folder}: {e}")
+
+    def _delete_and_unlist(self, plugin_id: str, folder: Path, idx: dict) -> None:
+        """Remove a plugin on a full disk: its files, wherever they are by now, make room for `idx`."""
+        for path in (folder, *self._leftovers(plugin_id)):
+            self._delete_or_say(path, f"{plugin_id} is removed, but its files")
+        try:
+            self._save_index(idx)
         except OSError as e:
             raise ManifestError(
-                f"cannot remove {folder}: {e}"
-            ) from e  # the index keeps it: it is still there
-        del idx[plugin_id]
-        self._save_index(idx)
-        if installed is not None:
-            isolation.forget_image(self, installed)  # a later install of the same version must not reuse it
+                f"the files of {plugin_id} are deleted, but it is still listed: "
+                f"cannot write {self.index_path}: {e}; free some space and remove it again"
+            ) from e
+
+    def _delete_or_say(self, path: Path, what: str) -> None:
+        """Delete all of `path` that can be deleted; one notice about `what` when something is left."""
+        why: object = "interrupted"
+        try:
+            why = _delete(path)
+        finally:
+            if why is not None:
+                self.notice(f"dock: {what} in {path} could not be deleted: {why}")
+
+    def _leftovers(self, plugin_id: str) -> list[Path]:
+        """The hidden folders of removals of exactly this plugin; the random end of mkdtemp holds no "-"."""
+        return sorted(p for p in self.plugin_dir.iterdir() if p.name.rpartition("-")[0] == _GONE + plugin_id)
+
+    @_in_turn
+    def settle(self, plugin_id: str) -> bool:
+        """Finish or undo a removal of this plugin that was cut off, as by a kill; whether there was one.
+
+        A plugin that is listed without its folder gets it back, everything else is deleted. What cannot be
+        settled is said once and stops nothing. To be called before a change reads the plugin; only the first
+        call in a turn acts."""
+        settled: dict[str, bool] = self._turn.settled
+        if plugin_id not in settled:
+            try:
+                found = self._leftovers(plugin_id)
+            except OSError as e:
+                self.notice(f"dock: could not look for what earlier removals of {plugin_id} left: {e}")
+                found = []
+            settled[plugin_id] = bool(found)
+            if found:
+                self._settle(plugin_id, found)
+        return settled[plugin_id]
+
+    def _settle(self, plugin_id: str, found: list[Path]) -> None:
+        folder = child(self.plugin_dir, plugin_id, "plugin id")
+        entry = self.index().get(plugin_id)
+        held = [stage for stage in found if not stage.is_symlink() and os.path.lexists(stage / "old")]
+        if entry is not None and held and not os.path.lexists(folder):
+            version = entry["version"]
+            self._put_folder_back(
+                next((stage for stage in held if os.path.lexists(stage / "old" / version)), held[0]), folder
+            )
+            if not os.path.lexists(folder):
+                return  # said; the files are all there is of the plugin
+        for stage in found:
+            if os.path.lexists(stage):
+                self._delete_or_say(stage, f"what an earlier removal of {plugin_id} left")
 
     def _stop_server(self, plugin_id: str) -> None:
         """Stop the server dock started for this plugin, if any; a failure is said, not raised."""

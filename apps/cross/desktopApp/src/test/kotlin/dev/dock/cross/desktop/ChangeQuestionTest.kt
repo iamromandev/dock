@@ -10,10 +10,14 @@ import dev.dock.cross.ProgramInfo
 import dev.dock.cross.Question
 import dev.dock.cross.Wanted
 import dev.dock.cross.wantedInstall
+import dev.dock.cross.wantedRemoval
+import dev.dock.cross.wantedUpdate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +38,13 @@ private fun updated(
 
 /** What asks for a change, without its id. */
 private val FakeServer.changes: List<String>
-    get() = (messages("install") + messages("approve")).map { JsonObject(it - "id").toString() }
+    get() = asked.map { JsonObject(it - "id").toString() }
+
+/** The requests for a change in the order they were sent. */
+private val FakeServer.asked: List<JsonObject>
+    get() = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["type"]?.jsonPrimitive?.content in KINDS }
+
+private val KINDS = setOf("install", "approve", "remove")
 
 private fun install(
     plugin: String,
@@ -275,7 +285,7 @@ class ChangeQuestionTest {
         type: String,
         rest: String,
     ) {
-        val id = (server.messages("install") + server.messages("approve")).last().getValue("id")
+        val id = server.asked.last().getValue("id")
         server.push("""{"type":"$type","id":$id,$rest}""")
         frames()
     }
@@ -441,7 +451,8 @@ class ChangeQuestionTest {
         val row: String,
         val plugins: List<String>,
         val available: List<String>,
-        val after: String,
+        /** Null when it is gone. */
+        val after: String?,
         val paths: List<List<String>>,
         val sends: List<String>,
     )
@@ -471,6 +482,11 @@ class ChangeQuestionTest {
         return node(button)
     }
 
+    /** Clicks it, but for a group that is open already. */
+    private fun SceneUi.step(button: String) {
+        if ("$button, expanded" !in descriptions) click(reached(button))
+    }
+
     // Bug caught: a run moves up when a question opens, closes, gives way to a form or takes a message with it, and the second
     // click of a double click cancels it.
     @Test
@@ -478,11 +494,14 @@ class ChangeQuestionTest {
         val dm = installed("dm")
         val own = installed("own", more = ",$SERVE")
         val allow = listOf(listOf("Allow…"), listOf("Allow…", "Cancel"), listOf("Allow…", "Allow"))
+        val asks = listOf("Manage", "Remove")
+        val remove = listOf(asks, asks + "Cancel", asks + "Remove")
         val ways =
             listOf(0, 5).flatMap { count ->
                 listOf("Install", "Update").flatMap { listOf(way(it, count, false), way(it, count, true)) }
             } +
-                Way("own", listOf(own), emptyList(), installed("own"), allow, allow.last())
+                Way("own", listOf(own), emptyList(), installed("own"), allow, allow.last()) +
+                Way("img", listOf(installed("img")), listOf(offered("cut")), null, remove, remove.last())
         for (height in listOf(520, 640)) {
             for (way in ways) {
                 changeScreen(way.plugins + dm, way.available, width = 800, height = height) { server ->
@@ -493,11 +512,11 @@ class ChangeQuestionTest {
                         for (refusedBefore in listOf(false, true)) {
                             open(way.row)
                             if (refusedBefore) {
-                                way.sends.forEach { click(reached(it)) }
+                                way.sends.forEach { step(it) }
                                 end(server, "error", refused("busy", "because ".repeat(100)))
                                 ended++
                             }
-                            path.dropLast(1).forEach { click(reached(it)) }
+                            path.dropLast(1).forEach { step(it) }
                             val at = reached(path.last()).boundsInRoot.center
                             val run = node("Cancel run").boundsInRoot
                             click(at)
@@ -505,7 +524,7 @@ class ChangeQuestionTest {
                             if (server.changes.size > ended) {
                                 end(server, "changed", changed("1.1.0"))
                                 ended++
-                                relist(server, listOf(way.after, dm))
+                                relist(server, listOfNotNull(way.after, dm))
                             }
                             click(at)
                             assertEquals(0, server.messages("cancel").size, "$path of ${way.row} at $height, $refusedBefore: $texts")
@@ -535,8 +554,9 @@ class ChangeQuestionTest {
             open("dm")
             click("Run")
             open("mac")
-            for (button in listOf("Allow…", "Cancel")) {
-                click(button)
+            for (button in listOf("Allow…", "Cancel", "Manage", "Remove", "Cancel")) {
+                click(reached(button))
+                if (button == "Manage") continue
                 click("Cancel run")
                 assertEquals(0, server.messages("cancel").size, button)
             }
@@ -747,4 +767,208 @@ class ChangeQuestionTest {
             assertTrue("Run" in texts && "Installing dev.dock.bg…" !in texts, "$texts")
             assertTrue(texts.none { "could not be read" in it }, "$texts")
         }
+
+    private val typing = """"inputs":[{"name":"text","type":"string","required":false,"default":null}]"""
+
+    private fun img(more: String = "") = installed("img", more = more).replace(""""inputs":[]""", typing)
+
+    private fun SceneUi.askToRemove(row: String = "img") {
+        open(row)
+        if ("Manage, collapsed" in descriptions) click("Manage")
+        click("Remove")
+    }
+
+    private val removal = """{"type":"remove","plugin":"dev.dock.img"}"""
+
+    // AC24, R27. Bug caught: one of the four facts is missing or wrong, the plugin is removed without a yes, the focus is on the
+    // yes, or a Cancel closes the group that the button is in.
+    @Test
+    fun aRemovalSaysWhatGoesAndWhatStaysAndSendsNothingBeforeTheYes() {
+        val again = "It can be installed again from the catalog."
+        val lost = "The catalog does not have it, so it cannot be installed again from there."
+        for ((more, said, not) in listOf(Triple(""","in_catalog":true""", again, lost), Triple("", lost, again))) {
+            changeScreen(listOf(img(more))) { server ->
+                open("img")
+                type(field("text"), "a cat")
+                click("Manage")
+                for (key in listOf(Key.Enter, Key.Escape)) {
+                    val pressed = node("Remove").boundsInRoot
+                    click("Remove")
+                    assertFalse(node("Remove").boundsInRoot.overlaps(pressed))
+                    assertFalse(node("Cancel").boundsInRoot.overlaps(pressed))
+                    val facts =
+                        listOf(
+                            "Remove dev.dock.img 1.0.0?",
+                            "Queued and scheduled flows that use it will fail.",
+                            "The files it made and its downloaded models stay.",
+                            said,
+                        )
+                    assertTrue(texts.containsAll(facts) && not !in texts, "$texts")
+                    assertTrue(isFocused("Cancel"))
+                    press(key)
+                    assertTrue(isFocused("Remove") && "Cancel" !in texts, "$texts")
+                }
+                assertEquals("a cat", field("text").typed)
+                assertEquals(emptyList(), server.changes)
+                click("Remove")
+                click("Remove")
+                assertEquals(listOf(removal), server.changes)
+                assertTrue("Removing dev.dock.img…" in texts && isOff("Run") && isOff("Remove"), "$texts")
+            }
+        }
+    }
+
+    // AC28, NFR6. Bug caught: a step of a removal can only be done with the pointer, or its buttons do not say which plugin
+    // they are for.
+    @Test
+    fun theKeyboardAloneRemoves() =
+        changeScreen(listOf(img(), installed("dm"))) { server ->
+            tabTo("the row") { it.spoken == "img, dev.dock.img, version 1.0.0, installed" }
+            press(Key.Enter)
+            tabTo("Manage") { it.spoken == "Manage, collapsed" }
+            press(Key.Enter)
+            tabTo("Remove") { it.spoken == "Remove dev.dock.img 1.0.0" }
+            press(Key.Enter)
+            assertEquals("Cancel removing dev.dock.img", focused?.spoken)
+            tabTo("the yes") { it.spoken == "Remove dev.dock.img 1.0.0" }
+            assertEquals(emptyList(), server.changes)
+            press(Key.Enter)
+            assertEquals(listOf(removal), server.changes)
+        }
+
+    // AC24, R28. Bug caught: the form of a removed plugin stays, is said to be "no longer in the list", keeps what was typed for
+    // the next install, or what the user went on to is closed.
+    @Test
+    fun afterARemovalItsFormClosesUnlessTheUserWentOn() {
+        for (early in listOf(false, true)) {
+            changeScreen(listOf(img(), installed("dm"))) { server ->
+                open("img")
+                type(field("text"), "a cat")
+                askToRemove()
+                click("Remove")
+                // a list that was made between the removal and its answer
+                if (early) server.catalog(listOf(installed("dm")), listOf(offered("img")))
+                end(server, "changed", """"plugin":"dev.dock.img"""")
+                relist(server, listOf(installed("dm")), listOf(offered("img")))
+                assertTrue("img was removed." in texts && "Run" !in texts, "$texts")
+                assertTrue(texts.none { "no longer" in it || it.startsWith("Removing") }, "$texts")
+                open("img")
+                server.catalog(listOf(installed("dm")), listOf(offered("img")))
+                frames()
+                assertTrue("About img" in texts && "img was removed." !in texts, "$texts")
+                server.catalog(listOf(img(), installed("dm")), emptyList())
+                frames()
+                assertEquals("", field("text").typed)
+            }
+        }
+        changeScreen(listOf(img(), installed("dm"))) { server ->
+            askToRemove()
+            click("Remove")
+            open("dm")
+            end(server, "changed", """"plugin":"dev.dock.img"""")
+            relist(server, listOf(installed("dm")), listOf(offered("img")))
+            assertTrue("Run" in texts && "img was removed." !in texts, "$texts")
+            // the removal is over: opened later, it is not closed
+            open("img")
+            server.catalog(listOf(installed("dm")), listOf(offered("img")))
+            frames()
+            assertTrue("About img" in texts, "$texts")
+        }
+    }
+
+    // R27, R28, edge case "no longer loads". Bug caught: such a plugin cannot be removed here, or its pane turns into the offer to
+    // install it instead of saying that it was removed.
+    @Test
+    fun aPluginThatNoLongerLoadsCanBeRemoved() {
+        val broken = """{"id":"dev.dock.img","version":"1.0.0","commands":[],"in_catalog":true,"update":{"version":"1.1.0","adds":[]}}"""
+        changeScreen(listOf(broken)) { server ->
+            askToRemove("dev.dock.img")
+            click("Remove")
+            assertEquals(listOf(removal), server.changes)
+            end(server, "changed", """"plugin":"dev.dock.img"""")
+            relist(server, emptyList(), listOf(offered("img")))
+            assertTrue("dev.dock.img was removed." in texts && "Install" !in texts, "$texts")
+            server.catalog(emptyList(), listOf(offered("img")))
+            frames()
+            assertTrue("dev.dock.img was removed." in texts, "$texts")
+            server.catalog(listOf(img()), emptyList())
+            frames()
+            assertTrue("dev.dock.img was removed." !in texts, "$texts")
+        }
+    }
+
+    // R5, R28. Bug caught: an update, or a removal that failed, drops what the user entered on the mac screen, too.
+    @Test
+    fun onlyARemovalForgetsWhatWasEntered() =
+        formScreen(allowInstall = true) { server, client ->
+            val forgotten = mutableListOf<String>()
+            val flow = ChangeFlow(client, CoroutineScope(Dispatchers.Unconfined), { forgotten += it }) { "dev.dock.img" }
+            server.catalog(listOf(updated()), emptyList())
+            val state = client.state.value
+            flow.start(state.plugins.single().wantedUpdate(state.installed)!!)
+            end(server, "changed", changed("1.1.0"))
+            relist(server, listOf(img()))
+            assertEquals(emptyList(), forgotten)
+            for ((type, rest) in listOf("error" to refused("change_failed"), "changed" to """"plugin":"dev.dock.img"""")) {
+                assertEquals(emptyList(), forgotten)
+                val now = client.state.value
+                val plugin = now.plugins.single()
+                flow.start(plugin.wantedRemoval())
+                flow.answer(flow.asked!!, Answer.Yes)
+                end(server, type, rest)
+            }
+            assertEquals(listOf("dev.dock.img"), forgotten)
+        }
+
+    // AC25, R28. Bug caught: a removal that failed closes the form or empties it, or later passes for one that worked; or a list
+    // that could not be read after one that worked goes unsaid.
+    @Test
+    fun aRemovalThatFailsSaysWhyAndLeavesTheForm() =
+        changeScreen(listOf(img())) { server ->
+            open("img")
+            type(field("text"), "a cat")
+            askToRemove()
+            click("Remove")
+            end(server, "error", refused("change_failed", "cannot remove it"))
+            assertTrue("Removing dev.dock.img failed: cannot remove it" in texts && !isOff("Remove"), "$texts")
+            assertEquals("a cat", field("text").typed)
+            server.catalog(emptyList(), emptyList())
+            frames()
+            assertTrue("img is no longer in the list." in texts, "$texts")
+            server.catalog(listOf(img()), emptyList())
+            frames()
+            askToRemove()
+            click("Remove")
+            end(server, "changed", """"plugin":"dev.dock.img"""")
+            server.failList(server.lastList)
+            frames()
+            assertTrue("Removing dev.dock.img worked, but the list could not be read. Press Refresh." in texts, "$texts")
+            click("Refresh")
+            relist(server, emptyList())
+            assertTrue("img was removed." in texts, "$texts")
+        }
+
+    // R16, R27. Bug caught: the question goes on saying that the plugin can be installed again when that is no longer so, or
+    // asks about one that is gone or does not load.
+    @Test
+    fun aQuestionAboutARemovalThatIsNoLongerTrueCloses() {
+        val broken = "dev.dock.img no longer loads. Remove it in a terminal: dock plugin remove dev.dock.img"
+        for ((plugins, installed, said) in listOf(
+            Triple(listOf(img()), null, "dev.dock.img has changed while you were asked, so nothing was sent."),
+            Triple(emptyList(), null, "dev.dock.img is no longer installed."),
+            Triple(emptyList(), listOf("dev.dock.img"), broken),
+        )) {
+            val known = img(""","in_catalog":true""")
+            changeScreen(listOf(known)) { server ->
+                askToRemove()
+                server.catalog(listOf(known, installed("dm")), emptyList())
+                frames()
+                assertTrue(isFocused("Cancel"))
+                server.catalog(plugins, emptyList(), installed)
+                frames()
+                assertTrue(said in texts && "Cancel" !in texts, "$texts")
+                assertEquals(emptyList(), server.changes)
+            }
+        }
+    }
 }

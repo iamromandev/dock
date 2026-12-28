@@ -11,14 +11,15 @@ from hostkit.uimsg import sanitize
 
 
 def installed(
-    store, warn: Callable[[str, ManifestError], None], updates: dict[str, manage.Offer] | None = None
+    store, warn: Callable[[str, ManifestError], None], shelf: manage.Shelf | None = None
 ) -> list[dict]:
     """The installed plugins in their wire form; one that does not load is left out and passed to `warn`, unless
-    `updates` has a newer version of it: then it is sent without commands."""
-    updates = updates or {}
+    the catalog on the `shelf` has a newer version of it: then it is sent without commands."""
+    shelf = shelf or manage.Shelf([], {})
     items = []
     for pid, entry in store.index().items():
-        offer = updates.get(pid)
+        offer = shelf.updates.get(pid)
+        held = {"in_catalog": True} if pid in shelf.ids else {}
         try:
             manifest = store.get(pid)
         except ManifestError as e:  # one bad manifest must not cost the client the other plugins
@@ -31,6 +32,7 @@ def installed(
                         "description": "",
                         "commands": [],
                         "update": _update(store, offer, manage.held(store, pid)),
+                        **held,
                     }
                 )
             continue
@@ -46,7 +48,7 @@ def installed(
             item["program"] = {**program, "approved": store.server_granted(manifest)}
         if offer is not None:
             item["update"] = _update(store, offer, manifest)
-        items.append(item)
+        items.append(item | held)
     return items
 
 

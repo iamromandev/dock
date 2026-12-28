@@ -2,8 +2,8 @@
 
 A desktop client for the dock server (`apps/server`), written in Kotlin Multiplatform. It connects to the server over
 its WebSocket protocol (version 2, see `apps/server/docs/SERVER_PROTOCOL.md`), lists the installed plugins, runs their
-commands, shows their output, bars, tables and panels live, and answers their prompts and forms. It also installs and
-updates plugins when the server allows it.
+commands, shows their output, bars, tables and panels live, and answers their prompts and forms. It also installs,
+updates and removes plugins when the server allows it.
 
 ## Toolchain
 
@@ -39,12 +39,9 @@ what it asks for and what other plugins it needs, and starts nothing. An install
 catalog shows it in its row ("0.2.3, update to 0.2.4") and above its form, with what the new version adds. One that no
 longer loads is listed only when there is an update for it.
 
-The app removes nothing. The group "Manage" above a form shows the command for a terminal, `dock plugin remove <id>`, with a
-"Copy" button. Press "Refresh" after running it.
+## Installing, updating and removing
 
-## Installing and updating
-
-The app installs and updates plugins only when the server was started with `--allow-install`:
+The app changes the installed plugins only when the server was started with `--allow-install`:
 
 ```
 DOCK_SERVER_TOKEN=<a secret> moon run server:run -- --allow-install
@@ -52,7 +49,7 @@ DOCK_SERVER_TOKEN=<a secret> moon run server:run -- --allow-install
 
 Without the option the app shows `dock plugin install <id>` with a "Copy" button, which installs or updates in a terminal.
 Press "Refresh" after running it. A plugin that is in several catalog folders has to be installed by its folder, so there
-is no button and no install command for it.
+is no button and no install command for it. The group "Manage" above a form then shows `dock plugin remove <id>`.
 
 - **Install** first shows everything the plugin asks for, and which plugins it needs that are not installed; those are not
   installed with it. **Update** shows only what the new version adds, and updates at once when it adds nothing. Queued and
@@ -64,14 +61,22 @@ is no button and no install command for it.
   closes; when the server finds that it has changed, the app asks again. Escape cancels, and the arrow keys and Page Up and
   Page Down scroll a long question.
 - The rest of the app works during a change, but only one change is made at a time, and the plugin that is changed cannot
-  run. An update is refused while a run uses the plugin; an open list of the mac screen is such a run.
+  run. An update or a removal is refused while a run uses the plugin; an open list of the mac screen is such a run.
 - After an install the plugin's form opens, unless you went on to something else. Its image is built on the first run,
   which can take minutes. When the connection drops during a change, the list after connecting again shows the result.
+- **Remove**, in the group "Manage" above a form, always asks first. It stops the plugin's own program and drops the plugin,
+  its image and its approval. The files it made and its downloaded models stay, and queued and scheduled flows that use it
+  will fail. The question also says whether the catalog has the plugin, so that it can be installed again. After it the form
+  closes, and what was typed or chosen in it is gone. When its folder cannot be moved aside, the app says why and the
+  plugin stays installed. Files that cannot be deleted after that do not undo the removal: only the server's log names the
+  folder that is left. The image of a plugin that no longer loads is not dropped. One that does not load and has no update is
+  not in the list, so it is removed in a terminal.
 
 **What the option gives away:** anyone who has the server's token can then install every plugin of the catalog with all it
-asks for, and have its own program started on your Mac as you. The server cannot tell whether a person saw the questions.
-It takes no folder or path from a client, so only what is in the catalog's folders can be installed. So the option is off by
-default. The full rules are in `apps/server/docs/SERVER_PROTOCOL.md` under "Installing plugins".
+asks for, have its own program started on your Mac as you, and remove every plugin. The server cannot tell whether a person
+saw the questions. It takes no folder or path from a client, so only what is in the catalog's folders can be installed. So
+the option is off by default. The full rules are in `apps/server/docs/SERVER_PROTOCOL.md` under "Installing plugins" and
+"Removing plugins".
 
 ## Forms
 

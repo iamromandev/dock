@@ -1,6 +1,6 @@
 package dev.dock.cross
 
-enum class ChangeKind { Install, Update, Approve }
+enum class ChangeKind { Install, Update, Approve, Remove }
 
 /** A change of the installed plugins that was asked for; [id] is its request's, [end] is null while it is under way. */
 data class ChangeState(
@@ -36,9 +36,11 @@ data class Wanted(
     val program: ProgramInfo?,
     /** The plugins it needs that are not installed. */
     val needsMissing: List<String>,
+    /** The catalog holds it, so that a removed one can be installed again. */
+    val inCatalog: Boolean = false,
 )
 
-enum class Question { Grants, Program }
+enum class Question { Grants, Program, Remove }
 
 /** [Without] is a yes to the change and a no to the plugin's own program. */
 enum class Answer { Yes, Without, Cancel }
@@ -75,6 +77,9 @@ fun PluginInfo.wantedUpdate(installed: Set<String>): Wanted? =
 fun PluginInfo.wantedApproval(): Wanted? =
     program?.takeUnless { it.approved }?.let { Wanted(ChangeKind.Approve, id, version.orEmpty(), emptyList(), it, emptyList()) }
 
+/** Every installed plugin can be removed, also one that several catalog folders hold. */
+fun PluginInfo.wantedRemoval(): Wanted = Wanted(ChangeKind.Remove, id, version.orEmpty(), emptyList(), null, emptyList(), inCatalog)
+
 /** The same change as the last list of [state] has it; null when that no longer offers it. */
 fun Wanted.now(state: ClientState): Wanted? {
     val installed = state.plugins.firstOrNull { it.id == plugin }
@@ -82,6 +87,7 @@ fun Wanted.now(state: ClientState): Wanted? {
         ChangeKind.Install -> state.available.firstOrNull { it.id == plugin }?.wantedInstall(state.installed)
         ChangeKind.Update -> installed?.wantedUpdate(state.installed)
         ChangeKind.Approve -> installed?.wantedApproval()
+        ChangeKind.Remove -> installed?.wantedRemoval()
     }
 }
 
@@ -94,6 +100,7 @@ fun firstQuestion(
     again: Boolean = false,
 ): Question? =
     when {
+        wanted.kind == ChangeKind.Remove -> Question.Remove
         wanted.kind == ChangeKind.Install || wanted.grants.isNotEmpty() -> Question.Grants
         wanted.program != null -> Question.Program
         else -> Question.Grants.takeIf { again }
@@ -105,6 +112,8 @@ fun Wanted.answered(
 ): Next =
     when {
         answer == Answer.Cancel -> Next.Stop
+
+        question == Question.Remove -> if (answer == Answer.Yes) Next.Send(null) else Next.Stop
 
         question == Question.Grants && answer == Answer.Without -> Next.Stop
 

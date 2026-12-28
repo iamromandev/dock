@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from hostkit import manage
 from hostkit.manifest import ManifestError
@@ -44,7 +45,7 @@ def carry_out(msg: dict, cfg, store) -> dict:
     """Make the change that a checked message asks for; the `changed` or `error` message to answer. Never raises."""
     kind, req, plugin = msg["type"], msg["id"], msg["plugin"]
     try:
-        manifest, done = _change(msg, store)
+        made = _change(msg, store)
     except Exception as e:
         code, reason = _reason(e, cfg, store)
         if code == "internal":
@@ -53,35 +54,50 @@ def carry_out(msg: dict, cfg, store) -> dict:
             log.warning("%s of %s was refused: %s", kind, sanitize(plugin), sanitize(str(e)))
         return protocol.error(code, reason, id=req)
     try:
-        log.info("%s; grants: %s; own program: %s", done, *_given(manifest, store))
+        log.info("%s; grants: %s; own program: %s", made.done, *_given(made, store))
     except Exception:  # the change is made: the client must not hear of a failure
-        log.exception("%s, but its grants could not be read", done)
-    return protocol.changed(req, plugin, manifest.version)
+        log.exception("%s, but its grants could not be read", made.done)
+    return protocol.changed(req, plugin, made.version)
 
 
-def _change(msg: dict, store) -> tuple[manage.Manifest, str]:
-    """Make the change; the installed manifest and what was done, for the log."""
+@dataclass(frozen=True)
+class _Made:
+    """A change that was made, for the log and the answer."""
+
+    done: str
+    manifest: manage.Manifest | None  # None: that of a removed plugin could not be read
+    version: str | None  # the one that is installed now
+    allowed: bool | None = None  # whether a removed plugin's own program was approved; else the store knows
+
+
+def _change(msg: dict, store) -> _Made:
     plugin = msg["plugin"]
     program = manage.Program(msg["program"]["command"], msg["program"]["port"]) if "program" in msg else None
     if msg["type"] == "approve":
         assert program is not None  # see check
         manifest = manage.approve(store, plugin, program)
-        return manifest, f"approved the own program of {plugin} {manifest.version}"
+        return _Made(f"approved the own program of {plugin} {manifest.version}", manifest, manifest.version)
     if msg["type"] == "install":
-        old, manifest = manage.install(
-            store, plugin, msg["version"], msg["grants"], program, lambda text: log.warning("%s", text)
-        )
-        if old is None:
-            return manifest, f"installed {plugin} {manifest.version}"
-        return manifest, f"updated {plugin} {sanitize(old)} to {manifest.version}"
-    raise ManifestError("removing is not supported yet; use dock plugin remove in a terminal")
+        old, manifest = manage.install(store, plugin, msg["version"], msg["grants"], program, _warn)
+        done = f"installed {plugin}" if old is None else f"updated {plugin} {sanitize(old)} to"
+        return _Made(f"{done} {manifest.version}", manifest, manifest.version)
+    gone = manage.remove(store, plugin, _warn)
+    return _Made(f"removed {plugin} {sanitize(gone.version)}", gone.manifest, None, gone.allowed)
 
 
-def _given(manifest: manage.Manifest, store) -> tuple[str, str]:
+def _warn(text: str) -> None:
+    log.warning("%s", text)
+
+
+def _given(made: _Made, store) -> tuple[str, str]:
+    manifest = made.manifest
+    if manifest is None:
+        return "unknown", "unknown"
     grants = ", ".join(manage.asks(manifest, None, store)) or "none"
     if manifest.server is None:
         return grants, "none"
-    return grants, "approved" if store.server_granted(manifest) else "not approved"
+    allowed = store.server_granted(manifest) if made.allowed is None else made.allowed
+    return grants, "approved" if allowed else "not approved"
 
 
 def _reason(e: Exception, cfg, store) -> tuple[str, str]:

@@ -33,8 +33,8 @@ def main(argv: list[str] | None = None) -> int:
         logging.info("--pick-files is on: a client with the token can have a plugin read any file you can read")
     if cfg.allow_install:
         logging.info(
-            "--allow-install is on: a client with the token can install plugins of the catalog and approve the "
-            "programs they start on this Mac"
+            "--allow-install is on: a client with the token can install plugins of the catalog, approve the "
+            "programs they start on this Mac, and remove plugins"
         )
     try:
         srv.serve_forever()

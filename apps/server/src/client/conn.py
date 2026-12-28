@@ -207,7 +207,7 @@ class Connection:
         shelf = None
         if msg.get("catalog") is True:  # only the JSON true: the catalog is read on request
             shelf = manage.shelf(self.store, lambda text: log.warning("%s", text))
-        items = listing.installed(self.store, left_out, shelf.updates if shelf else None)
+        items = listing.installed(self.store, left_out, shelf)
         offered = listing.available(shelf.missing) if shelf else None
         # also those that do not load and so may be missing from `items`
         ids = list(self.store.index()) if shelf else None
@@ -230,7 +230,7 @@ class Connection:
             self.send(protocol.error("busy", "this connection already has a change under way", id=req))
             return
         hold = None
-        if msg["type"] == "install":  # an approval replaces no file, so a run may go on beside it
+        if msg["type"] != "approve":  # an approval replaces no file, so a run may go on beside it
             hold = self.uses.change(msg["plugin"])
             if isinstance(hold, str):
                 text = f"{hold} is used by a run or being changed; try again when that has ended"

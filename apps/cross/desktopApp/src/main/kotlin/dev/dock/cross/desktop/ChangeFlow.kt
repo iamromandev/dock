@@ -38,11 +38,12 @@ internal class Asked(
 /**
  * The one change of the installed plugins that the user is asked about or that is under way. Every member is used on the
  * thread of the UI, [scope] included, so that a second click finds what the first one did. [opened] is the plugin that is
- * on the screen.
+ * on the screen; [forget] gets the one that was removed, to drop what the user entered for it.
  */
 internal class ChangeFlow(
     private val client: DockClient,
     private val scope: CoroutineScope,
+    private val forget: (String) -> Unit = {},
     private val opened: () -> String?,
 ) {
     var asked by mutableStateOf<Asked?>(null)
@@ -65,6 +66,9 @@ internal class ChangeFlow(
 
     /** What a question that was canceled was about: its button takes the keyboard back. */
     private var canceled: Wanted? = null
+
+    /** What is being removed, or was, until a list no longer has it. */
+    private var removing: String? = null
 
     fun start(wanted: Wanted) {
         if (asked != null || underWay != null) return
@@ -118,6 +122,9 @@ internal class ChangeFlow(
         return back
     }
 
+    /** The plugin that was removed here, told once, by the first list without it. */
+    fun removed(state: ClientState): String? = removing?.takeIf { it !in state.installed }?.also { removing = null }
+
     /** Closes a question that is no longer true: with other contents the click under way could be a yes to them. */
     fun listed(state: ClientState) {
         val old = asked?.wanted ?: return
@@ -133,7 +140,8 @@ internal class ChangeFlow(
                 val are = if (gone.size == 1) "is" else "are"
                 "${old.plugin} also needs ${gone.joinToString()}, which $are not installed now, so nothing was sent."
             } else {
-                "${old.plugin} has changed while you were asked, so nothing was sent. See what it asks for now."
+                "${old.plugin} has changed while you were asked, so nothing was sent." +
+                    if (old.kind == ChangeKind.Remove) "" else " See what it asks for now."
             }
     }
 
@@ -151,17 +159,30 @@ internal class ChangeFlow(
         atStart: Boolean, // where the button for it was
     ) {
         underWay = wanted
+        val removes = wanted.kind == ChangeKind.Remove
+        if (removes) removing = wanted.plugin
         scope.launch {
+            var done = false
             try {
                 val id = request(wanted, program) ?: return@launch
                 val change = client.state.map { it.change }.first { it?.id != id || it.end != null }
                 when (val end = change?.takeIf { it.id == id }?.end) {
-                    is ChangeEnd.Done -> if (relist() == null) said = "${wanted.kind.doing(wanted.plugin)} worked, but the list $UNREAD."
-                    is ChangeEnd.Refused -> if (end.code == STALE) askAgain(wanted, !atStart) else refused(wanted, end)
-                    ChangeEnd.Lost, null -> Unit // the client keeps a lost one, which is said also after connecting again
+                    is ChangeEnd.Done -> {
+                        done = true
+                        if (removes) forget(wanted.plugin)
+                        if (relist() == null) said = "${wanted.kind.doing(wanted.plugin)} worked, but the list $UNREAD."
+                    }
+
+                    is ChangeEnd.Refused -> {
+                        if (end.code == STALE) askAgain(wanted, !atStart) else refused(wanted, end)
+                    }
+
+                    // the client keeps a lost one, which is said also after connecting again
+                    ChangeEnd.Lost, null -> {}
                 }
             } finally {
                 underWay = null
+                if (removes && !done) removing = null
             }
         }
     }
@@ -207,10 +228,10 @@ internal class ChangeFlow(
         wanted: Wanted,
         program: ProgramInfo?,
     ): String? =
-        if (wanted.kind == ChangeKind.Approve) {
-            program?.let { client.approve(wanted.plugin, it) }
-        } else {
-            client.install(wanted.plugin, wanted.version, wanted.grants, program, wanted.kind)
+        when (wanted.kind) {
+            ChangeKind.Approve -> program?.let { client.approve(wanted.plugin, it) }
+            ChangeKind.Remove -> client.remove(wanted.plugin)
+            else -> client.install(wanted.plugin, wanted.version, wanted.grants, program, wanted.kind)
         }
 }
 
@@ -227,6 +248,7 @@ private fun noLonger(
     return when {
         old.kind == ChangeKind.Install -> "${old.plugin} is ${if (installed) "installed already" else "no longer offered"}."
         !installed -> "${old.plugin} is no longer installed."
+        old.kind == ChangeKind.Remove -> "${old.plugin} no longer loads. Remove it in a terminal: ${removeCommand(old.plugin)}"
         old.kind == ChangeKind.Update -> "The update of ${old.plugin} to ${old.version} is no longer offered."
         else -> "There is nothing to allow for ${old.plugin} any more." // allowed elsewhere, or it no longer loads
     }
@@ -238,4 +260,5 @@ internal fun ChangeKind.doing(plugin: String): String =
         ChangeKind.Install -> "Installing $plugin"
         ChangeKind.Update -> "Updating $plugin"
         ChangeKind.Approve -> "Allowing the program of $plugin"
+        ChangeKind.Remove -> "Removing $plugin"
     }

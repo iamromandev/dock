@@ -238,6 +238,7 @@ def test_a_broken_installed_plugin_with_a_newer_version_is_listed_without_comman
             "description": "",
             "commands": [],
             "update": {"version": "1.1.0", "adds": ["perm:network"]},
+            "in_catalog": True,
         }
     ]
     assert reply["available"] == []
@@ -323,3 +324,25 @@ def test_a_list_with_33_catalog_and_14_installed_plugins_takes_at_most_a_second(
         took = time.monotonic() - start
     assert len(reply["available"]) == 19 and sum("update" in p for p in reply["plugins"]) == 14
     assert took < 1, took
+
+
+def test_an_installed_plugin_says_whether_the_catalog_holds_it(tmp_path, monkeypatch):
+    # bug: only a newer version or a single folder counts, so the app says that a plugin cannot be installed again
+    names = ("older", "same", "newer", "twice", "gone", "broken")
+    store, _ = catalog_home(tmp_path, monkeypatch, [source(tmp_path, n) for n in names])
+    for folder, name, version in (
+        ("older", "older", "0.9.0"),
+        ("same", "same", "1.0.0"),
+        ("newer", "newer", "1.1.0"),
+        ("twice-a", "twice", "1.0.0"),
+        ("twice-b", "twice", "0.9.0"),
+        ("broken", "broken", "1.1.0"),
+    ):
+        offer(tmp_path, folder, name, version)
+    (store.get("dev.dock.broken").root / "plugin.toml").write_text("not [ toml")
+    said = {p["id"].removeprefix("dev.dock."): p.get("in_catalog") for p in ask_catalog(store)["plugins"]}
+    assert said == {"older": True, "same": True, "newer": True, "twice": True, "gone": None, "broken": True}
+    with serverkit.running(store) as (url, _srv):
+        c = Client(url)
+        c.hello()
+        assert all("in_catalog" not in p for p in listed(c)["plugins"])

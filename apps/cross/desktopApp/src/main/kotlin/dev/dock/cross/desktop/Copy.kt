@@ -25,6 +25,8 @@ internal const val SEVERAL_FOLDERS = "It is in several catalog folders, so insta
 
 internal const val TURN_ON = "To do this here, start the server with --allow-install."
 
+internal fun removeCommand(plugin: String) = "dock plugin remove $plugin"
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun clipboardText(): CopyText {

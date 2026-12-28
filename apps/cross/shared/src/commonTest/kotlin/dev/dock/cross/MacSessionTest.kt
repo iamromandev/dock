@@ -968,4 +968,28 @@ class MacSessionTest {
             assertEquals(MacPhase.Lost, mac.phase)
             assertTrue((before.sent + mac.connection.sent).none { "answer" in it })
         }
+
+    // R28. Bug caught: what was typed for a plugin that was removed is there again when it is installed again, or its last run
+    // is no longer known as its own.
+    @Test
+    fun aRemovedPluginsInputIsForgottenAndItsLastRunIsNot() =
+        runTest {
+            val mac = Mac(this)
+            mac.openList()
+            mac.session.close()
+            mac.done(130)
+            mac.session.setPermanent(true)
+            mac.session.show(MacTab.Large)
+            mac.session.addFolders(listOf("/Volumes/a"))
+            mac.session.setLimits("500", "30")
+            val client = mac.client.state.value
+            mac.session.forgetInput()
+            val fresh = MacUi()
+            val ui = mac.ui
+            assertEquals(
+                listOf(fresh.permanent, fresh.tab, fresh.folders, fresh.minMb, fresh.days),
+                listOf(ui.permanent, ui.tab, ui.folders, ui.minMb, ui.days),
+            )
+            assertTrue(mac.session.owns(client.run!!.id))
+        }
 }
