@@ -43,7 +43,7 @@ fun RunView(
         }
         val done = run.done
         if (done == null) {
-            Button(onClick = { scope.launch { client.cancel() } }) { Text("Cancel") }
+            Button(onClick = { scope.launch { client.cancel() } }) { Text("Cancel run") }
         } else {
             Text(doneText(done), color = if (done.code == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
         }

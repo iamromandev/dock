@@ -34,7 +34,7 @@ class PluginHeaderTest {
             assertTrue(node("Update available: 1.1.0").boundsInRoot.top < node("Run").boundsInRoot.top)
             click("Copy")
             assertEquals(INSTALL, clipboard.text)
-            assertTrue("Update" !in texts, "$texts")
+            assertTrue("Update" !in texts && TURN_ON in texts, "$texts")
             // a screen reader tells the two buttons apart
             click("Manage")
             assertTrue(descriptions.containsAll(listOf("Copy $INSTALL", "Copy $REMOVE")), "$descriptions")
@@ -59,13 +59,13 @@ class PluginHeaderTest {
 
     // AC11, R13. Bug caught: a plugin in several folders gets a command that installs it by its id, or none to remove it.
     @Test
-    fun anUpdateFromSeveralFoldersOffersNoCommand() {
+    fun anUpdateFromSeveralFoldersOffersNoCommandAndNoButton() {
         val update = ""","update":{"version":"1.1.0","adds":[],"several":true}"""
-        catalogScreen(listOf(installed("img", more = update)), emptyList()) {
+        catalogScreen(listOf(installed("img", more = update)), emptyList(), allowInstall = true) {
             open("img")
             assertTrue("It is in several catalog folders, so install it by its folder in a terminal." in texts, "$texts")
             assertTrue("It asks for nothing new." in texts, "$texts")
-            assertTrue("Copy" !in texts && texts.none { it.startsWith("dock plugin") }, "$texts")
+            assertTrue(texts.none { it == "Copy" || it == "Update" || it.startsWith("dock plugin") }, "$texts")
             click("Manage")
             assertTrue(REMOVE in texts && INSTALL !in texts, "$texts")
         }
@@ -149,7 +149,7 @@ class PluginHeaderTest {
             val run = server.runMessages.single().getValue("id")
             server.push("""{"type":"ui","run":$run,"method":"output","params":{"text":"it works"}}""")
             frames()
-            for (text in listOf("Run", "Cancel", "it works")) assertTrue(node(text).isWhole, "$text: ${node(text).boundsInRoot}")
+            for (text in listOf("Run", "Cancel run", "it works")) assertTrue(node(text).isWhole, "$text: ${node(text).boundsInRoot}")
             assertTrue(node("Run").boundsInRoot.bottom <= 300f, "${node("Run").boundsInRoot}")
         }
     }
@@ -165,6 +165,49 @@ class PluginHeaderTest {
             scroll(fields.first().boundsInRoot.center, 20f)
             open("dm")
             assertTrue(node("dev.dock.dm, version 1.0.0").isWhole, "${node("dev.dock.dm, version 1.0.0").boundsInRoot}")
+        }
+    }
+
+    // AC26, R29. Bug caught: with the option there is no Update button, or nothing beside it says what an update does to flows.
+    @Test
+    fun theUpdateButtonHasTheNoteAboutFlowsBesideIt() =
+        catalogScreen(listOf(installed("img", more = UPDATE)), emptyList(), allowInstall = true) {
+            open("img")
+            val button = described("Update dev.dock.img to 1.1.0").boundsInRoot
+            val note = node("Queued and scheduled flows that use this plugin have to be added again.").boundsInRoot
+            assertTrue(note.left > button.right && note.top < button.bottom && button.top < note.bottom, "$button $note")
+            assertTrue(INSTALL !in texts && TURN_ON !in texts, "$texts")
+        }
+
+    // AC17, R19, point 8. Bug caught: a program that was never allowed is not mentioned, cannot be allowed (also on the mac
+    // screen), is allowed without a question or reinstalls the plugin; or a server that refuses for good is asked for ever.
+    @Test
+    fun aProgramWithoutApprovalIsSaidAndCanBeAllowed() {
+        val said = "It is not allowed to start its own program on this Mac:"
+        for ((id, name) in listOf("dev.dock.img" to "img", MAC_PLUGIN to "mac")) {
+            fun plugin(approved: Boolean) =
+                """{"id":"$id","version":"1.0.0","program":{"command":"serve","port":2000,"approved":$approved},
+                    "commands":[{"name":"$name","summary":"s","inputs":[]}]}"""
+            catalogScreen(listOf(plugin(false)), emptyList()) {
+                open(name)
+                assertTrue(texts.containsAll(listOf(said, "serve, port 2000", TURN_ON)) && "Allow…" !in texts, "$texts")
+            }
+            catalogScreen(listOf(plugin(false)), emptyList(), allowInstall = true) { server ->
+                open(name)
+                click(described("Allow the program of $id 1.0.0"))
+                assertTrue(texts.containsAll(listOf("Allow $id 1.0.0 to start a program on this Mac?", "serve")), "$texts")
+                assertEquals(emptyList(), server.messages("approve"))
+                click("Allow")
+                val sent = server.messages("approve").single()
+                assertEquals("""{"command":"serve","port":2000}""", sent["program"].toString())
+                val reason = "its command has unprintable characters; approve it in a terminal"
+                server.push("""{"type":"error","id":${sent["id"]},"code":"change_failed","message":"$reason"}""")
+                frames()
+                assertTrue("Allowing the program of $id failed: $reason" in texts && "Allow" !in texts, "$texts")
+                server.catalog(listOf(plugin(true)), emptyList())
+                frames()
+                assertTrue(said !in texts && "Allow…" !in texts, "$texts")
+            }
         }
     }
 

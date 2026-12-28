@@ -14,6 +14,7 @@ sealed interface ConnState {
     data class Connected(
         val server: String,
         val pickFiles: Boolean = false,
+        val allowInstall: Boolean = false,
     ) : ConnState
 }
 
@@ -80,6 +81,12 @@ data class ClientState(
     val installed: Set<String> = emptySet(),
     /** How many plugin lists have arrived, so that one equal to the last is still seen. */
     val lists: Int = 0,
+    /** The ids of the `list` requests that are not answered yet. */
+    val listing: Set<String> = emptySet(),
+    /** The ids of those that a list has answered; one that failed or was cut off by the connection is in neither. */
+    val listed: Set<String> = emptySet(),
+    /** The last change of the installed plugins that was asked for. */
+    val change: ChangeState? = null,
     val run: RunState? = null,
     /** Request id -> message; [GENERAL_ERROR] holds errors that carry no id. */
     val errors: Map<String, String> = emptyMap(),
@@ -94,25 +101,45 @@ fun reduce(
     frame: ServerFrame,
 ): ClientState =
     when (frame) {
-        is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server, frame.pickFiles))
+        is ServerFrame.Welcome -> state.copy(conn = ConnState.Connected(frame.server, frame.pickFiles, frame.allowInstall))
         is ServerFrame.Plugins -> onList(state, frame)
         is ServerFrame.Ui -> onRun(state, frame.run) { run -> run.withUi(frame.method, frame.params) }
         is ServerFrame.Ask -> onRun(state, frame.run) { it.copy(ask = AskState(frame.ask, frame.method, frame.params)) }
         is ServerFrame.Done -> onRun(state, frame.run) { it.copy(ask = null, done = frame.info()) }
         is ServerFrame.Error -> onError(state, frame)
+        is ServerFrame.Changed -> state.changeEnded(frame.id, ChangeEnd.Done(frame.version)) ?: state
         is ServerFrame.Unknown -> state
     }
 
 private fun onList(
     state: ClientState,
     frame: ServerFrame.Plugins,
-): ClientState =
-    state.copy(
+): ClientState {
+    val answered = state.answeredBy(frame)
+    return state.copy(
         plugins = frame.plugins,
         available = frame.available,
         installed = frame.installed ?: frame.plugins.map { it.id }.toSet(),
         lists = state.lists + 1,
+        listing = state.listing - answered,
+        listed = state.listed + answered,
     )
+}
+
+/**
+ * The open `list` requests that [frame] is an answer to. The server takes them in turn, so a list with the catalog is also
+ * new enough for those before it: an older server names no request when it fails to make a list, so they would stay open.
+ */
+private fun ClientState.answeredBy(frame: ServerFrame.Plugins): Set<String> {
+    val id = frame.id?.takeIf { it in listing } ?: return emptySet()
+    return if (frame.installed == null) setOf(id) else listing.take(listing.indexOf(id) + 1).toSet()
+}
+
+/** Null when [id] is not the change that is under way. */
+private fun ClientState.changeEnded(
+    id: String?,
+    end: ChangeEnd,
+): ClientState? = change?.takeIf { it.id == id && it.end == null }?.let { copy(change = it.copy(end = end)) }
 
 private fun ServerFrame.Done.info() = DoneInfo(code, error, files, more)
 
@@ -124,17 +151,27 @@ fun runStarted(
     command: String,
 ): ClientState = state.copy(run = RunState(id, plugin, command))
 
+/** A change the client has just asked for; the server ends it with `changed` or an `error` for [id]. */
+fun changeStarted(
+    state: ClientState,
+    id: String,
+    plugin: String,
+    kind: ChangeKind,
+): ClientState = state.copy(change = ChangeState(id, plugin, kind))
+
 /** Forgets the error shown for request [id] (use [ClientState.GENERAL_ERROR] for the one without an id). */
 fun clearError(
     state: ClientState,
     id: String,
 ): ClientState = state.copy(errors = state.errors - id)
 
-/** The socket closed or failed: the client is disconnected and the run, if any, will get no more frames. */
+/** The socket closed or failed: the client is disconnected, and the run and the change, if any, will get no more frames. */
 fun connectionLost(state: ClientState): ClientState =
     state.copy(
         conn = ConnState.Disconnected("connection lost"),
         run = state.run?.let { if (it.done == null) it.copy(ask = null, done = DoneInfo(-1, "connection lost")) else it },
+        listing = emptySet(),
+        change = state.change?.let { if (it.end == null) it.copy(end = ChangeEnd.Lost) else it },
     )
 
 private inline fun onRun(
@@ -160,9 +197,16 @@ private fun onError(
         }
 
         else -> {
-            val key = e.id ?: ClientState.GENERAL_ERROR
-            val refused = state.run?.takeIf { it.id == e.id && it.done == null }
-            state.copy(errors = state.errors + (key to e.message), run = if (refused != null) null else state.run)
+            // whoever shows the change shows its reason too, so it is not among the errors
+            state.changeEnded(e.id, ChangeEnd.Refused(e.code, e.message)) ?: run {
+                val key = e.id ?: ClientState.GENERAL_ERROR
+                val refused = state.run?.takeIf { it.id == e.id && it.done == null }
+                state.copy(
+                    errors = state.errors + (key to e.message),
+                    run = if (refused != null) null else state.run,
+                    listing = state.listing - key,
+                )
+            }
         }
     }
 

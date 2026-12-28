@@ -6,12 +6,17 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** A real dock-server on a free port with a throwaway DOCK_HOME holding the probe, uiprobe and picker fixtures, with `--pick-files`. */
+/**
+ * A real dock-server on a free port with a throwaway DOCK_HOME holding the probe, uiprobe and picker fixtures, with
+ * `--pick-files` and a throwaway catalog that offers [OFFERED]. It installs into that home only.
+ */
 class LiveServer : AutoCloseable {
     private val repo = File(System.getProperty("dock.repo") ?: error("dock.repo is not set (run through the liveTest task)"))
     private val serverDir = File(repo, "apps/server")
     private val home: File = Files.createTempDirectory("dock-cross-live-").toFile()
     private val outDir: File = Files.createTempDirectory("dock-cross-live-out-").toFile()
+    private val catalog: File = Files.createTempDirectory("dock-cross-live-catalog-").toFile()
+    private val hub: File = Files.createTempDirectory("dock-cross-live-hub-").toFile()
     private val logFile: File = File(home.parentFile, "${home.name}.log")
     val token: String = UUID.randomUUID().toString()
     var port: Int = freePort()
@@ -25,6 +30,7 @@ class LiveServer : AutoCloseable {
     fun start(): LiveServer =
         try {
             install()
+            offer()
             // A free port can be taken between choosing it and the server binding it; try again on a new one.
             var started = false
             for (attempt in 1..3) {
@@ -63,13 +69,46 @@ class LiveServer : AutoCloseable {
         }
     }
 
+    /** Puts one small plugin with an own program, which no test starts, into the catalog. */
+    private fun offer() {
+        File(home, "config.toml").appendText("[catalog]\npaths = ['${catalog.path}']\n")
+        val folder = File(catalog, "crosslive").apply { mkdir() }
+        File(folder, "Dockerfile").writeText("FROM scratch\n")
+        File(folder, "plugin.toml").writeText(
+            """
+            id = "$OFFERED"
+            version = "0.1.0"
+            api_version = "2"
+            description = "Offered to the live test of the cross app"
+
+            [run]
+            container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+            [capabilities]
+            permissions = ["network"]
+            env = ["DOCK_CROSSLIVE"]
+
+            [server]
+            cmd = "serve"
+            args = ["a b"]
+            port = 2000
+
+            [[commands]]
+            name = "crosslive"
+            summary = "does nothing"
+            """.trimIndent(),
+        )
+    }
+
     /** Starts the server on [port]; false when the port was already taken. */
     private fun launch(): Boolean {
         val server = arrayOf("run", "--project", serverDir.path, "python", "-m", "src")
-        val builder = uv(*server, "--port", "$port", "--out", outDir.path, "--pick-files")
+        val builder = uv(*server, "--port", "$port", "--out", outDir.path, "--pick-files", "--allow-install")
         builder.directory(serverDir)
         builder.redirectOutput(logFile)
         builder.environment().putAll(mapOf("DOCK_HOME" to home.path, "DOCK_SERVER_TOKEN" to token, "DOCK_CANCEL_GRACE" to "1"))
+        // an install writes a record beside the model cache, which must not be the user's
+        builder.environment()["DOCK_HF_HUB"] = File(hub, "hub").path
         val p = builder.start()
         process = p
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
@@ -120,8 +159,15 @@ class LiveServer : AutoCloseable {
         }
         home.deleteRecursively()
         outDir.deleteRecursively()
+        catalog.deleteRecursively()
+        hub.deleteRecursively()
         logFile.delete()
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    companion object {
+        /** No plugin of the checkout or of a user has this id. */
+        const val OFFERED = "dev.dock.crosslive"
+    }
 }

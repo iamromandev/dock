@@ -193,6 +193,14 @@ class Connection:
             asks.release_all()
 
     def _list(self, msg: dict) -> None:
+        try:
+            self._send_list(msg)
+        except Exception:
+            log.exception("making the list of plugins failed")
+            req = msg.get("id")  # named, or the client waits for this list for ever
+            self.send(protocol.error("internal", "the server failed to list the plugins", id=req if isinstance(req, str) else None))
+
+    def _send_list(self, msg: dict) -> None:
         def left_out(pid: str, e: ManifestError) -> None:
             log.warning("plugin %s is left out of the list: %s", pid, e)
 

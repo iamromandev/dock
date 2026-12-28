@@ -23,6 +23,8 @@ typealias CopyText = suspend (String) -> Unit
 
 internal const val SEVERAL_FOLDERS = "It is in several catalog folders, so install it by its folder in a terminal."
 
+internal const val TURN_ON = "To do this here, start the server with --allow-install."
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun clipboardText(): CopyText {

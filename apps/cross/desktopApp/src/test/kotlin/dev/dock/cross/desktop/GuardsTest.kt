@@ -1,5 +1,8 @@
 package dev.dock.cross.desktop
 
+import dev.dock.cross.ChangeEnd
+import dev.dock.cross.ChangeKind
+import dev.dock.cross.ChangeState
 import dev.dock.cross.ClientState
 import dev.dock.cross.ConnState
 import kotlinx.coroutines.CompletableDeferred
@@ -52,6 +55,17 @@ class GuardsTest {
         assertEquals(mapOf("req-2" to "busy"), own)
         assertEquals(mapOf(ClientState.GENERAL_ERROR to "general", "req-1" to "list failed"), other)
         assertEquals(errors, splitErrors(errors, null).second)
+    }
+
+    @Test
+    fun onlyALostChangeIsSaidOnTheReconnectScreen() {
+        // bug: the app claims a result it does not know, or says nothing about a change that was cut off
+        val change = ChangeState("i1", "dev.dock.bg", ChangeKind.Install, ChangeEnd.Lost)
+        val lost = "The connection was lost while dev.dock.bg was being changed. "
+        assertEquals("${lost}The list shows the result after connecting again.", lostText(change, connected = false))
+        assertEquals("${lost}Refresh shows the result.", lostText(change, connected = true))
+        assertNull(lostText(change.copy(end = ChangeEnd.Done("1")), connected = false))
+        assertNull(lostText(null, connected = false))
     }
 
     @Test

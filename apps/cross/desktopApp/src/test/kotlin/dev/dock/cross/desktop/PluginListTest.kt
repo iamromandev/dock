@@ -216,7 +216,7 @@ class PluginListTest {
             server.list(make(summary = "new words", version = "1.0.1"))
             frames()
             assertEquals(listOf("a cat", "big"), fields.map { it.typed })
-            assertTrue(texts.containsAll(listOf("a.mp4", "working", "Cancel", "new words", "1.0.1")), "$texts")
+            assertTrue(texts.containsAll(listOf("a.mp4", "working", "Cancel run", "new words", "1.0.1")), "$texts")
             assertTrue(CHANGED_NOTE !in texts, "$texts")
         }
 

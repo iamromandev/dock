@@ -133,6 +133,71 @@ class DockClientTest {
             assertEquals(obj("""{"type":"list","id":"$id","catalog":true}"""), obj(transport.connection!!.sent.last()))
         }
 
+    // AC15, AC16, R14. Bug caught: a change is sent with other fields than the server takes, a program that nobody allowed is
+    // in it, or a second click sends a second one.
+    @Test
+    fun oneChangeAtATimeIsSentWithExactlyWhatWasAllowed() =
+        runTest {
+            val transport = answering("""{"type":"welcome","version":2,"server":"0.1.0","allow_install":true}""")
+            val c = client(transport)
+            assertNull(c.install("p", "1", emptyList(), null), "not connected")
+            c.connect("h", 1, "t")
+            assertEquals(ConnState.Connected("0.1.0", allowInstall = true), c.state.value.conn)
+            val conn = transport.connection!!
+            val program = ProgramInfo("serve 'a b'", 2000)
+
+            val first = c.install("p", "1.1.0", listOf("perm:network", "env:A"), program, ChangeKind.Update)!!
+            assertEquals(ChangeState(first, "p", ChangeKind.Update), c.state.value.change)
+            assertNull(c.install("q", "1", emptyList(), null))
+            assertNull(c.approve("q", program))
+            conn.push("""{"type":"changed","id":"$first","plugin":"p","version":"1.1.0"}""")
+            val second = c.install("q", "1", emptyList(), null)!!
+            conn.push("""{"type":"error","id":"$second","code":"stale","message":"m"}""")
+            val third = c.approve("p", program)!!
+
+            val sent = """{"command":"serve 'a b'","port":2000}"""
+            assertEquals(
+                listOf(
+                    """{"type":"install","id":"$first","plugin":"p","version":"1.1.0","grants":["perm:network","env:A"],"program":$sent}""",
+                    """{"type":"install","id":"$second","plugin":"q","version":"1","grants":[]}""",
+                    """{"type":"approve","id":"$third","plugin":"p","program":$sent}""",
+                ).map(::obj),
+                conn.sent.drop(1).map(::obj),
+            )
+        }
+
+    // Edge case "the connection drops during a change". Bug caught: connecting again forgets that nobody knows how the change
+    // ended, or keeps the reason of an old refusal.
+    @Test
+    fun aLostChangeIsStillKnownAfterConnectingAgain() =
+        runTest {
+            val c = client(answering(welcome))
+            c.connect("h", 1, "t")
+            c.install("p", "1", emptyList(), null)
+            c.connect("h", 1, "t")
+            assertEquals(
+                ChangeEnd.Lost,
+                c.state.value.change
+                    ?.end,
+            )
+            c.clearChange()
+            assertNull(c.state.value.change)
+        }
+
+    // R20. Bug caught: the list that shows the result of a change is taken for one that was asked for before it.
+    @Test
+    fun aListRequestIsOpenUntilItsOwnAnswer() =
+        runTest {
+            val transport = answering(welcome)
+            val c = client(transport)
+            c.connect("h", 1, "t")
+            val (old, new) = listOf(c.list(), c.list(catalog = true))
+            transport.connection!!.push("""{"type":"plugins","id":"$old","plugins":[]}""")
+            assertEquals(setOf(new), c.state.value.listing)
+            transport.connection!!.push("""{"type":"error","id":"$new","code":"internal","message":"m"}""")
+            assertEquals(emptySet(), c.state.value.listing)
+        }
+
     // Bug caught: an answer or cancel meant for one run reaches the question of another, for example after a reconnect.
     @Test
     fun answerRunAndCancelOnlyReachTheRunTheyName() =

@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dock.cross.ClientState
-import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.Field
 import dev.dock.cross.FieldKind
@@ -28,30 +28,53 @@ import dev.dock.cross.InputForm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/** What was typed, chosen and opened in a form. It lives above the form, so that a question can take its place meanwhile. */
+internal class FormMemory(
+    val scroll: ScrollState,
+    val form: MutableState<FormState>,
+    val error: MutableState<String?>,
+    val open: MutableState<Set<String>>,
+)
+
+@Composable
+internal fun rememberForm(
+    sel: Selected,
+    pick: Boolean,
+): FormMemory {
+    val shape = sel.shape
+    val scroll = remember(sel.plugin, sel.command.name) { ScrollState(0) } // another command starts at its top
+    val form = remember(shape, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
+    val error = remember(shape) { mutableStateOf<String?>(null) }
+    val open = remember(shape) { mutableStateOf(emptySet<String>()) }
+    return remember(scroll, form, error, open) { FormMemory(scroll, form, error, open) }
+}
+
+/** What the fields depend on: a new summary, version or keyword must not empty them. */
+private val Selected.shape get() = listOf(plugin, command.name, command.inputs, command.ui)
+
 /**
  * The form of the chosen command, drawn by the rules of its `ui` section where it has one. Its fields scroll
- * within [modifier], below what is [above] them; what is wrong and the button stay in sight below them.
+ * within [modifier], below what is [above] them; what is wrong and the button stay in sight below them. While the plugin
+ * is [changing] the server runs nothing of it, so the button is off.
  */
 @Composable
 internal fun CommandForm(
     sel: Selected,
+    memory: FormMemory,
     client: DockClient,
     state: ClientState,
     scope: CoroutineScope,
     ownRun: String?,
     modifier: Modifier,
     chooseFiles: ChooseFiles,
+    changing: Boolean = false,
     above: @Composable () -> Unit = {},
     onRun: (String?) -> Unit,
 ) {
-    // whether a file field is a picker is up to the server
-    val pick = (state.conn as? ConnState.Connected)?.pickFiles == true
-    // what the fields depend on: a new summary, version or keyword must not empty them
-    val shape = listOf(sel.plugin, sel.command.name, sel.command.inputs, sel.command.ui)
-    val scroll = remember(sel.plugin, sel.command.name) { ScrollState(0) } // another command starts at its top
-    var form by remember(shape, pick) { mutableStateOf(FormState.initial(sel.command, pick)) }
-    var localError by remember(shape) { mutableStateOf<String?>(null) }
-    var open by remember(shape) { mutableStateOf(emptySet<String>()) }
+    val shape = sel.shape
+    var form by memory.form
+    var localError by memory.error
+    var open by memory.open
     val active = state.run?.let { it.done == null } ?: false
     val ui = sel.command.ui
 
@@ -60,7 +83,7 @@ internal fun CommandForm(
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(
-            Modifier.weight(1f, fill = false).verticalScroll(scroll),
+            Modifier.weight(1f, fill = false).verticalScroll(memory.scroll),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             above()
@@ -111,7 +134,7 @@ internal fun CommandForm(
             }
         }
         Button(
-            enabled = !active,
+            enabled = !active && !changing,
             onClick = {
                 // what is wrong must not stay hidden in a closed group
                 val wrong = form.problems(sel.command).map { it.field }.toSet()

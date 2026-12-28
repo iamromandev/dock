@@ -24,6 +24,15 @@ sealed interface ServerFrame {
         val server: String,
         /** The server lets a run read files picked anywhere: it was started with `--pick-files`. */
         val pickFiles: Boolean = false,
+        /** The server installs, updates and approves plugins: it was started with `--allow-install`. */
+        val allowInstall: Boolean = false,
+    ) : ServerFrame
+
+    /** A change of the installed plugins was made; [version] is the installed one. */
+    data class Changed(
+        val id: String,
+        val plugin: String,
+        val version: String?,
     ) : ServerFrame
 
     data class Plugins(
@@ -163,11 +172,12 @@ object Protocol {
         try {
             val o = Json.parseToJsonElement(text).jsonObject
             when (o.str("type")) {
-                "welcome" -> ServerFrame.Welcome(o.int("version"), o.str("server"), o.isTrue("pick_files"))
+                "welcome" -> ServerFrame.Welcome(o.int("version"), o.str("server"), o.isTrue("pick_files"), o.isTrue("allow_install"))
                 "plugins" -> plugins(o)
                 "ui" -> ServerFrame.Ui(o.str("run"), o.str("method"), o.obj("params"))
                 "ask" -> ServerFrame.Ask(o.str("run"), o.int("ask"), o.str("method"), o.obj("params"))
                 "done" -> done(o)
+                "changed" -> ServerFrame.Changed(o.str("id"), o.str("plugin"), o.text("version"))
                 "error" -> ServerFrame.Error(o.strOrNull("id"), o.str("code"), o.str("message"))
                 else -> ServerFrame.Unknown(text)
             }
@@ -372,6 +382,41 @@ object ClientFrame {
                 put("picked", JsonObject(picked.mapValues { (_, paths) -> JsonArray(paths.map(::JsonPrimitive)) }))
             }
         }.toString()
+
+    /** [program] only when the user allowed it. */
+    fun install(
+        id: String,
+        plugin: String,
+        version: String,
+        grants: List<String>,
+        program: ProgramInfo?,
+    ): String =
+        buildJsonObject {
+            put("type", "install")
+            put("id", id)
+            put("plugin", plugin)
+            put("version", version)
+            put("grants", JsonArray(grants.map(::JsonPrimitive)))
+            if (program != null) put("program", wire(program))
+        }.toString()
+
+    fun approve(
+        id: String,
+        plugin: String,
+        program: ProgramInfo,
+    ): String =
+        buildJsonObject {
+            put("type", "approve")
+            put("id", id)
+            put("plugin", plugin)
+            put("program", wire(program))
+        }.toString()
+
+    private fun wire(program: ProgramInfo) =
+        buildJsonObject {
+            put("command", program.command)
+            put("port", program.port)
+        }
 
     fun answer(
         ask: Int,

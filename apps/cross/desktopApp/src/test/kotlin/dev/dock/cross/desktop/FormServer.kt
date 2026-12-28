@@ -21,12 +21,13 @@ internal fun formScreen(
     width: Int = 900,
     height: Int = 700,
     pickFiles: Boolean = false,
+    allowInstall: Boolean = false,
     chooseFiles: ChooseFiles = { _, _, _ -> error("no dialog in a test") },
     // never the clipboard of the machine
     clipboard: FakeClipboard = FakeClipboard(),
     test: SceneUi.(FakeServer, DockClient) -> Unit,
 ) {
-    val server = FakeServer(pickFiles)
+    val server = FakeServer(pickFiles, allowInstall)
     val scope = CoroutineScope(Dispatchers.Unconfined)
     val client = DockClient(server, scope)
     try {
@@ -44,9 +45,12 @@ internal fun formScreen(
     }
 }
 
+/** Every message of this [type] that was sent. */
+fun FakeServer.messages(type: String): List<JsonObject> =
+    sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["type"]?.jsonPrimitive?.content == type }
+
 /** Every `run` message that was sent. */
-val FakeServer.runMessages: List<JsonObject>
-    get() = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["type"]?.jsonPrimitive?.content == "run" }
+val FakeServer.runMessages: List<JsonObject> get() = messages("run")
 
 /** The `inputs` of every run that was asked for. */
 val FakeServer.runs: List<JsonObject>

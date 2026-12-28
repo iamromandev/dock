@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -21,12 +22,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.dock.cross.ChangeKind
 import dev.dock.cross.ClientState
 import dev.dock.cross.CommandInfo
+import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.Kept
 import dev.dock.cross.MAC_PLUGIN
@@ -35,6 +39,7 @@ import dev.dock.cross.RowState
 import dev.dock.cross.availableRows
 import dev.dock.cross.installedRows
 import dev.dock.cross.keep
+import dev.dock.cross.wantedApproval
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -75,11 +80,22 @@ fun PluginsScreen(
     var note by remember { mutableStateOf<String?>(null) }
     // what was chosen that a list no longer had, which the note names
     var gone by remember { mutableStateOf<Opened?>(null) }
+    val connected = state.conn as? ConnState.Connected
+    val ui = rememberCoroutineScope()
+    val flow = remember(client) { ChangeFlow(client, ui) { selected?.plugin } }
+    // null when the server changes nothing: then the commands for a terminal are shown
+    val changes = flow.takeIf { connected?.allowInstall == true }
 
     fun open(what: Opened) {
         selected = what
         note = null
         gone = null
+    }
+
+    // by hand, which drops a question; it opened from the plugin that was chosen before
+    fun choose(what: Opened) {
+        flow.drop()
+        open(what)
     }
 
     fun close(
@@ -92,6 +108,7 @@ fun PluginsScreen(
     }
     // the count also moves for a list that equals the one before
     LaunchedEffect(state.lists, state.plugins) {
+        flow.listed(state)
         val installed = state.plugins.associateBy { it.id }
 
         fun offered(id: String) = state.available.any { it.id == id }
@@ -114,11 +131,13 @@ fun PluginsScreen(
 
             is Formless -> {
                 // installed or repaired meanwhile, in a terminal: its form
-                val command = installed[old.plugin]?.commands?.firstOrNull()
+                val commands = installed[old.plugin]?.commands.orEmpty()
+                val command = commands.firstOrNull { (it.ui?.title ?: it.name) == old.name } ?: commands.firstOrNull()
                 if (command != null) {
                     open(Selected(old.plugin, command))
                 } else if (old.plugin !in installed && !offered(old.plugin)) {
-                    close(old, "${old.name} is no longer in the list.")
+                    val unlisted = old.plugin !in state.installed
+                    close(old, if (unlisted) "${old.name} is no longer in the list." else "${old.name} is installed, but it does not load.")
                 }
             }
 
@@ -140,8 +159,10 @@ fun PluginsScreen(
                     }
 
                     Kept.Gone -> {
+                        val name = old.command.ui?.title ?: old.command.name
+                        val broken = old.plugin !in installed && old.plugin in state.installed
                         val where = if (offered(old.plugin)) "installed" else "in the list"
-                        close(old, "${old.command.ui?.title ?: old.command.name} is no longer $where.")
+                        close(old, if (broken) "$name is installed, but it does not load." else "$name is no longer $where.")
                     }
                 }
             }
@@ -156,16 +177,20 @@ fun PluginsScreen(
             onRefresh = { scope.launch { client.list(catalog = true) } },
             onOpen = { row ->
                 val command = row.command?.takeIf { row.state != RowState.NotInstalled }
-                open(command?.let { Selected(row.key.plugin, it) } ?: Formless(row.key.plugin, row.name))
+                choose(command?.let { Selected(row.key.plugin, it) } ?: Formless(row.key.plugin, row.name))
             },
             modifier = Modifier.width(280.dp).fillMaxHeight().padding(8.dp),
         )
         Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val sel = selected
             val onMac = sel is Selected && isMac(sel.plugin)
+            val asked = flow.asked
+            // whether a file field is a picker is up to the server
+            val memory = (sel as? Selected)?.let { rememberForm(it, connected?.pickFiles == true) }
             // a server that sends no version has nothing to say above a form
             val header: @Composable (String, Modifier) -> Unit = { id, modifier ->
-                state.plugins.firstOrNull { it.id == id && it.version != null }?.let { PluginHeader(it, state.installed, copy, modifier) }
+                val plugin = state.plugins.firstOrNull { it.id == id && it.version != null }
+                if (plugin != null) PluginHeader(plugin, state.installed, copy, changes, modifier)
             }
             // where no form scrolls it
             val scrolled = key(sel?.plugin) { rememberScrollState() }
@@ -181,51 +206,72 @@ fun PluginsScreen(
                             .firstOrNull { isMac(it.id) }
                             ?.commands
                             ?.firstOrNull()
-                    if (command != null) open(Selected(MAC_PLUGIN, command))
+                    if (command != null) choose(Selected(MAC_PLUGIN, command))
                 }
             }
             val shown = other?.takeIf { !onMac || it.done == null }
-            if (onMac) {
+            if (onMac && asked == null) {
+                ChangeStatus(flow, state.change)
                 header(MAC_PLUGIN, bounded)
-                MacScreen(mac, scope, Modifier.weight(1f))
-                shown?.let { RunView(it, client, scope, Modifier.weight(1f), tools) }
+                // a question takes the place of all this, so a run that comes back may be where the answer was
+                val below = Modifier.weight(1f).deafWhile(flow.justClicked)
+                MacScreen(mac, scope, below)
+                shown?.let { RunView(it, client, scope, below, tools) }
             } else {
                 BoxWithConstraints(Modifier.weight(1f)) {
                     // a form leaves a run at least half of the room, and both scroll; what a short one does not use is the run's
                     val most = if (shown == null) maxHeight else maxHeight / 2
+                    val offer = state.available.firstOrNull { it.id == sel?.plugin }
+                    val open = state.plugins.firstOrNull { it.id == sel?.plugin }
+                    val offered = offer != null || open?.update != null || open?.wantedApproval() != null
+                    // where a change can be made a run keeps its place, or a double click on a button for it could cancel the run
+                    val still = shown != null && (asked != null || flow.held || (changes != null && offered))
+                    val room = if (still) Modifier.height(most) else Modifier.heightIn(max = most)
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        when (sel) {
-                            null -> {
-                                Text(note ?: "Pick a command.")
-                            }
+                        Column(room, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val rest = Modifier.weight(1f, fill = false)
+                            ChangeStatus(flow, state.change)
+                            when {
+                                asked != null -> {
+                                    key(asked) { ChangeQuestion(asked, { flow.answer(asked, it) }, rest) }
+                                }
 
-                            is Formless -> {
-                                val offer = state.available.firstOrNull { it.id == sel.plugin }
-                                if (offer != null) {
-                                    key(offer.id) {
-                                        MissingPane(offer, sel.name, state.installed, copy, Modifier.heightIn(max = most))
+                                sel == null -> {
+                                    Text(note ?: "Pick a command.")
+                                }
+
+                                sel is Formless -> {
+                                    if (offer != null) {
+                                        key(offer.id) {
+                                            MissingPane(offer, sel.name, state.installed, copy, changes, rest)
+                                        }
+                                    } else {
+                                        header(sel.plugin, rest.then(bounded))
+                                        val update = state.plugins.firstOrNull { it.id == sel.plugin }?.update
+                                        val why = if (update == null) "It has no command" else "It no longer loads"
+                                        Text("$why, so it has no form.")
                                     }
-                                } else {
-                                    header(sel.plugin, bounded)
-                                    Text("It no longer loads, so it has no form.")
+                                }
+
+                                sel is Selected && memory != null -> {
+                                    val changing = flow.underWay?.let { it.plugin == sel.plugin && it.kind != ChangeKind.Approve }
+                                    note?.let { Text(it) }
+                                    CommandForm(
+                                        sel,
+                                        memory,
+                                        client,
+                                        state,
+                                        scope,
+                                        ownRun,
+                                        rest,
+                                        chooseFiles,
+                                        changing == true,
+                                        above = { header(sel.plugin, Modifier) },
+                                    ) { ownRun = it }
                                 }
                             }
-
-                            is Selected -> {
-                                note?.let { Text(it) }
-                                CommandForm(
-                                    sel,
-                                    client,
-                                    state,
-                                    scope,
-                                    ownRun,
-                                    Modifier.heightIn(max = most),
-                                    chooseFiles,
-                                    above = { header(sel.plugin, Modifier) },
-                                ) { ownRun = it }
-                            }
                         }
-                        shown?.let { RunView(it, client, scope, Modifier.weight(1f), tools) }
+                        shown?.let { RunView(it, client, scope, Modifier.weight(1f).deafWhile(onMac && flow.justClicked), tools) }
                     }
                 }
             }

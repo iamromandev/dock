@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.toSize
 import dev.dock.cross.Connection
@@ -119,6 +120,10 @@ class SceneUi(
 
     /** Whether all of it is in sight: not cut off by the window or by what scrolls. */
     val SemanticsNode.isWhole: Boolean get() = size.height > 0 && size.width > 0 && boundsInRoot.size == size.toSize()
+
+    /** How a text was laid out, as one that is cut off says so only here. */
+    val SemanticsNode.layout: TextLayoutResult get() =
+        mutableListOf<TextLayoutResult>().also { config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
 
     val SemanticsNode.isSelected: Boolean get() = config.getOrNull(SemanticsProperties.Selected) == true
 
@@ -236,6 +241,7 @@ class SceneUi(
 /** Welcomes the client, records what it sends and answers through [push]. */
 class FakeServer(
     private val pickFiles: Boolean = false,
+    private val allowInstall: Boolean = false,
 ) : Transport,
     Connection {
     private val frames = Channel<String>(Channel.UNLIMITED)
@@ -247,7 +253,9 @@ class FakeServer(
 
     override suspend fun send(text: String) {
         sent += text
-        if (sent.size == 1) push("""{"type":"welcome","version":2,"server":"fake","pick_files":$pickFiles}""")
+        if (sent.size == 1) {
+            push("""{"type":"welcome","version":2,"server":"fake","pick_files":$pickFiles,"allow_install":$allowInstall}""")
+        }
     }
 
     override fun close() {
