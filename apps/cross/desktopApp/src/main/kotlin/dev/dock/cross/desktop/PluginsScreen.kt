@@ -46,17 +46,22 @@ import kotlinx.coroutines.launch
 /** What was chosen in the list. */
 internal sealed interface Opened {
     val plugin: String
+
+    /** What its row is called. */
+    val row: String
 }
 
 internal data class Selected(
     override val plugin: String,
     val command: CommandInfo,
-) : Opened
+) : Opened {
+    override val row get() = command.ui?.title ?: command.name
+}
 
-/** A plugin without a form: not installed, or installed and no longer loading. [name] is that of its row. */
+/** A plugin without a form: not installed, or installed and no longer loading. */
 internal data class Formless(
     override val plugin: String,
-    val name: String,
+    override val row: String,
 ) : Opened
 
 private val HEADER_HEIGHT = 240.dp
@@ -80,9 +85,15 @@ fun PluginsScreen(
     var note by remember { mutableStateOf<String?>(null) }
     // what was chosen that a list no longer had, which the note names
     var gone by remember { mutableStateOf<Opened?>(null) }
+    // the plugin that was removed here, when it is the note that says so: until it is installed again, not only offered
+    var removed by remember { mutableStateOf<String?>(null) }
     val connected = state.conn as? ConnState.Connected
     val ui = rememberCoroutineScope()
-    val flow = remember(client) { ChangeFlow(client, ui) { selected?.plugin } }
+    val flow =
+        remember(client) {
+            // the form of a plugin forgets by itself, but what was entered for mac is in its session
+            ChangeFlow(client, ui, forget = { if (isMac(it)) mac.forgetInput() }) { selected?.plugin }
+        }
     // null when the server changes nothing: then the commands for a terminal are shown
     val changes = flow.takeIf { connected?.allowInstall == true }
 
@@ -90,6 +101,7 @@ fun PluginsScreen(
         selected = what
         note = null
         gone = null
+        removed = null
     }
 
     // by hand, which drops a question; it opened from the plugin that was chosen before
@@ -115,29 +127,35 @@ fun PluginsScreen(
 
         // no longer loads but has an update, so its row is there
         fun formless(id: String) = installed[id]?.let { it.commands.isEmpty() && it.update != null } == true
+        flow.removed(state)?.let { plugin ->
+            val old = selected?.takeIf { it.plugin == plugin } ?: return@let
+            close(old, "${old.row} was removed.")
+            removed = plugin
+        }
         when (val old = selected) {
             null -> {
                 val back =
                     when (val missing = gone) {
                         null -> false
                         is Selected -> formless(missing.plugin) || keep(missing.plugin, missing.command, state.plugins) != Kept.Gone
-                        is Formless -> missing.plugin in installed || offered(missing.plugin)
+                        is Formless -> missing.plugin in installed || (removed == null && offered(missing.plugin))
                     }
                 if (back) {
                     note = null
                     gone = null
+                    removed = null
                 }
             }
 
             is Formless -> {
                 // installed or repaired meanwhile, in a terminal: its form
                 val commands = installed[old.plugin]?.commands.orEmpty()
-                val command = commands.firstOrNull { (it.ui?.title ?: it.name) == old.name } ?: commands.firstOrNull()
+                val command = commands.firstOrNull { (it.ui?.title ?: it.name) == old.row } ?: commands.firstOrNull()
                 if (command != null) {
                     open(Selected(old.plugin, command))
                 } else if (old.plugin !in installed && !offered(old.plugin)) {
                     val unlisted = old.plugin !in state.installed
-                    close(old, if (unlisted) "${old.name} is no longer in the list." else "${old.name} is installed, but it does not load.")
+                    close(old, if (unlisted) "${old.row} is no longer in the list." else "${old.row} is installed, but it does not load.")
                 }
             }
 
@@ -159,10 +177,9 @@ fun PluginsScreen(
                     }
 
                     Kept.Gone -> {
-                        val name = old.command.ui?.title ?: old.command.name
                         val broken = old.plugin !in installed && old.plugin in state.installed
                         val where = if (offered(old.plugin)) "installed" else "in the list"
-                        close(old, if (broken) "$name is installed, but it does not load." else "$name is no longer $where.")
+                        close(old, if (broken) "${old.row} is installed, but it does not load." else "${old.row} is no longer $where.")
                     }
                 }
             }
@@ -187,10 +204,11 @@ fun PluginsScreen(
             val asked = flow.asked
             // whether a file field is a picker is up to the server
             val memory = (sel as? Selected)?.let { rememberForm(it, connected?.pickFiles == true) }
+            val managing = key(sel?.plugin) { remember { mutableStateOf(false) } }
             // a server that sends no version has nothing to say above a form
             val header: @Composable (String, Modifier) -> Unit = { id, modifier ->
                 val plugin = state.plugins.firstOrNull { it.id == id && it.version != null }
-                if (plugin != null) PluginHeader(plugin, state.installed, copy, changes, modifier)
+                if (plugin != null) PluginHeader(plugin, state.installed, copy, changes, managing, modifier)
             }
             // where no form scrolls it
             val scrolled = key(sel?.plugin) { rememberScrollState() }
@@ -224,8 +242,10 @@ fun PluginsScreen(
                     val offer = state.available.firstOrNull { it.id == sel?.plugin }
                     val open = state.plugins.firstOrNull { it.id == sel?.plugin }
                     val offered = offer != null || open?.update != null || open?.wantedApproval() != null
+                    // a short form keeps no room for a removal while that is out of sight
+                    val removable = open != null && managing.value
                     // where a change can be made a run keeps its place, or a double click on a button for it could cancel the run
-                    val still = shown != null && (asked != null || flow.held || (changes != null && offered))
+                    val still = shown != null && (asked != null || flow.held || (changes != null && (offered || removable)))
                     val room = if (still) Modifier.height(most) else Modifier.heightIn(max = most)
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(room, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -243,7 +263,7 @@ fun PluginsScreen(
                                 sel is Formless -> {
                                     if (offer != null) {
                                         key(offer.id) {
-                                            MissingPane(offer, sel.name, state.installed, copy, changes, rest)
+                                            MissingPane(offer, sel.row, state.installed, copy, changes, rest)
                                         }
                                     } else {
                                         header(sel.plugin, rest.then(bounded))

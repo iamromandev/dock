@@ -40,6 +40,11 @@ class PluginChangeTest {
         assertEquals(YES, install.answered(Question.Program, Answer.Yes))
         assertEquals(PLAIN, install.answered(Question.Program, Answer.Without))
         assertEquals(Next.Stop, wanted(ChangeKind.Approve, emptyList(), PROGRAM).answered(Question.Program, Answer.Without))
+        // AC24: a removal always asks, and only a yes sends it
+        val removal = wanted(ChangeKind.Remove, emptyList(), null)
+        assertEquals(Question.Remove, firstQuestion(removal))
+        assertEquals(PLAIN, removal.answered(Question.Remove, Answer.Yes))
+        assertEquals(Next.Stop, removal.answered(Question.Remove, Answer.Without))
     }
 
     // R16. Bug caught: an update without news that the server calls stale is sent again and again without a question.
@@ -69,8 +74,15 @@ class PluginChangeTest {
         assertEquals(approval, old.wantedApproval())
         assertNull(old.copy(program = PROGRAM.copy(approved = true)).wantedApproval())
 
+        // R13, R27: also one in several folders, and it says whether the catalog has it
+        val removal = Wanted(ChangeKind.Remove, "q", "1.0.0", emptyList(), null, emptyList(), inCatalog = true)
+        val known = old.copy(update = news.copy(several = true), inCatalog = true)
+        assertEquals(removal, known.wantedRemoval())
+        assertEquals(removal, removal.now(ClientState(plugins = listOf(known))))
+        assertEquals(removal.copy(inCatalog = false), removal.now(ClientState(plugins = listOf(old))))
+
         val state = ClientState(plugins = listOf(old), available = listOf(offer), installed = setOf("q", "dm"))
-        for (w in listOf(install, update, approval)) {
+        for (w in listOf(install, update, approval, removal.copy(inCatalog = false))) {
             assertEquals(w, w.now(state))
             assertNull(w.now(ClientState()))
         }

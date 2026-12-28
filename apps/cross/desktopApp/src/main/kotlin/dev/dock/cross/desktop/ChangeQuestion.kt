@@ -107,8 +107,8 @@ private fun Said(
 }
 
 /**
- * What the plugin gets, asked before anything is sent. Its text scrolls and its answers stay in sight below it. Cancel has
- * the focus at first, and Escape cancels.
+ * What the plugin gets, or what its removal means, asked before anything is sent. Its text scrolls and its answers stay
+ * in sight below it. Cancel has the focus at first, and Escape cancels.
  */
 @Composable
 internal fun ChangeQuestion(
@@ -139,6 +139,7 @@ internal fun ChangeQuestion(
                 when (asked.question) {
                     Question.Grants -> GrantsText(asked.wanted)
                     Question.Program -> asked.wanted.program?.let { ProgramQuestion(asked.wanted, it) }
+                    Question.Remove -> RemoveText(asked.wanted)
                 }
             }
             // text that goes on below would else pass for all of it
@@ -203,6 +204,20 @@ private fun ProgramQuestion(
 }
 
 @Composable
+private fun RemoveText(wanted: Wanted) {
+    Title("Remove ${wanted.plugin} ${wanted.version}?")
+    Text("Queued and scheduled flows that use it will fail.")
+    Text("The files it made and its downloaded models stay.")
+    Text(
+        if (wanted.inCatalog) {
+            "It can be installed again from the catalog."
+        } else {
+            "The catalog does not have it, so it cannot be installed again from there."
+        },
+    )
+}
+
+@Composable
 private fun MissingNeeds(wanted: Wanted) {
     if (wanted.needsMissing.isEmpty()) return
     Text("It needs these plugins, which are not installed. They are not installed with it:")
@@ -237,6 +252,9 @@ private fun Answers(
         if (asked.question == Question.Grants) {
             stop()
             Yes(title, if (kind == ChangeKind.Update) "Update $plugin to $version" else "Install $plugin $version")
+        } else if (asked.question == Question.Remove) {
+            stop()
+            Yes("Remove", "Remove $plugin $version")
         } else if (kind == ChangeKind.Approve) {
             stop()
             Yes("Allow", "Allow the program of $plugin $version")

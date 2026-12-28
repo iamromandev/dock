@@ -24,11 +24,11 @@ sealed interface ServerFrame {
         val server: String,
         /** The server lets a run read files picked anywhere: it was started with `--pick-files`. */
         val pickFiles: Boolean = false,
-        /** The server installs, updates and approves plugins: it was started with `--allow-install`. */
+        /** The server installs, updates, approves and removes plugins: it was started with `--allow-install`. */
         val allowInstall: Boolean = false,
     ) : ServerFrame
 
-    /** A change of the installed plugins was made; [version] is the installed one. */
+    /** A change of the installed plugins was made; [version] is the installed one, null after a removal. */
     data class Changed(
         val id: String,
         val plugin: String,
@@ -95,6 +95,8 @@ data class PluginInfo(
     val program: ProgramInfo? = null,
     /** Null when there is no newer version, or the list did not ask for the catalog. */
     val update: UpdateInfo? = null,
+    /** The catalog holds the plugin, in whatever version. */
+    val inCatalog: Boolean = false,
 )
 
 /** A plugin's own program, which dock starts on the server's machine; [approved] once the user allowed it. */
@@ -226,6 +228,7 @@ object Protocol {
             strings(o["needs"]).orEmpty(),
             program(o["program"]),
             update(o["update"]),
+            o.isTrue("in_catalog"),
         )
 
     /** The whole entry or nothing: with a part of its grants or program the user would be shown less than is asked for. */
@@ -410,6 +413,16 @@ object ClientFrame {
             put("id", id)
             put("plugin", plugin)
             put("program", wire(program))
+        }.toString()
+
+    fun remove(
+        id: String,
+        plugin: String,
+    ): String =
+        buildJsonObject {
+            put("type", "remove")
+            put("id", id)
+            put("plugin", plugin)
         }.toString()
 
     private fun wire(program: ProgramInfo) =

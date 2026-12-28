@@ -45,6 +45,7 @@ class Offer:
 class Shelf:
     missing: list[Offer]  # not installed, sorted by id
     updates: dict[str, Offer]  # installed, with a newer version in the catalog
+    ids: frozenset[str] = frozenset()  # every id with a usable copy in the catalog, also when it is installed
 
 
 def shelf(store, warn: Callable[[str], None]) -> Shelf:
@@ -79,7 +80,7 @@ def shelf(store, warn: Callable[[str], None]) -> Shelf:
     good = [a for copies in usable.values() for _, a in copies]
     # a tie of the highest version is an error for `plugin update`, but still a newer version: it has `new`
     updates = {c.plugin_id: offer(c.plugin_id) for c in catalog.compare(store, [], good, warn) if c.new}
-    return Shelf([offer(pid) for pid in sorted(usable) if pid not in index], updates)
+    return Shelf([offer(pid) for pid in sorted(usable) if pid not in index], updates, frozenset(usable))
 
 
 def program(m: Manifest) -> Program | None:
@@ -138,6 +139,7 @@ def install(
         raise ManifestError(f"{plugin_id} is in several catalog folders; install it by its folder in a terminal")
     with staged(offer.folder) as copy, store.changing():
         new = Manifest.load(copy)
+        store.settle(plugin_id)  # before `held` reads what is installed
         entry = store.index().get(plugin_id)
         old = held(store, plugin_id) if entry is not None else None
         shown = program(new)
@@ -158,6 +160,29 @@ def install(
             old_version, installed = store.update(plugin_id, copy, granted)
     hubpins.refresh(store, warn=warn)  # as after an install in a terminal; never raises
     return old_version, installed
+
+
+@dataclass(frozen=True)
+class Removed:
+    """What was removed, read while it was still there."""
+
+    version: str
+    manifest: Manifest | None  # None: it could not be read any more
+    allowed: bool  # its own program was approved
+
+
+def remove(store, plugin_id: str, warn: Callable[[str], None]) -> Removed:
+    """Remove an installed plugin, also one that no longer loads, as `dock plugin remove` does."""
+    with store.changing():
+        store.settle(plugin_id)  # before `held` reads what is installed
+        entry = store.index().get(plugin_id)
+        if entry is None:
+            raise Unknown("no plugin with this id is installed")
+        old = held(store, plugin_id)
+        removed = Removed(entry["version"], old, old is not None and store.server_granted(old))
+        store.remove(plugin_id)
+    hubpins.refresh(store, warn=warn)  # as after a removal in a terminal; never raises
+    return removed
 
 
 def _newer(version: str, entry: dict | None) -> bool:

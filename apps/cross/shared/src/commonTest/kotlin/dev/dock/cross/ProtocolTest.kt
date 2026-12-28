@@ -223,7 +223,8 @@ class CatalogProtocolTest {
             plugins(
                 """{"type":"plugins","id":"L","plugins":[{"id":"a","version":"1.0.0","commands":[],"needs":["n"],
                 "program":{"command":"serve","port":2000,"approved":true},
-                "update":{"version":"1.1.0","adds":["perm:llm"],"program":{"command":"serve -x","port":2001},"several":true,"needs":["m"]}}],"installed":["a","z"],
+                "update":{"version":"1.1.0","adds":["perm:llm"],"program":{"command":"serve -x","port":2001},"several":true,"needs":["m"]},
+                "in_catalog":true}],"installed":["a","z"],
                 "available":[{"id":"b","version":"0.1.0","description":"d","grants":["env:X"],"needs":["a"],
                 "program":{"command":"run","port":3000},"several":true,
                 "commands":[{"name":"c","summary":"s","keywords":["k"],"title":"T"}]}]}""",
@@ -236,6 +237,7 @@ class CatalogProtocolTest {
                 needs = listOf("n"),
                 program = ProgramInfo("serve", 2000, true),
                 update = UpdateInfo("1.1.0", listOf("perm:llm"), ProgramInfo("serve -x", 2001), true, listOf("m")),
+                inCatalog = true,
             ),
             frame.plugins.single(),
         )
@@ -268,7 +270,7 @@ class CatalogProtocolTest {
             """{"version":"2","adds":[],"program":{"port":1}}""",
             "\"2\"",
         )) {
-            val frame = plugins("""{"type":"plugins","plugins":[{"id":"p","commands":[],"needs":"n","update":$update}]}""")
+            val frame = plugins("""{"type":"plugins","plugins":[{"id":"p","commands":[],"needs":"n","in_catalog":1,"update":$update}]}""")
             assertEquals(PluginInfo("p", emptyList()), frame.plugins.single(), update)
         }
 

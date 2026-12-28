@@ -154,6 +154,10 @@ class DockClientTest {
             val second = c.install("q", "1", emptyList(), null)!!
             conn.push("""{"type":"error","id":"$second","code":"stale","message":"m"}""")
             val third = c.approve("p", program)!!
+            assertNull(c.remove("q"))
+            conn.push("""{"type":"changed","id":"$third","plugin":"p","version":"1.1.0"}""")
+            val fourth = c.remove("p")
+            assertEquals(ChangeState("$fourth", "p", ChangeKind.Remove), c.state.value.change)
 
             val sent = """{"command":"serve 'a b'","port":2000}"""
             assertEquals(
@@ -161,6 +165,7 @@ class DockClientTest {
                     """{"type":"install","id":"$first","plugin":"p","version":"1.1.0","grants":["perm:network","env:A"],"program":$sent}""",
                     """{"type":"install","id":"$second","plugin":"q","version":"1","grants":[]}""",
                     """{"type":"approve","id":"$third","plugin":"p","program":$sent}""",
+                    """{"type":"remove","id":"$fourth","plugin":"p"}""",
                 ).map(::obj),
                 conn.sent.drop(1).map(::obj),
             )

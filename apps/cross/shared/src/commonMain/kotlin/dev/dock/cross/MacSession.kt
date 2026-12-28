@@ -421,6 +421,13 @@ class MacSession(
 
     fun removeFolder(path: String) = own.update { it.copy(folders = it.folders - path) }
 
+    /** Drops what the user entered, since the plugin was removed; the last run and its result stay. */
+    fun forgetInput() =
+        own.update {
+            val new = Own()
+            it.copy(tab = new.tab, permanent = new.permanent, folders = new.folders, minMb = new.minMb, days = new.days)
+        }
+
     /** Takes the limits as they were typed. */
     fun setLimits(
         minMb: String,

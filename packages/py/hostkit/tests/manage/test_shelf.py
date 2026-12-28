@@ -130,6 +130,18 @@ def test_an_own_program_is_shown_quoted_and_an_unprintable_one_is_left_out(home)
     assert len(home.warnings) == 1 and str(bad) in home.warnings[0]
 
 
+# R27. Bug caught: the app says that a plugin can be installed again when the catalog has only copies that are never
+# offered.
+def test_only_an_id_with_a_usable_copy_counts_as_held_by_the_catalog(home):
+    home.put("beta", "2.0.0-beta", "dev.t.beta")
+    home.put("bad", plugin_id="dev.t.bad", extra=server("x\u202ey"))
+    home.put("ok", "1.0.0", "dev.t.ok")
+    home.put("ok-beta", "2.0.0-beta", "dev.t.ok")
+    home.install("1.0.0", "dev.t.ok")
+    home.configure(home.cat)
+    assert home.shelf().ids == {"dev.t.ok"}
+
+
 # R8, R18. Bug caught: a grant that the user already gave is asked again, or the own program is one of the grants, so
 # that a yes to them would also approve it, whether or not an approval holds.
 @pytest.mark.parametrize("approved", [True, False])

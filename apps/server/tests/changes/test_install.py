@@ -271,15 +271,6 @@ def test_a_change_whose_thread_cannot_start_leaves_the_plugin_and_the_connection
         assert ask(b, **request())["type"] == "changed"  # not in_use
 
 
-def test_removing_is_known_but_not_supported_yet(home, tmp_path):
-    # bug: the type is unknown to a server that announces the option, or it removes without the checks still to come
-    home.install(source(tmp_path, NAME))
-    with serverkit.running(home, allow_install=True) as (url, _srv):
-        reply = ask(client(url), "remove", plugin=PID)
-    assert (reply["code"], "not supported yet" in reply["message"]) == ("change_failed", True)
-    assert PID in home.index()
-
-
 def evidence(store, frames) -> str:
     """What a failed run leaves to look at: every frame, and the end of the log of the plugin's program."""
     log = store.logs_dir / f"{PID}-server.log"

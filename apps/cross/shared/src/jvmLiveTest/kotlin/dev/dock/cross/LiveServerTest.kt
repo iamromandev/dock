@@ -216,10 +216,10 @@ class LiveServerTest {
         }
     }
 
-    // AC16, AC17, AC18. Bug caught: `allow_install`, an answer or a request is not in the shape that the server uses, so that
+    // AC16, AC17, AC18, AC24. Bug caught: `allow_install`, an answer or a request is not in the shape that the server uses, so that
     // what was shown is stale, or a program is approved without a yes.
     @Test
-    fun installsAPluginOfTheCatalogAsShownAndItsProgramAllowedLater() {
+    fun installsAPluginOfTheCatalogAsShownAllowsItsProgramLaterAndRemovesIt() {
         connect()
         assertEquals(true, assertIs<ConnState.Connected>(client.state.value.conn).allowInstall)
 
@@ -245,7 +245,17 @@ class LiveServerTest {
                     .wantedApproval()!!
             assertEquals(ProgramInfo("serve 'a b'", 2000), approval.program)
             assertEquals(ChangeEnd.Done("0.1.0"), end(client.approve(approval.plugin, approval.program!!)))
-            assertEquals(null, list().plugins.single { it.id == LiveServer.OFFERED }.wantedApproval())
+            val removal =
+                list()
+                    .plugins
+                    .single { it.id == LiveServer.OFFERED }
+                    .also { assertEquals(null, it.wantedApproval()) }
+                    .wantedRemoval()
+            assertEquals(true, removal.inCatalog)
+            assertEquals(ChangeEnd.Done(null), end(client.remove(removal.plugin)))
+            val left = list()
+            assertTrue(left.plugins.none { it.id == LiveServer.OFFERED } && left.available.any { it.id == LiveServer.OFFERED })
+            assertEquals(ChangeEnd.Refused::class, end(client.remove(removal.plugin))!!::class)
         }
     }
 

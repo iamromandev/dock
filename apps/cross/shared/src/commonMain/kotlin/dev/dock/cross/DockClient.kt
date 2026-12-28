@@ -120,6 +120,9 @@ class DockClient(
         program: ProgramInfo,
     ): String? = change(plugin, ChangeKind.Approve) { ClientFrame.approve(it, plugin, program) }
 
+    /** Removes an installed [plugin]; else as [install]. */
+    suspend fun remove(plugin: String): String? = change(plugin, ChangeKind.Remove) { ClientFrame.remove(it, plugin) }
+
     private suspend fun change(
         plugin: String,
         kind: ChangeKind,

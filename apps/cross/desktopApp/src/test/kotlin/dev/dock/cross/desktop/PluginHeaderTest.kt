@@ -50,12 +50,23 @@ class PluginHeaderTest {
             assertTrue(texts.none { it.startsWith("dock plugin") || it.startsWith("Update") }, "$texts")
             tabTo("Manage") { it.spoken == "Manage, collapsed" }
             press(Key.Enter)
-            assertTrue(REMOVE in texts, "$texts")
+            assertTrue(REMOVE in texts && TURN_ON in texts && "Remove" !in texts, "$texts")
             tabTo("Copy") { it.shows("Copy") }
             press(Key.Enter)
             assertEquals(REMOVE, clipboard.text)
         }
     }
+
+    // R27. Bug caught: the group that was opened for one plugin is open for the next, with its Remove button in sight.
+    @Test
+    fun anOpenGroupIsClosedForAnotherPlugin() =
+        catalogScreen(listOf(installed("img"), installed("dm")), emptyList(), allowInstall = true) {
+            open("img")
+            click("Manage")
+            assertTrue("Manage, expanded" in descriptions, "$descriptions")
+            open("dm")
+            assertTrue("Manage, collapsed" in descriptions && "Remove" !in texts, "$texts")
+        }
 
     // AC11, R13. Bug caught: a plugin in several folders gets a command that installs it by its id, or none to remove it.
     @Test
@@ -67,7 +78,8 @@ class PluginHeaderTest {
             assertTrue("It asks for nothing new." in texts, "$texts")
             assertTrue(texts.none { it == "Copy" || it == "Update" || it.startsWith("dock plugin") }, "$texts")
             click("Manage")
-            assertTrue(REMOVE in texts && INSTALL !in texts, "$texts")
+            assertTrue(described("Remove dev.dock.img 1.0.0").isWhole && texts.none { it.startsWith("dock plugin") }, "$texts")
+            assertTrue(TURN_ON !in texts, "$texts")
         }
     }
 
@@ -82,6 +94,23 @@ class PluginHeaderTest {
             frames()
             assertTrue("Run" in texts && texts.none { it.startsWith("Update available") }, "$texts")
         }
+
+    // R27, point 5. Bug caught: "Manage" makes a short form keep half of the window from a run also while it is closed.
+    @Test
+    fun aClosedGroupLeavesARunTheRoomOfAShortForm() {
+        val tops =
+            listOf(false, true).map { allowed ->
+                var top = 0f
+                catalogScreen(listOf(installed("img")), emptyList(), allowInstall = allowed) {
+                    open("img")
+                    click("Run")
+                    top = node("Cancel run").boundsInRoot.top
+                }
+                top
+            }
+        assertTrue(tops[0] < 350f, "$tops")
+        assertEquals(tops[0], tops[1])
+    }
 
     // R5, R10. Bug caught: the open plugin stops loading and is said to be gone, while its row with the update is there.
     @Test
