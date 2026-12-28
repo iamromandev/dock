@@ -107,8 +107,6 @@ class LiveServer : AutoCloseable {
         builder.directory(serverDir)
         builder.redirectOutput(logFile)
         builder.environment().putAll(mapOf("DOCK_HOME" to home.path, "DOCK_SERVER_TOKEN" to token, "DOCK_CANCEL_GRACE" to "1"))
-        // an install writes a record beside the model cache, which must not be the user's
-        builder.environment()["DOCK_HF_HUB"] = File(hub, "hub").path
         val p = builder.start()
         process = p
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
@@ -132,7 +130,12 @@ class LiveServer : AutoCloseable {
                 info.commandLine().map { it.contains("-m src") }.orElse(false)
         }
 
-    private fun uv(vararg args: String) = ProcessBuilder("uv", *args).redirectErrorStream(true)
+    private fun uv(vararg args: String): ProcessBuilder {
+        val builder = ProcessBuilder("uv", *args).redirectErrorStream(true)
+        // an install writes a record beside the model cache, which must not be the user's
+        builder.environment()["DOCK_HF_HUB"] = File(hub, "hub").path
+        return builder
+    }
 
     fun exited(): Boolean = process?.isAlive == false
 
