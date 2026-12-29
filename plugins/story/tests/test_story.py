@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,7 @@ class Llm:
 class Story(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="dock-story-")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.procs: list[subprocess.Popen] = []
         self.out = {}  # process -> the messages it wrote that are not llm.chat requests
         self.out_cond = threading.Condition()

@@ -2,13 +2,21 @@ package dev.dock.cross.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 class SettingsStoreTest {
-    private fun file(): Path = Files.createTempDirectory("dock-cross-test").resolve("sub/settings.properties")
+    private val dir: Path = Files.createTempDirectory("dock-cross-test")
+
+    @AfterTest
+    fun deleteFolder() {
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun file(): Path = dir.resolve("sub/settings.properties")
 
     @Test
     fun missingFileGivesTheDefaults() {

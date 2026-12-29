@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -85,6 +86,7 @@ class Server:
 class Base(unittest.TestCase):
     def setUp(self):
         root = Path(tempfile.mkdtemp(prefix="dock-narrate-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         self.dir = root / "out"  # the cwd
         self.dir.mkdir()
         self.inn = root / "in"

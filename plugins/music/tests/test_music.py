@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,7 @@ class Server:
 class Music(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="dock-music-")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.servers: list[Server] = []
 
     def tearDown(self):

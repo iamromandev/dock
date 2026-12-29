@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -203,6 +204,7 @@ class Llm:
 class Base(unittest.TestCase):
     def setUp(self):
         root = Path(tempfile.mkdtemp(prefix="dock-translate-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         self.dir = root / "out"  # the cwd
         self.dir.mkdir()
         self.inn = root / "in"
