@@ -162,13 +162,17 @@ def make_home(prefix: str, *plugin_dirs: Path) -> Path:
     The config is written after the installs. A first install asks the runtime nothing, so the order does not
     matter for these homes; a test that reinstalls or removes a plugin must use a copy under its own id
     (`plugin_copy`), because that drops the image and the shared fixture images must never be touched.
+    The home is deleted when the test process ends.
     """
+    import atexit
+    import shutil
     import tempfile
 
     sys.path.insert(0, str(ROOT))
     from hostkit.store import Store
 
     home = Path(tempfile.mkdtemp(prefix=prefix))
+    atexit.register(shutil.rmtree, home, True)
     store = Store(home)
     for path in plugin_dirs:
         store.install(path)
