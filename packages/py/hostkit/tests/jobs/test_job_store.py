@@ -543,6 +543,55 @@ def test_recover_stops_a_leftover_child_only_when_its_start_time_matches(jobstor
         child.wait()
 
 
+@pytest.mark.parametrize("fails", ["at once", "after one answer", "after SIGTERM"])
+def test_a_leftover_child_that_cannot_be_checked_is_recovered_later(jobstore, monkeypatch, tmp_path, fails):
+    # bug: `ps` fails once, so the job ends as interrupted while its child runs on with nothing left to stop it: at
+    # the first look, at the second one just before SIGTERM, or before the SIGKILL of a child that ignores SIGTERM
+    from hostkit import pidstart
+
+    asked = tmp_path / "asked"  # made by the child when SIGTERM reaches it
+    code = (
+        "import pathlib, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, lambda *_: pathlib.Path(sys.argv[1]).touch())\n"
+        "print('ready', flush=True)\n"
+        "while True: time.sleep(60)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(asked)], start_new_session=True, stdout=subprocess.PIPE, text=True
+    )
+    real, answers = pidstart.fingerprint, []
+
+    def fingerprint(pid):
+        if asked.exists() if fails == "after SIGTERM" else len(answers) >= (fails == "after one answer"):
+            return None
+        answers.append(real(pid))
+        return answers[-1]
+
+    try:
+        assert child.stdout.readline() == "ready\n"
+        n = queued(jobstore)
+        jobstore.claim_next()
+        jobstore.set_pid(n, child.pid, pidstart.fingerprint(child.pid))
+        monkeypatch.setattr(jobs, "STOP_AFTER", 1.0)
+        said = []
+        runner = jobs.JobRunner(jobstore, "dock", emit=said.append)
+        with monkeypatch.context() as m:
+            m.setattr(pidstart, "fingerprint", fingerprint)
+            runner._recover()
+            runner._recover()
+        assert asked.exists() == (fails == "after SIGTERM")
+        assert jobstore.get(n, OWNER)["status"] == "running" and child.poll() is None
+        assert not runner._recovered  # the loop tries again
+        assert len(said) == 1 and "could not be checked" in said[0]
+        runner._recover()  # `ps` answers again
+        assert runner._recovered and jobstore.get(n, OWNER)["error"] == "interrupted"
+        assert child.wait(timeout=5) is not None
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+
+
 def test_a_job_record_that_is_damaged_is_skipped_not_fatal(jobstore):
     # bug: one broken job.json stopping list and claim for everybody
     n = queued(jobstore)

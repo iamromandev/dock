@@ -237,6 +237,27 @@ def test_requeue_orphans_stops_a_still_running_child_then_queues_the_job(q, igno
             os.kill(pid, signal.SIGKILL)
 
 
+def test_requeue_orphans_leaves_a_job_whose_process_cannot_be_checked(q, monkeypatch, capsys):
+    # bug: `ps` fails while the old child still runs, so the job is queued again and runs twice at once
+    a = q.add(["a"], "/", None, None)
+    pid = _orphan(False)
+    try:
+        lstart = pidstart.fingerprint(pid)
+        q.update(a.id, status="running", started=1.0, pid=pid, lstart=lstart)
+        with monkeypatch.context() as m:
+            m.setattr(pidstart, "fingerprint", lambda pid: None)
+            q.requeue_orphans(kill_after=0.5)
+        job = q.jobs()[0]
+        assert (job.status, job.pid, job.lstart) == ("running", pid, lstart)
+        assert not _gone(pid)
+        assert f"job {a.id}" in capsys.readouterr().err
+        q.requeue_orphans(kill_after=0.5)  # `ps` answers again
+        assert q.jobs()[0].status == "queued"
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def test_a_flow_snapshot_is_saved_with_its_job_private_copied_on_retry_and_removed_by_clear(q):
     # bug: the approved copy is world-readable; a job exists (claimable) without its snapshot; the label is lost;
     # retry points the new job at the old job's snapshot (which clear then deletes); clear leaves snapshots behind

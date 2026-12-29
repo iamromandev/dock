@@ -743,6 +743,7 @@ def _run(store, runner: Runner | None, exe: str | None, verbose: bool, watch: bo
                     ends.idle("queue empty, waiting")
                     idle = True
                 sleep(POLL)
+                q.requeue_orphans()  # one left by a dead runner that could not be checked before
     except LockHeld as e:
         if scheduled:
             return 0

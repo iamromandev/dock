@@ -414,6 +414,39 @@ def test_stops_and_errors_never_leave_a_job_running_and_a_live_runner_blocks_a_s
         assert naps == []
 
 
+def test_watch_checks_a_job_it_could_not_check_again_and_says_so_once(store, monkeypatch):
+    # bug: `ps` fails as the watcher starts, and the job left by a dead runner waits until somebody restarts it; or
+    # every look prints the same line
+    q = Queue(store.home)
+    q.add(["a"], "/", None, None)
+    left = _orphan()
+    real = pidstart.fingerprint
+    q.update(1, status="running", started=1.0, pid=left, lstart=real(left))
+    monkeypatch.setattr(pidstart, "fingerprint", lambda pid: None)
+    calls, naps = [], []
+
+    def fake(argv, cwd, emit, on_start):
+        calls.append(argv)
+        return 0
+
+    def sleep(seconds):
+        naps.append(q.jobs()[0].status)
+        if len(naps) == 3:  # `ps` answers again
+            monkeypatch.setattr(pidstart, "fingerprint", real)
+        if len(naps) == 4:
+            raise KeyboardInterrupt
+
+    try:
+        code, _, err = call(store, ["run", "--watch"], runner=fake, exe="dock", sleep=sleep)
+        assert code == 130 and naps == ["running", "running", "running", "done"]
+        assert len(calls) == 1 and err.count("could not be checked") == 1
+        with pytest.raises(ProcessLookupError):
+            os.kill(left, 0)
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(left, signal.SIGKILL)
+
+
 CHILD = ("import signal, sys, time\n"
          "def bye(*_):\n"
          "    print('got', flush=True)\n"

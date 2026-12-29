@@ -176,6 +176,7 @@ class Queue:
     def __init__(self, home: Path):
         self.root = Path(home) / "queue"
         self.jobs_dir = self.root / "jobs"
+        self._unsure: set[int] = set()  # jobs that requeue_orphans already reported as unchecked
         self.root.parent.mkdir(parents=True, exist_ok=True)
         for d in (self.root, self.jobs_dir):
             d.mkdir(mode=0o700, exist_ok=True)
@@ -579,17 +580,23 @@ class Queue:
     def requeue_orphans(self, kill_after: float = KILL_AFTER) -> None:
         """Jobs left `running` by a dead runner go back to `queued`; a child of theirs still alive is stopped first,
         so a job never runs twice at once. Only a process with the saved pid and start time is stopped: after a
-        reboot or crash the pid may belong to another process (none saved: never stopped)."""
+        reboot or crash the pid may belong to another process (none saved: never stopped). While the saved pid is
+        there but its start time cannot be read (`ps` failed), the job stays `running`, with one notice, until a
+        later call can check it."""
         for j in self.jobs():
             if j.status == "running":
-                if (
-                    j.pid is not None
-                    and j.pid > 1
-                    and j.lstart is not None
-                    and _alive(j.pid)
-                    and pidstart.fingerprint(j.pid) == j.lstart
-                ):
-                    _stop(j.pid, kill_after)
+                if j.pid is not None and j.pid > 1 and j.lstart is not None:
+                    ours = pidstart.same(j.pid, j.lstart)
+                    if ours is None:
+                        if j.id not in self._unsure:
+                            self._unsure.add(j.id)
+                            default_notice(
+                                f"dock: queue: job {j.id} may still be running: process {j.pid} could not be "
+                                "checked; left as it is until a running queue can check it"
+                            )
+                        continue
+                    if ours:
+                        _stop(j.pid, kill_after)
                 # a flow job that had a run resumes it when it still can (checked again as it starts): else the
                 # interrupted run would be orphaned by the new one its restart creates
                 again = {"resume": True} if j.kind == "flow" and j.run is not None else {}

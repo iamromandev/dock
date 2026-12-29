@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from hostkit import hubclean, hubpins, isolation, pidstart, server, uimsg, weights
+from hostkit import hubclean, hubpins, isolation, server, uimsg, weights
 from hostkit.flowruns import Runs
 from hostkit.manifest import ManifestError
+from hostkit.mesh import runner
 from hostkit.mesh.share import ShareSettings
 from hostkit.mesh.wire import MeshError
 from hostkit.queue import Queue, UnreadableJob
@@ -136,7 +137,8 @@ class _Unreadable(Exception):
 
 
 def _gateway_running(store) -> bool:
-    """runner.peek, strictly: a missing serve.json is no gateway; an unreadable or damaged one is _Unreadable."""
+    """runner.peek, strictly: a missing serve.json is no gateway; an unreadable or damaged one is _Unreadable.
+    One whose process cannot be checked right now counts as running."""
     path = Path(store.home) / "mesh" / "serve.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -145,7 +147,7 @@ def _gateway_running(store) -> bool:
         return False
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise _Unreadable(f"serve.json: {_reason(e)}") from e
-    return pidstart.fingerprint(pid) == lstart
+    return runner.alive(store, pid, lstart) is not False
 
 
 def _gateway_shares_weights(store) -> bool:

@@ -1,6 +1,7 @@
 """serve validates names, a detached gateway answers a paired peer, stop ends it."""
 
 import contextlib
+import fcntl
 import json
 import os
 import socket
@@ -94,14 +95,16 @@ def test_a_detached_gateway_records_its_state_answers_a_paired_peer_and_stop_end
     assert "mesh: sharing llm" in (a_store.logs_dir / "mesh-gateway.log").read_text()
 
 
-def test_status_ignores_a_state_file_whose_pid_is_not_the_gateway(store):
-    # bug: stop signalling an unrelated process that reused the pid
+@pytest.mark.parametrize("pid", [None, 0, -1, 2**70])
+def test_status_ignores_a_state_file_whose_pid_is_not_the_gateway(store, pid):
+    # bug: stop signalling an unrelated process that reused the pid; or a damaged pid (0 and -1 name many processes)
+    # read as a gateway that runs for ever, or crashing the check
     path = store.home / "mesh"
     path.mkdir(parents=True, exist_ok=True)
     (path / "serve.json").write_text(
         json.dumps(
             {
-                "pid": os.getpid(),
+                "pid": os.getpid() if pid is None else pid,
                 "lstart": "Thu Jan  1 00:00:00 1970",
                 "port": 1,
                 "servers": ["llm"],
@@ -111,6 +114,88 @@ def test_status_ignores_a_state_file_whose_pid_is_not_the_gateway(store):
     )
     assert runner.status(store) is None
     assert runner.stop(store) is False
+
+
+def test_a_gateway_that_cannot_be_checked_keeps_its_record_and_is_not_signalled(store, monkeypatch):
+    # bug: `ps` fails once, the record of a running gateway is deleted, and dock can never stop it again
+    child = subprocess.Popen(["sleep", "60"])
+    try:
+        path = store.home / "mesh"
+        path.mkdir(parents=True, exist_ok=True)
+        lstart = runner.pidstart.fingerprint(child.pid)
+        state = {"pid": child.pid, "lstart": lstart, "port": 1, "servers": ["llm"], "started": 0}
+        (path / "serve.json").write_text(json.dumps(state))
+        with monkeypatch.context() as m:
+            m.setattr(runner.pidstart, "fingerprint", lambda pid: None)
+            for look in (runner.status, runner.peek):
+                st = look(store)
+                assert st is not None and st.pid == child.pid
+            with pytest.raises(MeshError, match="could not be checked"):
+                runner.stop(store)
+        assert child.poll() is None
+        assert runner.status(store) is not None  # `ps` answers again
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_a_gateway_that_ignores_sigterm_and_cannot_be_checked_is_not_killed(store, monkeypatch, tmp_path):
+    # bug: SIGKILL sent to a pid that may be another program's by now; or the error says that nothing was done
+    asked = tmp_path / "asked"  # made by the child when SIGTERM reaches it
+    code = (
+        "import pathlib, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, lambda *_: pathlib.Path(sys.argv[1]).touch())\n"
+        "print('ready', flush=True)\n"
+        "while True: time.sleep(60)\n"
+    )
+    child = subprocess.Popen([sys.executable, "-c", code, str(asked)], stdout=subprocess.PIPE, text=True)
+    real = runner.pidstart.fingerprint
+    try:
+        assert child.stdout.readline() == "ready\n"
+        path = store.home / "mesh"
+        path.mkdir(parents=True, exist_ok=True)
+        state = {"pid": child.pid, "lstart": real(child.pid), "port": 1, "servers": ["llm"], "started": 0}
+        (path / "serve.json").write_text(json.dumps(state))
+        monkeypatch.setattr(runner, "STOP_WAIT", 1.0)
+        monkeypatch.setattr(runner.pidstart, "fingerprint", lambda pid: None if asked.exists() else real(pid))
+        with pytest.raises(MeshError, match=r"asked the gateway to stop, but process \d+ could not be checked"):
+            runner.stop(store)
+        assert asked.exists() and child.poll() is None
+        assert (path / "serve.json").exists()
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+
+
+def test_a_record_without_a_start_time_counts_only_while_a_gateway_holds_the_lock(store):
+    # bug: the gateway died and its pid went to another program: its record then blocks serve and stop for ever
+    path = store.home / "mesh"
+    path.mkdir(parents=True, exist_ok=True)
+    state = {"pid": os.getpid(), "lstart": None, "port": 1, "servers": ["llm"], "started": 0}
+    (path / "serve.json").write_text(json.dumps(state))
+    lock = runner._lock(store)
+    try:
+        assert runner.peek(store) is not None and runner.status(store) is not None
+        with pytest.raises(MeshError, match=rf"start time was not saved.*'kill {os.getpid()}'"):
+            runner.stop(store)
+    finally:
+        os.close(lock)
+    assert runner.peek(store) is None and (path / "serve.json").exists()  # a look changes nothing
+    assert runner.status(store) is None and not (path / "serve.json").exists()
+
+
+def test_a_gateway_starts_while_another_command_looks_at_the_lock(store):
+    # bug: the short look that status takes at serve.lock makes a gateway that starts just then fail
+    os.close(runner._lock(store))
+    fd = os.open(store.home / "mesh" / "serve.lock", os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    look = threading.Timer(0.05, os.close, [fd])
+    look.start()
+    try:
+        os.close(runner._lock(store))
+    finally:
+        look.join()
 
 
 @pytest.mark.parametrize(

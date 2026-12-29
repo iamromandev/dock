@@ -42,6 +42,7 @@ LLM_PORT = 11434
 START_WAIT = 10.0  # seconds a detached gateway has to write its state
 STOP_WAIT = 5.0
 LOG_CAP = 5 * 1024 * 1024
+LOCK_WAIT = 0.5  # seconds a starting gateway waits for another command's short look at serve.lock
 START_MARGIN = 15.0  # seconds a start may take beyond the plugin's own start_timeout
 
 
@@ -112,8 +113,29 @@ def validate(store, servers: list[str]) -> dict[str, tuple[int, str | None]]:
     return {s: known[s] for s in dict.fromkeys(servers)}
 
 
+def alive(store, pid: int, lstart: str | None) -> bool | None:
+    """Whether `pid` is the gateway that wrote this state; None when that cannot be told: `ps` failed now, or as the
+    gateway started (`lstart` is None). A gateway holds serve.lock for its whole life, so when nothing holds it, the
+    state is a dead gateway's. Read-only: makes no folder or file."""
+    ours = pidstart.same(pid, lstart)
+    if ours is not None:
+        return ours
+    try:
+        fd = os.open(Path(store.home) / "mesh" / "serve.lock", os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)  # shared: two looks at once do not take each other for a gateway
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return False
+
+
 def status(store) -> Status | None:
-    """The running gateway, or None (a state file of a dead process is removed)."""
+    """The running gateway, or None (a state file of a dead process is removed). One that cannot be checked right now
+    counts as running: without its record it could not be stopped any more."""
     path = _state_path(store)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -125,7 +147,7 @@ def status(store) -> Status | None:
         with contextlib.suppress(OSError):
             path.unlink()
         return None
-    if pidstart.fingerprint(pid) != lstart:
+    if alive(store, pid, lstart) is False:
         with contextlib.suppress(OSError):
             path.unlink()
         return None
@@ -134,14 +156,14 @@ def status(store) -> Status | None:
 
 def peek(store) -> Status | None:
     """`status` for a read-only look: reads <home>/mesh/serve.json as it is (no folder is made) and never removes
-    it. Dead or unreadable state is None."""
+    it. Dead or unreadable state is None; one that cannot be checked counts as running, as in `status`."""
     try:
         data = json.loads((Path(store.home) / "mesh" / "serve.json").read_text(encoding="utf-8"))
         pid, lstart = int(data["pid"]), data["lstart"]
         st = Status(pid, int(data["port"]), [str(s) for s in data["servers"]], float(data["started"]))
     except OSError, ValueError, KeyError, TypeError:
         return None
-    return st if pidstart.fingerprint(pid) == lstart else None
+    return None if alive(store, pid, lstart) is False else st
 
 
 def _write_state(store, port: int, servers: list[str]) -> None:
@@ -168,15 +190,20 @@ def _remove_own_state(store) -> None:
 def _lock(store) -> int:
     """The exclusive serve.lock, held until the returned descriptor is closed; MeshError when another gateway holds it."""
     fd = os.open(ident.mesh_dir(store) / "serve.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        raise MeshError("the mesh gateway is already running: stop it first with 'dock mesh stop'") from None
-    except OSError:
-        os.close(fd)
-        raise
-    return fd
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() < deadline:  # it may only be `alive` having a look
+                time.sleep(0.02)
+                continue
+            os.close(fd)
+            raise MeshError("the mesh gateway is already running: stop it first with 'dock mesh stop'") from None
+        except OSError:
+            os.close(fd)
+            raise
 
 
 def _rotate_log(path: Path, fd: int, cap: int) -> None:
@@ -479,10 +506,30 @@ def serve(
     raise MeshError(f"the gateway did not start within {START_WAIT:.0f}s; see {log}")
 
 
+def _is_gateway(store, pid: int, so_far: str) -> bool:
+    """Whether `pid` may be signalled as the recorded gateway; False when the record or the process is gone. MeshError,
+    starting with what was done `so_far`, when that cannot be checked: the pid may belong to another process by now."""
+    try:
+        data = json.loads(_state_path(store).read_text(encoding="utf-8"))
+        lstart = data["lstart"]
+        ours = data["pid"] == pid and alive(store, pid, lstart)
+    except OSError, ValueError, KeyError, TypeError:
+        return False
+    if ours is None and lstart is None:  # trying again would not help
+        raise MeshError(
+            f"{so_far} process {pid} could not be checked, as its start time was not saved; "
+            f"if it is the gateway, stop it with 'kill {pid}'"
+        )
+    if ours is None:
+        raise MeshError(f"{so_far} process {pid} could not be checked; try again")
+    return ours
+
+
 def stop(store) -> bool:
-    """Stop the gateway; False when none runs."""
+    """Stop the gateway; False when none runs. MeshError when its process cannot be checked: before SIGTERM (nothing
+    is changed), or before the SIGKILL of one that did not end in STOP_WAIT seconds (it was asked to stop)."""
     st = status(store)
-    if st is None:
+    if st is None or not _is_gateway(store, st.pid, "did not stop the gateway:"):
         return False
     with contextlib.suppress(ProcessLookupError):
         os.kill(st.pid, signal.SIGTERM)
@@ -491,6 +538,8 @@ def stop(store) -> bool:
         if status(store) is None:
             return True
         time.sleep(0.05)
+    if not _is_gateway(store, st.pid, "asked the gateway to stop, but"):  # it ended just now
+        return True
     with contextlib.suppress(ProcessLookupError):
         os.kill(st.pid, signal.SIGKILL)
     with contextlib.suppress(OSError):
