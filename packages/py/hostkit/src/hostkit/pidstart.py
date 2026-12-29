@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 
@@ -24,3 +25,21 @@ def fingerprint(pid: int) -> str | None:
         return None
     text = done.stdout.strip()
     return text if done.returncode == 0 and text else None
+
+
+def same(pid: int, lstart: str | None) -> bool | None:
+    """Whether `pid` is still the process that started at `lstart`. False when it is gone or another process has the
+    pid. None when a process is there but cannot be compared (`ps` failed, or no start time was saved): it must be
+    neither signalled nor forgotten."""
+    if pid < 1:  # a damaged record: 0 and below name process groups
+        return False
+    now = fingerprint(pid)
+    if now is not None and lstart is not None:
+        return now == lstart
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError, OverflowError:
+        return False
+    except OSError:  # there, but not ours
+        pass
+    return None

@@ -89,6 +89,35 @@ def test_a_damaged_gateway_state_or_share_setting_skips_weights(env, damaged):
     assert clean_tree(hub) == before
 
 
+@pytest.mark.parametrize("holds_lock", [True, False])
+def test_a_gateway_that_cannot_be_checked_skips_weights(env, monkeypatch, holds_lock):
+    # bug: `ps` fails, so a gateway that is sharing weights reads as stopped and the weights it reads are deleted; or
+    # the record of a dead gateway (nothing holds its lock) keeps weights from ever being cleaned
+    from hostkit import pidstart
+    from hostkit.mesh import runner
+
+    store, hub = env
+    mesh = store.home / "mesh"
+    mesh.mkdir()
+    lstart = pidstart.fingerprint(os.getpid())
+    serve = {"pid": os.getpid(), "lstart": lstart, "port": 1, "servers": [], "started": 0.0}
+    (mesh / "serve.json").write_text(json.dumps(serve))
+    (mesh / "share.json").write_text(json.dumps({"weights": True}))
+    before = clean_tree(hub)
+    monkeypatch.setattr(pidstart, "fingerprint", lambda pid: None)
+    lock = runner._lock(store)
+    if not holds_lock:
+        os.close(lock)
+    try:
+        code, lines = run_clean(store, hub, ["weights", "--yes"], live_servers=None, gateway_shares_weights=None)
+    finally:
+        if holds_lock:
+            os.close(lock)
+    assert code == (1 if holds_lock else 0)
+    assert lines[0].startswith("weights: skipped: the mesh gateway") == holds_lock
+    assert (clean_tree(hub) == before) == holds_lock
+
+
 @pytest.mark.parametrize("index", ["installs it", "is damaged"])
 def test_images_installed_in_another_recorded_home_are_kept(env, tmp_path, index):
     # bug: cleaning one home removes an image another home has installed (images are shared on the machine), or an

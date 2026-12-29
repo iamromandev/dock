@@ -272,6 +272,7 @@ class JobStore:
         after the store lock is released, and what it raises is swallowed."""
         self.root = Path(root)
         self._forget_run = forget_run
+        self.unchecked: builtins.list[tuple[int, int]] = []  # (job, pid) that the last recover() left running
         self._doomed: builtins.list[str] = []  # runs of deleted jobs, forgotten by _flush() outside the lock
         self._installed = installed or dict
         self.barred = barred
@@ -919,21 +920,19 @@ class JobStore:
     # retention and recovery --------------------------------------------------------------------------------------
     def recover(self) -> builtins.list[int]:
         """After a restart: running jobs are failed as "interrupted" (a leftover child is stopped first, only when
-        the pid still has the start time saved). Queued jobs stay queued. The numbers recovered."""
-        done = []
+        the pid still has the start time saved). Queued jobs stay queued. The numbers recovered. A job whose child is
+        there but cannot be checked (`ps` failed) stays running: see `unchecked`."""
+        done, self.unchecked = [], []
         with self._lock:
             for rec in self._all():
                 if rec["status"] != "running":
                     continue
                 pid, lstart = rec["pid"], rec["lstart"]
-                if (
-                    _int(pid)
-                    and pid > 1
-                    and isinstance(lstart, str)
-                    and procs._alive(pid)
-                    and pidstart.fingerprint(pid) == lstart
-                ):
-                    stop_group(pid, STOP_AFTER, lstart)
+                if _int(pid) and pid > 1 and isinstance(lstart, str):
+                    ours = pidstart.same(pid, lstart)
+                    if ours is None or (ours and not stop_group(pid, STOP_AFTER, lstart)):
+                        self.unchecked.append((rec["n"], pid))
+                        continue
                 self._finish(rec, None, "interrupted")
                 done.append(rec["n"])
         return done
@@ -981,30 +980,33 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
-def stop_group(pid: int, grace: float, lstart: str | None = None) -> None:
+def stop_group(pid: int, grace: float, lstart: str | None = None) -> bool:
     """Stop the job process `pid` and everything it started: SIGTERM to its process group (a job's child is its own
     session leader, so its group is its pid), SIGKILL to what is left after `grace` seconds. With `lstart`, a pid that
-    is alive with another start time was reused by some other program: nothing is signalled."""
+    is alive with another start time was reused by some other program: nothing is signalled. False when the job may
+    still be running because its process could not be checked (`ps` failed)."""
     if pid <= 1 or pid == os.getpgrp():
-        return
+        return True
 
-    def ours() -> (
-        bool
-    ):  # a gone leader leaves its group (pinned by the members) as the only thing that can be ours
-        return lstart is None or not procs._alive(pid) or pidstart.fingerprint(pid) == lstart
+    def ours() -> bool | None:
+        # a gone leader leaves its group (pinned by the members) as the only thing that can be ours
+        return True if lstart is None or not procs._alive(pid) else pidstart.same(pid, lstart)
 
-    if not ours():
-        return
+    if not (mine := ours()):
+        return mine is False
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError, PermissionError:
-        return
+        return True
     deadline = time.monotonic() + grace
     while _group_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
-    if _group_alive(pid) and ours():
+    if not _group_alive(pid):
+        return True
+    if mine := ours():
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGKILL)
+    return mine is not None
 
 
 class Spawn(Protocol):
@@ -1125,13 +1127,19 @@ class JobRunner:
         self._lstart: str | None = None
         self._cancel = False
         self._recovered = False
+        self._unsure: set[int] = set()  # jobs already reported as unchecked
         self._thread: threading.Thread | None = None
 
     # control -----------------------------------------------------------------------------------------------------
     def _recover(self) -> None:
         for n in self.jobs.recover():
             self.emit(f"mesh: job {n} was interrupted by a restart")
-        self._recovered = True
+        left = self.jobs.unchecked
+        for n, pid in left:
+            if n not in self._unsure:
+                self._unsure.add(n)
+                self.emit(f"mesh: job {n} may still be running: process {pid} could not be checked; trying again")
+        self._recovered = not left  # else the loop tries again (never while a job of its own runs)
 
     def start(self) -> None:
         if (
