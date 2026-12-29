@@ -1,6 +1,7 @@
 """The brain plugin driven over its stdio protocol; the test driver answers its llm.chat requests."""
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,7 @@ class Llm:
 class Brain(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="dock-brain-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.catalog = self.dir / "catalog.json"
         self.catalog.write_text(json.dumps({"plugins": [{"id": "dev.dock.dm", "commands": []}]}), encoding="utf-8")
         self.msgs: list[dict] = []

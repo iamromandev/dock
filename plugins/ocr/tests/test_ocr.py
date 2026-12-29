@@ -74,6 +74,7 @@ class Server:
 class Base(unittest.TestCase):
     def setUp(self):
         root = Path(tempfile.mkdtemp(prefix="dock-ocr-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         self.dir = root / "out"  # the cwd
         self.dir.mkdir()
         self.inn = root / "in"

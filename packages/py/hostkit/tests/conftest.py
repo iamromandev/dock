@@ -7,6 +7,10 @@ import os
 import shutil
 import tempfile
 
-_HF_TMP = tempfile.mkdtemp(prefix="dock-test-hf-")
-os.environ["DOCK_HF_HUB"] = os.path.join(_HF_TMP, "hub")
-atexit.register(shutil.rmtree, _HF_TMP, True)
+_TMP = tempfile.mkdtemp(prefix="dock-test-")
+atexit.register(shutil.rmtree, _TMP, True)
+os.environ["DOCK_HF_HUB"] = os.path.join(_TMP, "hf", "hub")
+# Every other temp folder a test or a dock subprocess makes goes in there too, so a run leaves none behind. pytest's
+# own tmp_path stays outside: pytest keeps the last few for looking into a failure.
+os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", tempfile.gettempdir())
+os.environ["TMPDIR"] = tempfile.tempdir = _TMP
