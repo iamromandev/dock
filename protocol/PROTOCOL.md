@@ -12,7 +12,7 @@ process and talks to it over stdin/stdout.
   stack traces) goes to **stderr**; the host writes it to
   `$DOCK_HOME/logs/<plugin-id>.log`.
 - The plugin never touches the terminal. All user-facing I/O goes through the
-  `output`, `log`, `bar`, `table`, `panel`, `clear`, `prompt_user`, `form` and `pick` messages, so the host owns the UI.
+  `output`, `log`, `bar`, `table`, `panel`, `clear`, `rows`, `prompt_user`, `form` and `pick` messages, so the host owns the UI.
 
 
 ## Environment the host sets
@@ -123,6 +123,7 @@ A manifest that uses a removed feature fails the install: `provides` and `requir
 | `table`  | `{id, columns, rows, title?}`                   | Creates a table, or replaces its contents. `columns` is a list of strings, `rows` a list of lists of strings or numbers. |
 | `panel`  | `{id, items, title?}`                           | Creates a key-value panel, or replaces its contents. `items` is a list of `[key, value]` pairs (strings or numbers). |
 | `clear`  | `{id, kind}`                                    | Removes a live area. `kind` is `bar`, `table` or `panel`. |
+| `rows`   | `{id, columns, rows}`                           | Rows for the plugin's list screen in a graphical client, see "Rows". |
 
 A notification the host does not know, such as the `progress` of version 1, is ignored and logged to the plugin's
 log file as `[unknown notification] <method>`.
@@ -145,11 +146,27 @@ when it ends (success, error or cancel) the host shows their final state and for
   final update of a run (the closing `done` bars and the last panel and table), which is sent at once whatever
   the cap says, so that the last numbers on screen are the true ones.
 
+### Rows
+
+`rows` carries the data of one table of a list screen (see "List screens"). A host without such a screen, such as the
+terminal, a flow or a mesh job, ignores it: it shows nothing and logs nothing. An older host logs it as an unknown
+notification. It opens no live area, so it does not count towards their limit and `clear` does not apply to it.
+
+| Part      | Rule |
+|-----------|------|
+| `id`      | string of 1 to 64 characters, without control or format characters: the table's name in `[app.tables]` |
+| `columns` | at most 64 strings, unique and not empty, also after cleaning (see "Text the host shows") |
+| `rows`    | at most 1,000 lists, each with exactly one string or number per column |
+
+A client shows the rows of a table only when `columns` are exactly those declared for it, in that order, and ignores a
+table that is not declared. The latest rows of a table replace the earlier ones and stay after the run has ended, so a
+plugin sends a table also when it has no rows.
+
 ## Plugin → host requests
 
 | Method        | Params            | Result                           |
 |---------------|-------------------|----------------------------------|
-| `prompt_user` | `{prompt, kind?}` | `{text}` or `{eof: true}` when input has ended |
+| `prompt_user` | `{prompt, kind?, label?, message?, elapsed?, cancel?}` | `{text}` or `{eof: true}` when input has ended |
 | `form`        | `{title?, fields}` | `{values: {name: value}}` or `{eof: true}` when input has ended |
 | `pick`        | `{title?, columns, rows}` | `{keys: [key]}` or `{eof: true}` when input has ended |
 | `llm.chat`    | `{system, text, model?, num_ctx?, format?, timeout?, image?}` | `{content, done_reason, prompt_tokens, answer_tokens, image?}` |
@@ -159,9 +176,30 @@ permission, is answered with error `-32601`.
 
 `kind` is optional. `"confirm"` marks a yes or no question. A host that shows it as two buttons answers `y` or `n`; any
 other host passes on what the user typed, an empty text included. So a plugin must take `y` and `yes` as a yes and
-everything else as a no. Any other `kind` counts as absent, and a host that does not know `kind` ignores it.
+everything else as a no. `"button"` marks a question that one button answers, see "Button questions". Any other `kind`
+counts as absent, and a host that does not know `kind` ignores it.
 
 `pick` and `kind` are additive in version 2: a host that does not know `pick` answers it with `-32601`.
+
+### Button questions
+
+With `kind: "button"` a graphical client shows one button and Cancel in place of a text box. The answer to the button is
+`{text: ""}`, which is what Enter gives in a terminal. A host that does not know the kind, the terminal among them, shows
+`prompt` as usual, so the plugin accepts the same answers as without it.
+
+| Param     | Rule |
+|-----------|------|
+| `label`   | the button's text: 1 to 64 characters, not only whitespace |
+| `message` | optional, at most 300 characters: shown in place of `prompt` |
+| `elapsed` | optional number from 0 to 864000: the seconds that have already passed |
+| `cancel`  | optional, at most 300 characters: what Cancel does |
+
+A wrong part never fails the question. With a missing or wrong `label`, or a wrong `elapsed`, it is a plain question. A
+wrong `message` or `cancel` is left out.
+
+Cancel cancels the run. Without `elapsed` the client asks in a dialog. With `elapsed`, a list screen shows a bar with a
+clock that counts on from there, and Cancel first asks, with the text of `cancel`. While a question is open the host does
+not handle other messages of the plugin, which is why the client counts the time.
 
 ### llm.chat
 
@@ -250,6 +288,7 @@ A malformed list is refused with error `-32602` and the reason, and is shown to 
 | `id` length                  | 64 characters |
 | live areas per `invoke`      | 32 |
 | table columns / rows         | 64 / 10,000 |
+| `rows` columns / rows        | 64 / 1,000 |
 | form fields / choices        | 32 / 256 |
 | pick columns / rows          | 16 / 1,000 |
 
@@ -411,6 +450,72 @@ still installs. An unknown `widget` drops only the `widget`.
 
 The limits are hints for a form. The host does not apply them to args or flow steps, so the plugin checks its inputs
 itself.
+
+## List screens
+
+A manifest may have an `[app]` table that describes a screen of the plugin for a graphical client: a search, tabs with
+rows and buttons, and a status bar. The client draws it in place of the forms of the plugin's commands. The host checks
+it when it loads the manifest and hands the clean section to such a client. What a click starts is an ordinary `invoke`
+of one command with `inputs`, and the command answers with `rows`. A whole example is in `docs/PLUGINS.md`, "A list
+screen for the cross app".
+
+| Key | Required | Meaning |
+|---|---|---|
+| `title` | yes | Heading of the screen, and the name of the command in the client's list. |
+| `screen` | yes | `"list"`. |
+| `command` | yes | The command that every run of the screen starts. |
+| `tables` | yes | A table from a table's name to its column names: 1 to 16 tables of 1 to 64 columns, each name once. |
+| `start` | no | A run for when the screen is first opened on a connection. |
+| `search` | no | `{label, run}`: a text box with a button that starts `run`. |
+| `filters` | no | At most 4 tables by name: `{label, suggest?}`. A text box beside the search, whose value is `{<name>}` in the search's run. A filter can not be named `text`. |
+| `filters.<name>.suggest` | no | `{table, column, run}`: the values offered under the box. `run` loads the table, on the box's first use. A client may cancel it to start another run, so it must not change anything. |
+| `tabs` | yes | 1 to 6 tabs, see below. |
+| `status` | no | `{table, line, empty, button?}`: a bar with `line` for the first row of the table, or `empty` when there is no row. `button` is `{label, run}`. |
+
+A tab has these keys:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `title` | yes | Name of the tab. |
+| `table` | yes | The declared table whose rows it shows. |
+| `line` | yes | The text of a row. |
+| `detail` | no | Shown under `line`. |
+| `hint` | no | Shown until rows have arrived for the first time. |
+| `empty` | no | Shown when the latest rows are none. |
+| `open_run` | no | A run for each time the tab is chosen. |
+| `click` | no | The action of a row. |
+| `buttons` | no | At most 3 buttons of each row: an action with a `label`. |
+| `actions` | no | At most 3 buttons for the whole list: `{label, run}`. |
+
+An action is one of `{run = {...}}` and `{open = "<column>"}`. `open` opens the file that the row names in that column.
+The client can open it only when it is a regular file inside the in folder (for a plugin with `fs:read:in`) or the out
+folder (for one with `fs:write:cwd`), after following links.
+
+**Runs.** A run is a table from an input's name to its value, of the type of that input: a string, a whole number that
+fits 64 bits, a boolean or a list of strings. It names only inputs that `command` declares, and every required one.
+
+**Placeholders.** A string value of a `string` or `int` input may hold `{name}`; a `list` input takes none.
+
+| Where | `{name}` may be |
+|---|---|
+| `search.run` | `{text}`, the search box, and the name of a filter |
+| `click.run`, a row button's `run`, `status.button.run` | a column of that table |
+| `line`, `detail`, `status.line` | a column of that table |
+| `start`, `open_run`, `suggest.run`, `actions` | none |
+
+Each is replaced once, so a value that holds `{...}` is passed on as it is. For an `int` input the result must be a whole
+number, else nothing runs. In the search, an input whose text would be empty is left out.
+
+**Limits.** `title`, every `label` and the names of tables, columns and filters have at most 64 characters; `line`,
+`detail`, `hint` and `empty` at most 300.
+
+Installing a plugin fails, naming the place in the section and the wrong name, when a required key is missing, a known
+key has the wrong type, `command` or an input does not exist, a required input is left out, a table or column is not
+declared, a placeholder is used where it can not be, `tables`, `tabs`, `filters`, `buttons` or `actions` has too few or
+too many entries, or a text or a string in a run is empty, holds control or bidi characters, or is over its limit.
+
+An unknown key is ignored, so that a manifest written for a newer dock still installs. With a `screen` other than
+`"list"` the plugin installs, nothing else in the section is checked, and the client draws the forms.
 
 ## Error codes
 

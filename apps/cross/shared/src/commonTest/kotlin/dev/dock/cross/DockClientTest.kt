@@ -351,4 +351,22 @@ class DockClientTest {
                     .isEmpty(),
             )
         }
+
+    // Bug caught: a listener that fails ends the reading of the socket, which looks like a lost connection.
+    @Test
+    fun aListenerThatFailsDoesNotEndTheConnection() =
+        runTest {
+            val transport = answering(welcome)
+            val c = client(transport)
+            c.connect("h", 1, "t")
+            val id = c.run("p", "c", null, heard = { _, _ -> error("broken listener") })!!
+            transport.connection!!.push("""{"type":"ui","run":"$id","method":"output","params":{"text":"a"}}""")
+            transport.connection!!.push("""{"type":"done","run":"$id","code":0}""")
+            assertIs<ConnState.Connected>(c.state.value.conn)
+            assertEquals(
+                DoneInfo(0, null),
+                c.state.value.run
+                    ?.done,
+            )
+        }
 }

@@ -1,7 +1,9 @@
 package dev.dock.cross
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlin.system.measureTimeMillis
 import kotlin.test.Test
@@ -205,5 +207,29 @@ class ClientStateTest {
         assertEquals(1000, s.run!!.items.size)
         assertEquals(RunItem.Text("output", "line 999"), s.run.items.last())
         assertTrue(ms < 2000, "took $ms ms")
+    }
+
+    // R6, R8. Bug caught: rows pile up instead of replacing those of their table, a confirmed path is lost or moves to
+    // another row, or a frame that does not fit becomes a table.
+    @Test
+    fun rowsAreKeptByTableId() {
+        fun rows(
+            s: ClientState,
+            params: String,
+        ) = reduce(s, ServerFrame.Ui("r1", "rows", Json.parseToJsonElement(params).jsonObject))
+        var s = rows(running(), """{"id":"a","columns":["P"],"rows":[["x"]]}""")
+        s = rows(s, """{"id":"b","columns":["N"],"rows":[]}""")
+        s = rows(s, """{"id":"a","columns":["P"],"rows":[["y"],["z"]],"files":{"P":["/in/y",null]}}""")
+        val expected =
+            listOf(
+                RunItem.Rows("a", listOf("P"), listOf(listOf("y"), listOf("z")), mapOf("P" to listOf("/in/y", null))),
+                RunItem.Rows("b", listOf("N"), emptyList()),
+            )
+        assertEquals(expected, s.run?.items)
+        for (bad in listOf("""{"id":"a","columns":["P"],"rows":[["x","y"]]}""", """{"id":"a","columns":"P","rows":[]}""")) {
+            assertEquals(expected, rows(s, bad).run?.items)
+        }
+        val short = rows(s, """{"id":"a","columns":["P"],"rows":[["y"],["z"]],"files":{"P":["/in/y"]}}""")
+        assertEquals(emptyMap(), assertIs<RunItem.Rows>(short.run?.items?.first()).files)
     }
 }

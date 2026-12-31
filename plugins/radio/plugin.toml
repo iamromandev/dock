@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.radio"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "2"
 description = "Search internet radio stations and play them on this Mac through a local player server"
 
@@ -28,4 +28,57 @@ inputs = [
   { name = "extra", type = "string" },
   { name = "country", type = "string", flag = "--country" },
   { name = "tag", type = "string", flag = "--tag" },
+  { name = "station", type = "string", flag = "--station" },  # the directory's id of one station
+  { name = "favorite", type = "bool", flag = "--favorite" },  # play: the favorite of exactly this name
 ]
+
+[app]
+title = "Radio"
+screen = "list"
+command = "radio"
+start = { action = "now" }
+
+[app.tables]
+stations = ["Id", "Station", "Detail"]
+favorites = ["Name", "Station"]
+now = ["Station"]
+countries = ["Name"]
+genres = ["Name"]
+
+[app.search]
+label = "Search stations"
+run = { action = "search", target = "{text}", country = "{country}", tag = "{genre}" }
+
+[app.filters.country]
+label = "Country"
+suggest = { table = "countries", column = "Name", run = { action = "channels", target = "countries" } }
+
+[app.filters.genre]
+label = "Genre"
+suggest = { table = "genres", column = "Name", run = { action = "channels", target = "genres" } }
+
+[[app.tabs]]
+title = "Stations"
+table = "stations"
+line = "{Station}"
+detail = "{Detail}"
+hint = "Search for a station to start."
+empty = "No stations found."
+click = { run = { action = "play", station = "{Id}" } }
+buttons = [{ label = "Save", run = { action = "fav", target = "add", name = "{Station}", station = "{Id}" } }]
+
+[[app.tabs]]
+title = "Favorites"
+table = "favorites"
+line = "{Name}"
+detail = "{Station}"
+empty = "No favorites yet."
+open_run = { action = "fav", target = "list" }
+click = { run = { action = "play", target = "{Name}", favorite = true } }
+buttons = [{ label = "Remove", run = { action = "fav", target = "remove", name = "{Name}" } }]
+
+[app.status]
+table = "now"
+line = "{Station}"
+empty = "Nothing is playing"
+button = { label = "Stop", run = { action = "stop" } }

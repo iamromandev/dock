@@ -29,7 +29,6 @@ private const val MAC_COMMAND = "mac"
 private const val LIST_LIFE_MS = 600_000L
 private const val CLOCK_MS = 1_000L
 private const val CLOSE_TIMEOUT_MS = 15_000L
-private const val CANCELLED = 130
 private const val LOST = -1
 
 /** What mac wants typed for a permanent delete. It only decides whether to compare the free space, never what is sent. */
@@ -212,27 +211,6 @@ private fun finished(
     return MacPhase.Finished(said.filter { error == null || it.reason() != error }.joined(), done.code == 0, error)
 }
 
-/** Why the run failed. mac gives its reason as a log line and the host as a warning, both without an error in `done`. */
-private fun problem(
-    said: List<RunItem>,
-    code: Int,
-): String? =
-    when (code) {
-        0 -> null
-        CANCELLED -> "cancelled"
-        else -> said.lastReason<RunItem.Text>() ?: said.lastReason<RunItem.Warn>() ?: "exit $code"
-    }
-
-private inline fun <reified T : RunItem> List<RunItem>.lastReason(): String? = filterIsInstance<T>().mapNotNull { it.reason() }.lastOrNull()
-
-/** What an item gives as the reason of a failure; null for one that is no error or warning. */
-private fun RunItem.reason(): String? =
-    when (this) {
-        is RunItem.Text -> text.takeIf { kind == "log" && level == "error" }
-        is RunItem.Warn -> message
-        else -> null
-    }?.trim()?.ifEmpty { null }
-
 private fun progress(
     run: MacRun,
     theirs: RunState,
@@ -294,7 +272,7 @@ private fun RunState.total(mark: Int): String? =
         ?.last()
         ?.ifEmpty { null }
 
-private fun RunItem.Bar.isDone(): Boolean = (params["done"] as? JsonPrimitive)?.booleanOrNull ?: false
+internal fun RunItem.Bar.isDone(): Boolean = (params["done"] as? JsonPrimitive)?.booleanOrNull ?: false
 
 /** Takes over the list of a first `pick`, once. */
 private fun MacRun.withList(

@@ -36,6 +36,7 @@ class Result:
         logs = [m["params"] for m in messages if m.get("method") == "log"]
         self.stderr = "".join(f"{x['level']}: {x['message']}\n" for x in logs) + stderr
         answer = next(m for m in messages if m.get("id") == 2)
+        self.rows = [m["params"] for m in messages if m.get("method") == "rows"]
         self.exit_code = answer.get("result", {}).get("exit_code")
         self.outputs = answer.get("result", {}).get("outputs")
 

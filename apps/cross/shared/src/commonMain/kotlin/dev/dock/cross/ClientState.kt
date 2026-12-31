@@ -1,6 +1,7 @@
 package dev.dock.cross
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -44,6 +45,17 @@ sealed interface RunItem {
 
     data class Warn(
         val message: String,
+    ) : RunItem
+
+    /**
+     * The rows of a list screen, which only that screen shows. [files] holds, for each column that an action opens, the
+     * path the server confirmed for each row, or null.
+     */
+    data class Rows(
+        val id: String,
+        val columns: List<String>,
+        val rows: List<List<String>>,
+        val files: Map<String, List<String?>> = emptyMap(),
     ) : RunItem
 }
 
@@ -222,6 +234,7 @@ private fun RunState.withUi(
         "panel" -> upsert(p.str("id")) { RunItem.Panel(it, p.str("title") ?: "", p.pairs("items")) }
         "warn" -> copy(items = items + RunItem.Warn(p.str("message") ?: ""))
         "clear" -> remove(p.str("id"), p.str("kind"))
+        "rows" -> rowsItem(p)?.let { item -> upsert(item.id) { item } } ?: this
         else -> this
     }
 
@@ -256,8 +269,26 @@ private fun RunItem.liveId(): String? =
         is RunItem.Table -> id
         is RunItem.Bar -> id
         is RunItem.Panel -> id
+        is RunItem.Rows -> id
         else -> null
     }
+
+/** Null unless every row has one string per column. */
+private fun rowsItem(p: JsonObject): RunItem.Rows? {
+    val id = p.str("id") ?: return null
+    val columns = strings(p["columns"]) ?: return null
+    val rows = (p["rows"] as? JsonArray)?.map { row -> strings(row)?.takeIf { it.size == columns.size } ?: return null } ?: return null
+    val files =
+        (p["files"] as? JsonObject).orEmpty().entries.mapNotNull { (column, paths) ->
+            // a list of another length could give a row the file of another one
+            val all = (paths as? JsonArray)?.takeIf { it.size == rows.size } ?: return@mapNotNull null
+            column to all.map { (it as? JsonPrimitive)?.takeIf { path -> path.isString }?.content }
+        }
+    return RunItem.Rows(id, columns, rows, files.toMap())
+}
+
+private fun strings(e: JsonElement?): List<String>? =
+    (e as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { s -> s.isString }?.content ?: return null }
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 

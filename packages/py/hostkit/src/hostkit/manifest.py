@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hostkit import API_VERSION
+from hostkit.appspec import app_from_toml
 from hostkit.inputs import InputSpec, specs_from_toml
 from hostkit.uispec import ui_from_toml
 
@@ -428,6 +429,7 @@ class Manifest:
         str, ...
     ] = ()  # ids of plugins whose granted servers dock starts before this one runs
     weights: WeightsSpec | None = None  # [weights] and its lock: model files a peer may copy over
+    app: dict | None = None  # [app], the list screen of a client, checked and cleaned (see appspec)
 
     @classmethod
     def load(cls, root: Path, any_api: bool = False) -> Manifest:
@@ -532,6 +534,13 @@ class Manifest:
                     raise ManifestError(f"{path}: {e}") from e
             commands.append(Command(c["name"], c.get("summary", ""), inputs, list(keywords), ui))
 
+        app = None
+        if "app" in data:
+            try:
+                app = app_from_toml(data["app"], commands)
+            except ValueError as e:
+                raise ManifestError(f"{path}: {e}") from e
+
         container = _container_run(path, root, run["container"])
         for part in ("id", "version"):  # they become the image tag dock/<id>:<version>
             if not _TAG_PART.fullmatch(str(data[part])):
@@ -557,6 +566,7 @@ class Manifest:
         weights = _weights_spec(path, root, data["weights"], env) if "weights" in data else None
 
         return cls(
+            app=app,
             id=data["id"],
             version=str(data["version"]),
             api_version=str(data["api_version"]),

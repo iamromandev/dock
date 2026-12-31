@@ -346,3 +346,37 @@ def test_an_installed_plugin_says_whether_the_catalog_holds_it(tmp_path, monkeyp
         c = Client(url)
         c.hello()
         assert all("in_catalog" not in p for p in listed(c)["plugins"])
+
+
+APP = """
+[app]
+title = "Radio"
+screen = "{screen}"
+command = "{name}"
+colour = "blue"
+
+[app.tables]
+t = ["a"]
+
+[[app.tabs]]
+title = "All"
+table = "t"
+line = "{{a}}"
+"""
+
+
+def test_list_carries_the_checked_app_section_and_nothing_for_an_unknown_screen(tmp_path):
+    # bug: the app never learns of the screen, gets unknown keys, or a plugin without a screen gets the key
+    folders = [plugin(tmp_path, name) for name in ("radio", "grid", "image")]
+    for folder, screen in zip(folders, ("list", "grid"), strict=False):
+        with (folder / "plugin.toml").open("a") as out:
+            out.write(APP.format(name=folder.name, screen=screen))
+    by_id = {p["id"]: p for p in listing.installed(Store(dockenv.make_home("dock-server-", *folders)), print)}
+    assert by_id["dev.dock.radio"]["app"] == {
+        "title": "Radio",
+        "screen": "list",
+        "command": "radio",
+        "tables": {"t": ["a"]},
+        "tabs": [{"title": "All", "table": "t", "line": "{a}", "buttons": [], "actions": []}],
+    }
+    assert "app" not in by_id["dev.dock.grid"] and "app" not in by_id["dev.dock.image"]

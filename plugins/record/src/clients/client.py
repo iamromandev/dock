@@ -118,10 +118,10 @@ def stop(ctx: rpc.Context, recording: str) -> Done:
     return _run(ctx, lambda: _done(_ask(ctx, "/stop", {"recording": recording}, PACK_TIMEOUT)))
 
 
-def kept(ctx: rpc.Context) -> tuple[list[Kept], bool]:
+def kept(ctx: rpc.Context, timeout: float = TIMEOUT) -> tuple[list[Kept], bool]:
     """What is kept, and whether there is one more that still runs or is being saved."""
     def work():
-        reply = _ask(ctx, "/kept", {})
+        reply = _ask(ctx, "/kept", {}, timeout)
         return _kept(reply), reply["busy"] is True
 
     return _run(ctx, work)

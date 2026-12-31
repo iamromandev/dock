@@ -36,10 +36,10 @@ def make_store(*names: str, prebuild: bool = False) -> Store:
     return Store(dockenv.make_home("dock-server-", *dirs))
 
 
-def make_config(store: Store, **over) -> config.Config:
+def make_config(store: Store, in_dir: Path | None = None, **over) -> config.Config:
     out = Path(store.home) / "out"
     out.mkdir(exist_ok=True)
-    dirs = paths.Dirs(None, out, "current folder", "current folder", out)
+    dirs = paths.Dirs(in_dir, out, "--in" if in_dir else "current folder", "current folder", out)
     return config.Config(token=TOKEN, dirs=dirs, port=0, **over)
 
 

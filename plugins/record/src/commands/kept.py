@@ -8,6 +8,7 @@ from plugkit.cancel import Failure
 from text import times
 from text.clean import clean
 
+LIST_TIMEOUT = 5  # seconds for the read after a change: the work is done, so it must not hold the run for long
 NOTHING = "No interrupted recording is kept."
 BUSY = "One recording still runs or is being saved. If its command is gone, try again in 10 seconds."
 
@@ -20,10 +21,20 @@ def _found(ctx: rpc.Context) -> list[Kept]:
     return found
 
 
+def show(ctx: rpc.Context) -> dict:
+    """Lists what is kept, and neither saves nor deletes any of it."""
+    found = _found(ctx)
+    if found:
+        ui.notify("output", text=_listed(found))
+    _rows(found)
+    return {"kept": len(found)}
+
+
 def recover(ctx: rpc.Context) -> dict:
     """Saves every kept recording. One that fails stays kept and does not stop the others."""
     found = _found(ctx)
     if not found:
+        _rows(found)
         return {"files": []}
     save.check(ctx.cwd, None, 0)
     files: list[str] = []
@@ -53,6 +64,7 @@ def recover(ctx: rpc.Context) -> dict:
         else:
             ui.say("warn", "The saved file holds less than was recorded, so the original stays kept for the rest of its "
                            "7 days. `dock record recover` would save the same again; `dock record discard` deletes it.")
+    _list_again(ctx)
     if len(files) < len(found):
         raise Failure(f"{len(found) - len(files)} of {len(found)} recordings could not be saved" + (
             ": run `dock record recover` again for what is still kept, or `dock record discard` to delete it"
@@ -64,14 +76,16 @@ def discard(ctx: rpc.Context) -> dict:
     """Deletes every kept recording after a yes."""
     found = _found(ctx)
     if not found:
+        _rows(found)
         return {"deleted": 0}
-    ui.notify("output", text="".join(f"{clean(k.started)}  {times.length(k.seconds)}\n" for k in found))
+    ui.notify("output", text=_listed(found))
     count = f"{len(found)} recording{'' if len(found) == 1 else 's'}"
     answer = ctx.ask("prompt_user", {"prompt": f"Delete {count} for good? [y/N] ", "kind": "confirm"})
     if answer.get("eof"):
         raise Failure("this needs an answer, and the input has ended: nothing was deleted")
     if str(answer.get("text")).strip().lower() not in ("y", "yes"):
         ui.say("info", "Nothing was deleted.")
+        _rows(found)
         return {"deleted": 0}
     failed = 0
     for one in found:
@@ -80,10 +94,30 @@ def discard(ctx: rpc.Context) -> dict:
         except Failure as e:
             failed += 1
             ui.say("warn", f"The recording of {clean(one.started)} was not deleted: {e}")
+    if not failed:
+        ui.say("info", f"Deleted {count}.")
+    _list_again(ctx)
     if failed:
         raise Failure(f"{failed} of {len(found)} recordings could not be deleted")
-    ui.say("info", f"Deleted {count}.")
     return {"deleted": len(found)}
+
+
+def _listed(found: list[Kept]) -> str:
+    return "".join(f"{clean(k.started)}  {times.length(k.seconds)}\n" for k in found)
+
+
+def _rows(found: list[Kept]):
+    ui.rows("kept", ["Started", "Length"], [[clean(k.started), times.length(k.seconds)] for k in found])
+
+
+def _list_again(ctx: rpc.Context):
+    """The rows after a save or a delete. That is done, so a list that cannot be read, also because of a cancel, is
+    left out."""
+    try:
+        found, _ = client.kept(ctx, LIST_TIMEOUT)
+    except (Failure, cancel.Cancelled, KeyError, TypeError, ValueError):
+        return
+    _rows(found)
 
 
 def forget_saved(recording: str, ctx: rpc.Context, watch: Watch | None = None):

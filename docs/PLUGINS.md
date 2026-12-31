@@ -50,7 +50,7 @@ A command is `(inputs: dict, ctx: Context) -> dict`; the dict is sent as `{"exit
 - `rpc.Context`: `cwd` (absolute), `in_dir`, `work`, `call` (a `cancel.Call` for this invoke), `data_dir` (the plugin's private folder, kept between runs; `None` when the host gave none), `ask(method, params)` (a request to the host; waits for its result by id; `{"eof": True}` when stdin closes; an error answer raises `Failure`).
 - `rpc.Failure(message, code=None)`: no code logs the message as an error and answers `{"exit_code": 1}`; a code (such as -32602) answers a JSON-RPC error. `rpc.Cancelled` answers -32800. Any other exception answers -32603.
 - `rpc.require_str(inputs, name)`, `rpc.optional_str(inputs, name)`: -32602 when missing or not a string.
-- `ui`: `say(level, text)`, `bar(percent, **extra)`, `table(id, title, columns, rows)`, `notify(method, **params)`, `send(msg)`.
+- `ui`: `say(level, text)`, `bar(percent, **extra)`, `table(id, title, columns, rows)`, `rows(id, columns, rows)` (rows for the plugin's list screen, see below), `notify(method, **params)`, `send(msg)`.
 - `cancel`: `Call` (`register(sock)`, `track(proc)`, `stop()`, `cancelled()`; the lock is never held across I/O), `open_socket(host, port, call, timeout, read_timeout=None)`, `run_worker(target, args, call, name)` (runs in a thread, returns the result, raises `Cancelled` fast on a cancel).
 - `files`: `resolve_source(name, in_dir, work, who)` (inside the in or work folder, regular file, no escaping link, no FIFO), `plain_name(name, what, max_bytes=200)`, `Outputs` (`check(targets)` before the work; `publish(files, call)` takes `(path, content)` pairs, content `str` (UTF-8) or `bytes` (as is), writes `.name.part` and links it, never replacing; `with Outputs() as out:` discards what the run made when the block raises, a cancel included).
 - `llm`: `chat(ctx, system, text, *, model=None, num_ctx=None, format=None, timeout=None, image=None)` asks the model once through the host's `llm.chat` and returns `{content, done_reason, prompt_tokens, answer_tokens}`. `image` is the bytes of one JPEG, PNG or WEBP of at most 2,000,000 bytes and needs a vision model (`model="qwen2.5vl:7b"`); the answer then also holds `image: true`, and without it `chat` raises `llm.TooOld` (a `Failure`: this dock is too old to pass images on). A cancel (or the host going away) raises `Cancelled`; any error answer raises `Failure(message)`. The manifest needs the `llm` permission, and `dev.dock.llm` must be installed: a plugin never needs `network` to use a model.
@@ -101,7 +101,8 @@ A plugin that calls other plugins' servers lists their ids in a top-level `uses_
 
 ## A form for the cross app
 
-The desktop client draws a plain form from a command's `inputs`: one field per input, named as the input. An optional
+The desktop client draws a plain form from a command's `inputs`: one field per input, named as the input. A plugin with
+a list screen (below) gets that screen in place of its forms. An optional
 `[commands.ui]` section, written under its `[[commands]]` entry, gives the form a title, a button text, labels, help,
 groups and other widgets. Only the desktop client uses it; the CLI, flows and mesh jobs do not, and an older dock
 ignores it. The rules are in [PROTOCOL.md](../protocol/PROTOCOL.md) under "Form hints". A mistake in the section fails
@@ -182,6 +183,115 @@ file is in `ctx.in_dir` under that name, so `files.resolve_source` finds it. Do 
 host, and do not expect other files next to it. `fs:read:in` therefore also means that the files the user picks are given
 to the plugin. The app picks files only for a server started with `--pick-files`; else the field is a box for the name of
 a file in the in folder. The check of `accept` is the app's alone, so the plugin must check its files itself.
+
+## A list screen for the cross app
+
+A form suits a command that is filled in and run once. Use a list screen when the next click depends on the last result:
+a search whose results are played or opened, a list of things with a button on each. An `[app]` section in `plugin.toml`
+describes a search, filters, tabs with rows and buttons, and a status bar, and the desktop client draws it. No code of
+the plugin runs in the app. Each click is a run of one command of the plugin, and the command sends what to show with
+`ui.rows`. The CLI, flows and mesh jobs do not use the section. The keys and limits are in
+[PROTOCOL.md](../protocol/PROTOCOL.md) under "List screens". A mistake in the section fails `dock plugin install` with a
+message that names the place; a misspelt key is ignored without a message. After a change, reinstall the plugin and
+restart the server.
+
+A whole `plugin.toml` with a screen:
+
+```toml
+id = "dev.example.shelf"
+version = "0.1.0"
+api_version = "2"
+description = "Finds the books in a folder and keeps a reading list"
+kit = "plugkit"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in"]
+
+[[commands]]
+name = "shelf"
+summary = "Find books and keep a reading list: shelf find <words> [--author X] | list | add | remove | now | done"
+inputs = [
+  { name = "action", type = "string", required = true },
+  { name = "words", type = "string" },
+  { name = "author", type = "string", flag = "--author" },
+  { name = "book", type = "string", flag = "--book" },  # the identity of one book
+]
+
+[app]
+title = "Shelf"
+screen = "list"
+command = "shelf"
+start = { action = "now" }  # run when the screen is first opened
+
+[app.tables]
+books = ["Id", "Title", "Author", "File"]
+list = ["Id", "Title"]
+now = ["Id", "Title"]
+authors = ["Name"]
+
+[app.search]
+label = "Search books"
+run = { action = "find", words = "{text}", author = "{author}" }
+
+[app.filters.author]
+label = "Author"
+suggest = { table = "authors", column = "Name", run = { action = "authors" } }
+
+[[app.tabs]]
+title = "Books"
+table = "books"
+line = "{Title}"
+detail = "{Author}"
+hint = "Search for a book to start."  # before the first rows
+empty = "No books found."             # when the rows are none
+click = { open = "File" }
+buttons = [{ label = "Add", run = { action = "add", book = "{Id}" } }]
+
+[[app.tabs]]
+title = "Reading list"
+table = "list"
+line = "{Title}"
+empty = "The list is empty."
+open_run = { action = "list" }  # run each time the tab is chosen
+buttons = [{ label = "Remove", run = { action = "remove", book = "{Id}" } }]
+
+[app.status]
+table = "now"
+line = "Reading: {Title}"
+empty = "No book is open."
+button = { label = "Done", run = { action = "done", book = "{Id}" } }
+```
+
+For the action `find` the command then sends the table `books`, with the columns as declared:
+
+```python
+ui.rows("books", ["Id", "Title", "Author", "File"], [[b.id, b.title, b.author, b.file] for b in found])
+```
+
+- **Rows carry identities, not positions.** An action must act on the item that its row shows, also after another client
+  or a terminal has changed the list. Put an id in a column and take it back as an input; never act on "number 2". When
+  the item is gone, fail with a message and do nothing else.
+- **Send a table also when it has no rows.** The app keeps the latest rows of each table until new ones arrive, so a
+  command that sends nothing leaves old rows on the screen. After a change, such as `add` or `remove`, send the changed
+  table again.
+- **The terminal output stays what it is.** A terminal prints nothing for `ui.rows`, so send the rows next to the
+  `output`, `log` or `table` messages that the command has. The app shows none of its `output`, `table` or `panel`, and
+  of its log lines only warnings and errors.
+- A file that a click opens must lie in the in or out folder, and the plugin needs `fs:read:in` or `fs:write:cwd` for
+  that folder. Send the file's name as it is: a relative one is looked up in the in folder and then in the out folder, and
+  an absolute one must lie in one of them. A row whose file is not found there has no click.
+- A message that breaks a limit, such as one of 1,001 rows or with a row that is too short, is dropped. Only the server
+  checks it and says why, in the plugin's log file; a terminal ignores every `rows` message without a word.
+- A run that loads suggestions may be cancelled at any moment, when the user starts something else, so it must not change
+  anything.
+- A command that stays open until the user ends it, such as a recording, asks a `prompt_user` question
+  of the kind `button` ([PROTOCOL.md](../protocol/PROTOCOL.md), "Button questions"). The kit has no helper for it: call
+  `ctx.ask("prompt_user", {...})`.
+
+`plugins/radio`, `plugins/find` and `plugins/record` have such screens.
 
 ## Start a new plugin
 

@@ -42,6 +42,7 @@ def ask(inputs, ctx):
 def show(inputs, ctx):
     ui.bar(5, done=False)
     ui.table("t", "title", ["a", "b"], [[1, 2]])
+    ui.rows("r", ["a"], [["x"]])
     return {}
 
 

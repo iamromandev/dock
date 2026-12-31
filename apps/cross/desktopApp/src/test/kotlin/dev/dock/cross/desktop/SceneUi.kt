@@ -232,6 +232,21 @@ class SceneUi(
         frames()
     }
 
+    /** One half of a [press], for a key that is held while something else appears. */
+    fun key(
+        key: Key,
+        type: KeyEventType,
+    ) {
+        scene.sendKeyEvent(KeyEvent(key, type))
+        frames()
+    }
+
+    /** Waits for as long as a button that has just appeared takes no click. */
+    fun settle() {
+        Thread.sleep(700)
+        frames()
+    }
+
     override fun close() {
         scene.close()
         queue.drain()

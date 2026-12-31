@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "prompt_user",
+  "params": {
+    "prompt": "?",
+    "kind": "button",
+    "label": "Stop",
+    "elapsed": -1
+  }
+}

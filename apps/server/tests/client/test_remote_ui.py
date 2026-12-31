@@ -112,3 +112,60 @@ def test_prompt_kind_is_passed_on_only_when_it_is_confirm():
         thread.join(5)
     params = [f["params"] for f in frames]
     assert params == [{"prompt": "Go?", "kind": "confirm"}, *[{"prompt": "Go?"}] * 3]
+
+
+def test_rows_are_cleaned_and_only_an_opened_column_of_its_table_gets_confirmed_files(tmp_path):
+    # bug: a path outside the folder is confirmed, files are listed for a column or table no action opens, or the rows
+    # reach the client uncleaned
+    (tmp_path / "a.md").write_text("a")
+    frames: list[dict] = []
+    ui = RemoteUI(frames.append, "r1", opens={"t": {"File", "Gone"}}, roots=[str(tmp_path.resolve())])
+    ui.rows({"id": "t", "columns": ["File", "Other"], "rows": [["a.md", f"a{BIDI}"], ["/etc/hosts", "a.md"]]})
+    ui.rows({"id": "u", "columns": ["File"], "rows": [["a.md"]]})
+    assert frames == [
+        {
+            "type": "ui",
+            "run": "r1",
+            "method": "rows",
+            "params": {
+                "id": "t",
+                "columns": ["File", "Other"],
+                "rows": [["a.md", "a\ufffd"], ["/etc/hosts", "a.md"]],
+                "files": {"File": [str(tmp_path.resolve() / "a.md"), None]},
+            },
+        },
+        {"type": "ui", "run": "r1", "method": "rows", "params": {"id": "u", "columns": ["File"], "rows": [["a.md"]]}},
+    ]
+    assert "rows" in ui.handlers()
+
+
+def test_a_file_is_confirmed_by_its_name_as_sent_and_shown_cleaned(tmp_path):
+    # bug: a file whose name holds a newline or a soft hyphen is looked up by the cleaned text and can not be opened
+    names = ["a\nb.md", "so\u00adft.md"]
+    for name in names:
+        (tmp_path / name).write_text("x")
+    frames: list[dict] = []
+    ui = RemoteUI(frames.append, "r1", opens={"t": {"File"}}, roots=[str(tmp_path.resolve())])
+    ui.rows({"id": "t", "columns": ["File"], "rows": [[name] for name in names]})
+    assert frames[0]["params"]["rows"] == [["a\ufffdb.md"], ["so\ufffdft.md"]]
+    assert frames[0]["params"]["files"] == {"File": [str(tmp_path.resolve() / name) for name in names]}
+
+
+@pytest.mark.parametrize(
+    "sent, extra",
+    [
+        ({"kind": "button", "label": "Stop", "elapsed": 3}, {"kind": "button", "label": "Stop", "elapsed": 3}),
+        ({"kind": "button", "label": "Stop", "elapsed": -1}, {}),
+        ({"label": "Stop", "elapsed": 3}, {}),
+    ],
+)
+def test_prompt_user_passes_on_the_parts_of_a_button_question(sent, extra):
+    # bug: the button is dropped on the way, or a wrong part of it fails the question
+    frames, ui = make()
+    thread, out = in_thread(lambda: ui.prompt_user({"prompt": "Press Enter", **sent}))
+    while not frames:
+        thread.join(0.01)
+    assert frames[0]["params"] == {"prompt": "Press Enter", **extra}
+    assert ui.asks.answer(frames[0]["ask"], {"text": ""})
+    thread.join(5)
+    assert out == [{"text": ""}]

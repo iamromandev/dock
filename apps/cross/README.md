@@ -2,7 +2,8 @@
 
 A desktop client for the dock server (`apps/server`), written in Kotlin Multiplatform. It connects to the server over
 its WebSocket protocol (version 2, see `apps/server/docs/SERVER_PROTOCOL.md`), lists the installed plugins, runs their
-commands, shows their output, bars, tables and panels live, and answers their prompts and forms. It also installs,
+commands, shows their output, bars, tables and panels live, and answers their prompts and forms. A plugin may have a
+screen of its own with lists and buttons. The app also installs,
 updates and removes plugins when the server allows it.
 
 ## Toolchain
@@ -29,14 +30,14 @@ rows in which every typed word occurs, ignoring case, in the name, the command's
 plugin's id. "Clear" shows all rows again.
 
 "Refresh" asks the server for the list again, so that a plugin installed in a terminal shows up without connecting again.
-The form of the chosen command keeps what you typed and chose, and a run goes on, as long as the command's inputs and its
-form section stay the same. When they changed, the form starts anew and says so; when the command is gone, the form
-closes and names it.
+The row of a list screen's command is named by the screen's title. The form of the chosen command keeps what you typed
+and chose, and a run goes on, as long as the command's inputs and its form section stay the same. When they changed, the
+form starts anew and says so; when the command is gone, the form closes and names it.
 
 Below them, under "Not installed", are the plugins of the catalog that dock does not have yet (see "The catalog" in
 `apps/server/docs/SERVER_PROTOCOL.md`), sorted and searched the same way. Opening one shows its description and version,
 what it asks for and what other plugins it needs, and starts nothing. An installed plugin with a newer version in the
-catalog shows it in its row ("0.2.3, update to 0.2.4") and above its form, with what the new version adds. One that no
+catalog shows it in its row ("0.2.3, update to 0.2.4") and above its form or screen, with what the new version adds. One that no
 longer loads is listed only when there is an update for it.
 
 ## Installing, updating and removing
@@ -49,22 +50,22 @@ DOCK_SERVER_TOKEN=<a secret> moon run server:run -- --allow-install
 
 Without the option the app shows `dock plugin install <id>` with a "Copy" button, which installs or updates in a terminal.
 Press "Refresh" after running it. A plugin that is in several catalog folders has to be installed by its folder, so there
-is no button and no install command for it. The group "Manage" above a form then shows `dock plugin remove <id>`.
+is no button and no install command for it. The group "Manage" above a form or screen then shows `dock plugin remove <id>`.
 
 - **Install** first shows everything the plugin asks for, and which plugins it needs that are not installed; those are not
   installed with it. **Update** shows only what the new version adds, and updates at once when it adds nothing. Queued and
   scheduled flows that use an updated plugin have to be added again.
 - A plugin's own program runs on your Mac, outside the container. A second question shows its command and port:
   "Allow and install" allows it, and "Install without it" installs the plugin and never starts the program. "Allow…" above
-  the form allows it later.
+  the form or screen allows it later.
 - What is sent is what the question showed. When the plugin changes in the catalog while a question is open, the question
   closes; when the server finds that it has changed, the app asks again. Escape cancels, and the arrow keys and Page Up and
   Page Down scroll a long question.
 - The rest of the app works during a change, but only one change is made at a time, and the plugin that is changed cannot
   run. An update or a removal is refused while a run uses the plugin; an open list of the mac screen is such a run.
-- After an install the plugin's form opens, unless you went on to something else. Its image is built on the first run,
+- After an install the plugin's form or screen opens, unless you went on to something else. Its image is built on the first run,
   which can take minutes. When the connection drops during a change, the list after connecting again shows the result.
-- **Remove**, in the group "Manage" above a form, always asks first. It stops the plugin's own program and drops the plugin,
+- **Remove**, in the group "Manage" above a form or screen, always asks first. It stops the plugin's own program and drops the plugin,
   its image and its approval. The files it made and its downloaded models stay, and queued and scheduled flows that use it
   will fail. The question also says whether the catalog has the plugin, so that it can be installed again. After it the form
   closes, and what was typed or chosen in it is gone. When its folder cannot be moved aside, the app says why and the
@@ -88,6 +89,38 @@ arrow keys move a slider by one step, Page Down and Page Up by about a tenth of 
 maximum can be chosen also when it lies between two steps. The message and the button stay in sight below the fields.
 Leaving an optional choice unset is called "Default", or "Default (not set)" where the plugin has a choice "Default" of
 its own.
+
+## Questions
+
+A yes or no question has the buttons Yes and No; Escape and closing the dialog end the input. A question that one button
+answers has that button and Cancel, which cancels the run; so do Escape and closing the dialog. In both, a click outside
+does nothing, No or Cancel has the keyboard at first, and the other button takes no click for half a second.
+
+## List screens
+
+A plugin can declare a screen in `[app]` of its `plugin.toml` (see "A list screen for the cross app" in
+`docs/PLUGINS.md`). Choosing such a plugin opens that screen in place of its form. `radio`, `find` and `record` have one,
+so the app has no form for them. It has a search with filters, tabs with rows and buttons, and a status bar at the
+bottom.
+
+- A filter is a text box that takes any text. Suggestions, where the plugin has them, are asked for when the box first
+  gets the keyboard, and narrow as you type. Escape hides them.
+- While a run is active the buttons that start one are off, and Cancel ends the screen's own run. You can still type,
+  scroll, change tabs and open files. A run that only loads suggestions turns nothing off: an action cancels it.
+- A click on a row or a button acts on what that row shows. A file opens with the system's default app; for a type that
+  the app does not open, the row offers Show in Finder. A file that the server has not confirmed has no such action.
+- Result files are listed as under a form. Of the run's messages only warnings and errors are shown. A failure has "Try
+  again", which starts the same run with the same values, and "Allow…" (or the install command) when the plugin's own
+  program is not allowed yet.
+- What you typed, the tab, the rows and the scroll position stay while you look at another plugin. They are gone when the
+  connection ends or the plugin's screen changes.
+
+**The recording bar.** A question with a clock takes the place of the status bar: the plugin's message, the time, the
+button that answers it (Stop for `record`) and Cancel, which asks first.
+
+**The banner.** While a run of a list screen is active and another plugin is shown, a banner names the plugin and leads
+back to it. It has Cancel, except for a run with a clock. A question of that run without a clock is asked wherever you
+are.
 
 ## Choosing files
 

@@ -97,6 +97,8 @@ data class PluginInfo(
     val update: UpdateInfo? = null,
     /** The catalog holds the plugin, in whatever version. */
     val inCatalog: Boolean = false,
+    /** The list screen; null for a plugin that is drawn as a form. */
+    val app: AppSpec? = null,
 )
 
 /** A plugin's own program, which dock starts on the server's machine; [approved] once the user allowed it. */
@@ -219,17 +221,20 @@ object Protocol {
      * `version`, `description`, `keywords` and what the catalog adds are read leniently: an old server sends none of
      * them.
      */
-    private fun plugin(o: JsonObject) =
-        PluginInfo(
+    private fun plugin(o: JsonObject): PluginInfo {
+        val commands = o.array("commands").map { command(it.jsonObject) }
+        return PluginInfo(
             o.str("id"),
-            o.array("commands").map { command(it.jsonObject) },
+            commands,
             o.text("version"),
             o.text("description").orEmpty(),
             strings(o["needs"]).orEmpty(),
             program(o["program"]),
             update(o["update"]),
             o.isTrue("in_catalog"),
+            AppSpec.parse(o["app"])?.takeIf { app -> commands.any { it.name == app.command } },
         )
+    }
 
     /** The whole entry or nothing: with a part of its grants or program the user would be shown less than is asked for. */
     private fun available(e: JsonElement): AvailablePlugin? {

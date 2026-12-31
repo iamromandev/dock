@@ -25,6 +25,12 @@ Put the query in quotes: an unquoted `?` is expanded by the shell.
 - `--max`: how many passages to show, 1 to 20 (default 8).
 - `--output` / `-o`: also save the query and the results as a Markdown file in the current folder; `.md` is added when missing. An existing file is never replaced. In the saved file links, images, HTML and e-mail addresses outside the quoted passages are plain text, and each passage is quoted in a code block. A saved result is never searched again.
 
+## In the app
+
+The cross app shows a screen in place of a form: a search box, and the passages with file, place and the first 300
+characters, best first, up to 20. A click on a passage opens its document with the system's default app. For a type that
+the app does not open, such as `.docx`, the click shows the file in Finder.
+
 ## What is searched
 
 The in folder (`--in`, `[paths] in`, else the out folder) and its subfolders: `.txt`, `.md`, `.srt` and `.vtt` files in UTF-8, `.pdf` files with a text layer and `.docx` files, the extension in any letter case. Hidden files and folders and symbolic links are ignored; files of other types are only counted. A file that can't be used is skipped and the run goes on: the first 10 are listed with the reason. Results saved by `find` are only counted.

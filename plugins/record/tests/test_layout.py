@@ -41,4 +41,4 @@ def test_the_plugin_may_write_in_the_out_folder_and_reach_the_helper_and_no_more
 
 def test_no_input_skips_a_question(manifest):
     (command,) = manifest["commands"]
-    assert [i["name"] for i in command["inputs"]] == ["action", "minutes", "mic", "output"]
+    assert [i["name"] for i in command["inputs"]] == ["action", "minutes", "mic", "output", "device"]

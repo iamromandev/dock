@@ -63,12 +63,12 @@ def probe(url, call):
                    f"Start it with `{START_SERVER}`; set {URL_VAR} if it runs elsewhere") from None
 
 
-def request(url, method, path, payload, call):
+def request(url, method, path, payload, call, timeout=TIMEOUT):
     """One request; returns the JSON object of a 200 answer. Raises Down when the server cannot be reached, else Failure."""
     body = None if method == "GET" else json.dumps(payload or {}).encode()
     probe(url, call)
     status, data = net.request(url, path, body, call, service="radio", var=URL_VAR, start=START_SERVER,
-                               read_timeout=TIMEOUT, max_reply=MAX_REPLY, content_type="application/json",
+                               read_timeout=timeout, max_reply=MAX_REPLY, content_type="application/json",
                                method=method)
     where = net.shown(url)
     try:

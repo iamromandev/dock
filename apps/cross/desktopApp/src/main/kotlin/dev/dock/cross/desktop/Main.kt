@@ -24,6 +24,7 @@ import androidx.compose.ui.window.application
 import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.JdkTransport
+import dev.dock.cross.ListSessions
 import dev.dock.cross.MacSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,7 @@ fun main() {
     // beside the client, not in the UI: the list and its ticks outlive a look at another plugin
     val home = Path.of(System.getProperty("user.home").orEmpty())
     val mac = MacSession(client, scope, System::currentTimeMillis) { withContext(Dispatchers.IO) { diskSpace(home) } }
+    val lists = ListSessions(client, scope, System::currentTimeMillis)
     val settings =
         SettingsStore(
             settingsDir(
@@ -53,7 +55,7 @@ fun main() {
             exitApplication()
         }, title = "dock") {
             MaterialTheme {
-                Surface(Modifier.fillMaxSize()) { App(client, mac, scope, settings, secrets, fileChooser(window)) }
+                Surface(Modifier.fillMaxSize()) { App(client, mac, lists, scope, settings, secrets, fileChooser(window)) }
             }
         }
     }
@@ -63,6 +65,7 @@ fun main() {
 private fun App(
     client: DockClient,
     mac: MacSession,
+    lists: ListSessions,
     scope: CoroutineScope,
     settings: SettingsStore,
     secrets: SecretStore,
@@ -94,7 +97,7 @@ private fun App(
     val credentials = last
     when (screenFor(conn, credentials)) {
         Screen.Plugins -> {
-            PluginsScreen(client, state, mac, scope, results, chooseFiles)
+            PluginsScreen(client, state, mac, scope, results, chooseFiles, sessions = lists)
         }
 
         Screen.Reconnect -> {

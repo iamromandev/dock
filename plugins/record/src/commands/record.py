@@ -16,15 +16,17 @@ TICK = 0.1  # seconds between two looks at the watch
 DRAW = 0.5  # the same while the clock is shown
 RECOVER = ("kept on this Mac for 7 days. `dock record recover` saves it to the current folder, `dock record discard` "
            "deletes it.")
+CANCEL = "The recording stops and is kept on this Mac for 7 days."
 UNKNOWN = f"The microphone goes off within 15 seconds, and what was recorded until then is {RECOVER}"
 RESTARTED = f"The record helper was restarted, so the recording ended. What it had until then is {RECOVER}"
 
 
-def run(seconds: int, timed: bool, mic_text: str | None, output: str | None, ctx: rpc.Context) -> dict:
+def run(seconds: int, timed: bool, mic_text: str | None, output: str | None, ctx: rpc.Context,
+        device: str | None = None) -> dict:
     """Records for at most `seconds`, until the user stops it or, when `timed`, with a clock and to the end."""
     save.check(ctx.cwd, output, seconds)
     ready = client.ready(ctx, seconds)
-    mic = mics.choose(ready.mics, mic_text)
+    mic = mics.choose(ready.mics, mic_text, device)
     if count := len(ready.kept):
         ui.say("info", f"{count} interrupted recording{' is' if count == 1 else 's are'} kept, each for 7 days: "
                        "`dock record recover` saves, `dock record discard` deletes.")
@@ -51,7 +53,8 @@ def _time(text: str) -> str:
 def _permission(mic: Mic, ctx: rpc.Context):
     """Returns only when somebody at the keyboard said yes."""
     answer = ctx.ask("prompt_user", {
-        "prompt": f"Press Enter to start recording with {clean(mic.name)} (any other text stops): "})
+        "prompt": f"Press Enter to start recording with {clean(mic.name)} (any other text stops): ",
+        "kind": "button", "label": "Start", "message": f"Record with {clean(mic.name)}?"})
     if answer.get("eof"):
         raise Failure("the input has ended, and recording needs someone at the keyboard to press Enter: nothing was "
                       "recorded")
@@ -77,7 +80,7 @@ def _record(started: Started, watch: Watch, mic: Mic, total: int | None, name: s
     try:
         _follow(watch, total)
         if total is None and watch.state.ended is None:
-            _wait_for_enter(ctx)
+            _wait_for_enter(ctx, mic, started, watch.state.seconds)
         ended = watch.state.ended
         if ended not in ("silent", "interrupted"):
             done = client.stop(ctx, started.recording)
@@ -136,8 +139,13 @@ def _follow(watch: Watch, total: int | None):
             raise cancel.Cancelled()
 
 
-def _wait_for_enter(ctx: rpc.Context):
-    if ctx.ask("prompt_user", {"prompt": "Press Enter to stop: "}).get("eof"):
+def _wait_for_enter(ctx: rpc.Context, mic: Mic, started: Started, passed: float):
+    """While this question is open no other message of the plugin is handled, so an app counts on from `passed`."""
+    question = {
+        "prompt": "Press Enter to stop: ", "kind": "button", "label": "Stop", "elapsed": passed,
+        "message": f"Recording with {clean(mic.name)}. It stops by itself at {_time(started.until)} at the latest.",
+        "cancel": CANCEL}
+    if ctx.ask("prompt_user", question).get("eof"):
         raise Failure("the input ended while recording")
 
 

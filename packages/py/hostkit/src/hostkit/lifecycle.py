@@ -294,6 +294,7 @@ class Session:
     def _handlers(self, proc: PluginProcess, manifest: Manifest, ui: UI) -> dict:
         """What the plugin of an invoke may send: the UI's messages, and llm.chat with the llm permission."""
         handlers = dict(ui.handlers())
+        handlers.setdefault("rows", lambda p: None)  # for the list screen of a client: silent in a UI without one
         if "llm" in manifest.permissions:
             handlers["llm.chat"] = lambda p: self._chat(proc, manifest, p)
         return handlers

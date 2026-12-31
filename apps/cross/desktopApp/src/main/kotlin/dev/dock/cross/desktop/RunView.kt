@@ -48,7 +48,7 @@ fun RunView(
             Text(doneText(done), color = if (done.code == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
         }
     }
-    run.ask?.let { AskDialog(it, client, scope) }
+    run.ask?.let { AskDialog(it, client, scope, run.id) }
 }
 
 @Composable
@@ -88,6 +88,9 @@ private fun RunItemView(item: RunItem) {
         is RunItem.Bar -> {
             BarItem(item)
         }
+
+        // only a list screen shows rows
+        is RunItem.Rows -> {}
     }
 }
 
