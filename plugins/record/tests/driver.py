@@ -86,8 +86,10 @@ class Host:
         self.questions: list[dict] = []  # the same questions, as the plugin sent them
         self.read: list[str] = []  # what the user had read when each question came
         self.bars: list[dict] = []
+        self.rows: list[dict] = []
         self.text = ""  # what the user reads, in order: the output and the log
         self.answer: dict = {}
+        self.news = threading.Condition()  # notified on each text
         env = {k: v for k, v in os.environ.items() if not k.startswith("DOCK_")}
         self.p = subprocess.Popen([sys.executable, str(MAIN)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, env={**env, "DOCK_RECORD_URL": url, "TZ": "UTC"})
@@ -117,11 +119,19 @@ class Host:
             elif method == "output":
                 self.text += params["text"]
             elif method == "log":
-                self.text += params["message"] + "\n"
+                with self.news:
+                    self.text += params["message"] + "\n"
+                    self.news.notify_all()
             elif method == "bar":
                 self.bars.append(params)
+            elif method == "rows":
+                self.rows.append(params)
             elif method == "prompt_user":
                 self._ask(message["id"], params)
+
+    def until_said(self, words: str):
+        with self.news:
+            assert self.news.wait_for(lambda: words in self.text, 20), f"not said: {words}; it said: {self.text}"
 
     def _ask(self, question: str, params: dict):
         self.asked.append(params["prompt"])

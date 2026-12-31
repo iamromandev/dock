@@ -1,4 +1,4 @@
-"""Messages a plugin sends to the host while it works: log lines, progress bars and tables."""
+"""Messages a plugin sends to the host while it works: log lines, progress bars, tables and rows."""
 
 import json
 import sys
@@ -33,3 +33,8 @@ def bar(percent, **extra):
 
 def table(id, title, columns, rows):
     notify("table", id=id, title=title, columns=columns, rows=rows)
+
+
+def rows(id, columns, rows):
+    """Rows for the plugin's list screen in an app (the [app] section of plugin.toml). A terminal shows nothing."""
+    notify("rows", id=id, columns=columns, rows=rows)

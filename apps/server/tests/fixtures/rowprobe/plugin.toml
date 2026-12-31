@@ -1,0 +1,30 @@
+id = "dev.dock.rowprobe"
+version = "0.1.0"
+api_version = "2"
+description = "Test fixture: a list screen, rows that name files and a question with a button"
+
+[run]
+container = { cmd = "python3", args = ["/plugin/main.py"] }
+
+[capabilities]
+permissions = ["fs:read:in"]
+
+[[commands]]
+name = "probe"
+summary = "Send rows, or ask a question with a button: probe <show|ask>"
+inputs = [{ name = "action", type = "string", required = true }]
+
+[app]
+title = "Probe"
+screen = "list"
+command = "probe"
+
+[app.tables]
+files = ["Name", "File"]
+
+[[app.tabs]]
+title = "Files"
+table = "files"
+line = "{Name}"
+click = { open = "File" }
+buttons = [{ label = "Ask", run = { action = "ask" } }]

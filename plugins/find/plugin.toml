@@ -1,6 +1,6 @@
 kit = "plugkit"
 id = "dev.dock.find"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "2"
 description = "Show the passages of the text, Markdown, subtitle, PDF and Word files in a folder that match a query, and where each one is"
 
@@ -21,3 +21,24 @@ inputs = [
   { name = "max", type = "int", flag = "--max" },
   { name = "output", type = "string", flag = "--output", short = "-o" },
 ]
+
+[app]
+title = "Find"
+screen = "list"
+command = "find"
+
+[app.tables]
+passages = ["Path", "Place", "Text"]
+
+[app.search]
+label = "Find passages"
+run = { query = "{text}", max = 20 }
+
+[[app.tabs]]
+title = "Passages"
+table = "passages"
+line = "{Path}, {Place}"
+detail = "{Text}"
+hint = "Search the documents of the in folder."
+empty = "No passages match the query."
+click = { open = "Path" }

@@ -101,11 +101,12 @@ def test_the_context_has_the_data_dir_the_host_gave_at_initialize(plugin, params
     assert plugin.invoke("where")["result"]["outputs"]["data_dir"] == expected
 
 
-def test_bar_uses_the_plugins_id_and_label_and_table_is_sent(plugin):
+def test_bar_uses_the_plugins_id_and_label_and_table_and_rows_are_sent(plugin):
     plugin.invoke("show")
     assert [(m["method"], m["params"]) for m in plugin.seen] == [
         ("bar", {"id": "sample", "label": "sampling", "percent": 5, "done": False}),
         ("table", {"id": "t", "title": "title", "columns": ["a", "b"], "rows": [[1, 2]]}),
+        ("rows", {"id": "r", "columns": ["a"], "rows": [["x"]]}),
     ]
 
 

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,6 +27,10 @@ class DockClient(
 
     @Volatile
     private var connection: Connection? = null
+
+    /** Who hears of each frame for one run, see [run]. */
+    @Volatile
+    private var watcher: Pair<String, (String, ClientState) -> Unit>? = null
 
     /** Held around every send, so the socket sees one send at a time; it also guards [nextId]. */
     private val sendLock = Mutex()
@@ -52,7 +57,19 @@ class DockClient(
         connection = conn
         scope.launch {
             try {
-                conn.incoming.collect { text -> mutable.update { reduce(it, Protocol.decode(text)) } }
+                conn.incoming.collect { text ->
+                    val frame = Protocol.decode(text)
+                    // taken first: once the frame shows that the run has ended, another one may replace the watcher
+                    val watching = watcher
+                    val after = mutable.updateAndGet { reduce(it, frame) }
+                    try {
+                        watching?.let { (run, heard) -> heard(run, after) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // a listener that fails must not end the reading of the socket
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -82,20 +99,26 @@ class DockClient(
      * Starts a run; returns its id, which keys the run's frames and any error for it. Returns null, sending nothing,
      * while another run is still active (the server allows one run per connection). [starting] gets the id before
      * [state] shows the run, so that its owner knows it from the first moment. [picked] holds the full paths of the files
-     * chosen for an input, only for a server that [ConnState.Connected.pickFiles].
+     * chosen for an input, only for a server that [ConnState.Connected.pickFiles]. [heard] gets the run's id and the state
+     * after each frame from then on until another run starts, so that nothing of the run is lost when one follows at once.
+     * [wanted] is asked right before the run is sent, after any wait for the socket; a no returns null too.
      */
     suspend fun run(
         plugin: String,
         command: String,
         inputs: JsonObject?,
         picked: Map<String, List<String>> = emptyMap(),
+        heard: ((String, ClientState) -> Unit)? = null,
+        wanted: () -> Boolean = { true },
         starting: (String) -> Unit = {},
     ): String? =
         sendLock.withLock {
             val active = mutable.value.run
             if (active != null && active.done == null) return@withLock null
+            if (!wanted()) return@withLock null
             val id = newId()
             starting(id)
+            watcher = heard?.let { id to it }
             mutable.update { runStarted(it, id, plugin, command) }
             sendLocked(ClientFrame.run(id, plugin, command, inputs, picked))
             id

@@ -43,7 +43,9 @@ fun installedRows(plugins: List<PluginInfo>): List<PluginRow> =
                 val key = RowKey(plugin.id, "") // no command has an empty name
                 listOf(PluginRow(key, plugin.id, "It no longer loads.", plugin.version, state, null, update))
             } else {
-                plugin.commands.map { row(plugin.id, it, plugin.version, state, update) }
+                plugin.commands.map { command ->
+                    row(plugin.id, command, plugin.version, state, update, plugin.app?.takeIf { it.command == command.name }?.title)
+                }
             }
         }.sorted()
 
@@ -59,7 +61,11 @@ private fun row(
     version: String?,
     state: RowState,
     update: String?,
-) = PluginRow(RowKey(plugin, command.name), command.ui?.title ?: command.name, command.summary, version, state, command, update)
+    title: String? = null,
+): PluginRow {
+    val name = title ?: command.ui?.title ?: command.name
+    return PluginRow(RowKey(plugin, command.name), name, command.summary, version, state, command, update)
+}
 
 private fun List<PluginRow>.sorted(): List<PluginRow> = sortedWith(compareBy({ it.name.lowercase() }, { it.key.plugin }))
 

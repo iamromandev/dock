@@ -23,6 +23,9 @@ ITEMS = [
     {"name": 5, "url": "http://b", "url_resolved": "http://b"},
     "junk",
 ]
+UUID = "960761d9-0601-11e8-ae97-52543be04c81"
+OTHER_UUID = "960761da-0601-11e8-ae97-52543be04c81"
+ABSENT_UUID = "960761db-0601-11e8-ae97-52543be04c81"
 
 
 class Fake:
@@ -82,9 +85,25 @@ class Search(unittest.TestCase):
             "reverse": "true", "limit": "20"})
         self.assertEqual(headers["User-Agent"], "dock-radio/0.1")
         self.assertEqual(got, [
-            {"name": "Jazz FM", "url": "http://resolved/stream", "country": "The UK", "tags": "jazz,soul", "bitrate": 128},
-            {"name": "Fallback", "url": "https://only.url/x", "country": "", "tags": "", "bitrate": 0},
+            {"id": "", "name": "Jazz FM", "url": "http://resolved/stream", "country": "The UK", "tags": "jazz,soul",
+             "bitrate": 128},
+            {"id": "", "name": "Fallback", "url": "https://only.url/x", "country": "", "tags": "", "bitrate": 0},
         ])
+
+    def test_a_station_keeps_only_an_id_that_is_a_uuid(self):
+        # Bug caught: any text of the directory becomes an id that later goes into a URL.
+        item = {"name": "A", "url": "http://a"}
+        got = [directory.station(dict(item, stationuuid=v))["id"] for v in (UUID, "../x", UUID + "&a=1", 5, None)]
+        self.assertEqual(got, [UUID, "", "", "", ""])
+
+    def test_by_id_gives_only_the_station_with_that_id(self):
+        # Bug caught: the first reply is taken although it is another station, or the id is not sent.
+        item = {"name": "A", "url": "http://a", "stationuuid": UUID}
+        fake = Fake(json.dumps([dict(item, name="Other", stationuuid=OTHER_UUID), item]).encode())
+        self.addCleanup(fake.close)
+        self.assertEqual(directory.by_id(Call(), UUID, mirrors=[fake.url])["name"], "A")
+        self.assertEqual(fake.requests[0][0], f"/json/stations/byuuid?uuids={UUID}")
+        self.assertIsNone(directory.by_id(Call(), ABSENT_UUID, mirrors=[fake.url]))
 
     def test_a_long_country_is_sent_as_country(self):
         # Bug caught: a country name sent as countrycode (or a code as a name) matches nothing.

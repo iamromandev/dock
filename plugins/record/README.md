@@ -14,6 +14,8 @@ dock record --mic macbook -o idea.m4a
 dock record mics                    # list the microphones; records nothing
 dock record recover                 # save interrupted recordings to the current folder
 dock record discard                 # delete them, after a yes
+dock record kept                    # list them; saves and deletes nothing
+dock record --device <id>           # the microphone with exactly this id, as the app does
 dock flow run notes                 # record, transcribe and summarize
 ```
 
@@ -29,10 +31,25 @@ dock flow run notes                 # record, transcribe and summarize
   replaces another file.
 - `--mic` takes a part of the name. Without it, the Mac's default input is used. Microphones with the same name are
   numbered, and then you may have to choose one with `--mic`. The question names the microphone.
+- `--device` takes a microphone's id, not a part of its name, and does not go with `--mic`. When that microphone is not
+  connected, nothing is recorded.
 - It hears only the microphone. In a call with headphones, the others are not recorded.
 - dock does not run this plugin with your home folder itself as the current folder: use a folder in it, or `--out`.
 
 Exit codes: 0 saved, or nothing to do; 1 a failure, silence or no answer; 2 wrong usage; 130 cancelled.
+
+## In the app
+
+The cross app shows a screen in place of a form, with two tabs:
+
+- **Microphones**: the Mac's microphones, the default one marked, each with "Record". It asks "Record with <name>?", and
+  the microphone stays off until you press "Start". "Cancel" records nothing.
+- **Interrupted**: the kept recordings with start time and length, with "Save all" and "Delete all". Delete all asks
+  first.
+
+While it records, a bar shows the time, when it stops by itself and "Stop", which saves the file; the file is then listed
+on the screen. "Cancel" asks first, then ends the recording, which is kept for 7 days under Interrupted. So is one that
+is ended by closing the app or losing the connection.
 
 ## Permission for the microphone
 

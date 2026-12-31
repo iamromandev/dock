@@ -42,6 +42,8 @@ def installed(
             "description": _text(manifest.description),
             "commands": [_describe(cmd) for cmd in manifest.commands],
         }
+        if manifest.app:
+            item["app"] = manifest.app
         if needs := manage.needs(manifest):
             item["needs"] = _clean(needs)
         if program := _program(manifest):

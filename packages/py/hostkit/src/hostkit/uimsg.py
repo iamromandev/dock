@@ -1,4 +1,4 @@
-"""The v2 UI messages a plugin sends (bar, table, panel, clear, form, pick): limits, validation and sanitising.
+"""The v2 UI messages a plugin sends (bar, table, panel, clear, form, pick, rows): limits, validation and sanitising.
 
 Everything a plugin says reaches a terminal one day, so each string goes through `sanitize` here, before any
 renderer sees it. Each validator returns a normalised copy of the params, or raises Invalid with the reason.
@@ -20,6 +20,10 @@ MAX_ROWS = 10_000
 MAX_FIELDS = 32
 MAX_CHOICES = 256
 MAX_PICK_COLS, MAX_PICK_ROWS, MAX_PICK_SIZE = 16, 1_000, 2**53 - 1
+MAX_APP_ROWS = 1_000
+MAX_LABEL = 64
+MAX_MESSAGE = 300
+MAX_ELAPSED = 864_000  # ten days, in seconds
 
 KINDS = ("bar", "table", "panel")
 FIELD_TYPES = ("text", "confirm", "choice")
@@ -108,6 +112,12 @@ def bar(p) -> dict:
 def table(p) -> dict:
     p = _obj(p)
     i = _id(p)
+    columns, cells = _grid(p, MAX_ROWS)
+    return {"id": i, "title": _text(p, "title"), "columns": columns, "rows": cells}
+
+
+def _grid(p: dict, most_rows: int) -> tuple[list[str], list[list[str]]]:
+    """The cleaned `columns` and `rows` of a table."""
     columns, rows = p.get("columns"), p.get("rows")
     if not isinstance(columns, list) or not all(isinstance(c, str) for c in columns):
         raise Invalid("columns must be a list of strings")
@@ -115,14 +125,46 @@ def table(p) -> dict:
         raise Invalid(f"columns has more than {MAX_COLS} entries")
     if not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
         raise Invalid("rows must be a list of lists")
-    if len(rows) > MAX_ROWS:
-        raise Invalid(f"rows has more than {MAX_ROWS} entries")
-    return {
-        "id": i,
-        "title": _text(p, "title"),
-        "columns": [sanitize(c) for c in columns],
-        "rows": [_cells(r, "rows") for r in rows],
-    }
+    if len(rows) > most_rows:
+        raise Invalid(f"rows has more than {most_rows} entries")
+    return [sanitize(c) for c in columns], [_cells(r, "rows") for r in rows]
+
+
+def rows(p) -> dict:
+    """A table for a plugin's list screen: a client finds its cells by column name, so each name must be its own
+    and each row complete."""
+    p = _obj(p)
+    i = _id(p)
+    if sanitize(i) != i:
+        raise Invalid("id must not hold control or bidi characters")
+    columns, cells = _grid(p, MAX_APP_ROWS)
+    if not all(columns) or len(set(columns)) != len(columns):
+        raise Invalid("column names must be unique and not empty")
+    if any(len(r) != len(columns) for r in cells):
+        raise Invalid("every row must have one value per column")
+    return {"id": i, "columns": columns, "rows": cells}
+
+
+def _short(v: object, limit: int) -> str | None:
+    return sanitize(v) if isinstance(v, str) and len(v) <= limit else None
+
+
+def button(p: dict) -> dict:
+    """The extra params of a prompt_user of kind "button". Nothing here fails the question: a wrong label or time
+    makes it a plain one ({}), a wrong text is left out."""
+    label, elapsed = _short(p.get("label"), MAX_LABEL), p.get("elapsed")
+    if label is None or not p["label"].strip():
+        return {}
+    out: dict = {"kind": "button", "label": label}
+    if elapsed is not None:
+        # the range comparison also refuses NaN, infinity and a number too large for a float
+        if isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)) or not 0 <= elapsed <= MAX_ELAPSED:
+            return {}
+        out["elapsed"] = elapsed
+    for key in ("message", "cancel"):
+        if (text := _short(p.get(key), MAX_MESSAGE)) and text.strip():
+            out[key] = text
+    return out
 
 
 def panel(p) -> dict:

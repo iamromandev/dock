@@ -127,6 +127,7 @@ class Base(unittest.TestCase):
                 break
         rest, _ = p.communicate(timeout=60)
         msgs = [json.loads(x) for x in "".join(lines).splitlines() + rest.splitlines() if x.startswith("{")]
+        self.sent = msgs
         answer = next(m for m in msgs if m.get("id") == 2)
         notes = [m["params"] for m in msgs if m.get("method") == "log"]
         return answer, notes

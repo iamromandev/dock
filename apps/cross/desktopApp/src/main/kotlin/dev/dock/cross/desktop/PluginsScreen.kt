@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,6 +34,7 @@ import dev.dock.cross.CommandInfo
 import dev.dock.cross.ConnState
 import dev.dock.cross.DockClient
 import dev.dock.cross.Kept
+import dev.dock.cross.ListSessions
 import dev.dock.cross.MAC_PLUGIN
 import dev.dock.cross.MacSession
 import dev.dock.cross.RowState
@@ -66,6 +68,9 @@ internal data class Formless(
 
 private val HEADER_HEIGHT = 240.dp
 
+/** What another plugin's run gets below a list screen. */
+private val RUN_HEIGHT = 160.dp
+
 /** Whether the plugin has the mac screen instead of the plain form. */
 fun isMac(pluginId: String): Boolean = pluginId == MAC_PLUGIN
 
@@ -78,6 +83,7 @@ fun PluginsScreen(
     tools: ResultTools = ResultTools(),
     chooseFiles: ChooseFiles = fileChooser(null),
     copy: CopyText = clipboardText(),
+    sessions: ListSessions = remember(client) { ListSessions(client, scope, System::currentTimeMillis) },
 ) {
     var selected by remember { mutableStateOf<Opened?>(null) }
     var ownRun by remember { mutableStateOf<String?>(null) }
@@ -87,6 +93,7 @@ fun PluginsScreen(
     var gone by remember { mutableStateOf<Opened?>(null) }
     // the plugin that was removed here, when it is the note that says so: until it is installed again, not only offered
     var removed by remember { mutableStateOf<String?>(null) }
+    val scrolls = remember(sessions) { ListScrolls() }
     val connected = state.conn as? ConnState.Connected
     val ui = rememberCoroutineScope()
     val flow =
@@ -213,9 +220,37 @@ fun PluginsScreen(
             // where no form scrolls it
             val scrolled = key(sel?.plugin) { rememberScrollState() }
             val bounded = Modifier.heightIn(max = HEADER_HEIGHT).verticalScroll(scrolled)
-            // the mac screen shows its own run, with its errors and questions
-            val other = state.run?.takeUnless { mac.owns(it.id) }
-            ErrorList(splitErrors(state.errors, ownRun).second.filterKeys { !mac.owns(it) }, client)
+            val listed = (sel as? Selected)?.takeUnless { onMac }?.let { s -> state.plugins.firstOrNull { it.id == s.plugin } }
+            val list = listed?.let(sessions::of)
+            // in sight for as long as its plugin is chosen, also while a change question takes its place
+            if (list != null) {
+                DisposableEffect(list) {
+                    list.show(true)
+                    onDispose { list.show(false) }
+                }
+            }
+            // the mac screen and a list screen show their own runs, with their errors and questions
+            val other = state.run?.takeUnless { mac.owns(it.id) || sessions.owner(it.id) != null }
+            ErrorList(
+                splitErrors(state.errors, ownRun).second.filterKeys { !mac.owns(it) && sessions.owner(it) == null },
+                client,
+            )
+            val active = state.run?.takeIf { it.done == null }
+            val owner = active?.let { sessions.owner(it.id) }
+            if (active != null && owner != null) {
+                // asked here, so that a run whose screen was left is not left waiting
+                SessionAsk(active, client, scope)
+                if (owner !== list) {
+                    ListBusy(owner, active, scope) {
+                        val command =
+                            state.plugins
+                                .firstOrNull { it.id == owner.plugin }
+                                ?.commands
+                                ?.firstOrNull { it.name == owner.app.command }
+                        if (command != null) choose(Selected(owner.plugin, command))
+                    }
+                }
+            }
             val macActive = state.run?.let { mac.owns(it.id) && it.done == null } ?: false
             if (macActive && !onMac) {
                 MacBusy(mac, scope) {
@@ -227,7 +262,7 @@ fun PluginsScreen(
                     if (command != null) choose(Selected(MAC_PLUGIN, command))
                 }
             }
-            val shown = other?.takeIf { !onMac || it.done == null }
+            val shown = other?.takeIf { (!onMac && list == null) || it.done == null }
             if (onMac && asked == null) {
                 ChangeStatus(flow, state.change)
                 header(MAC_PLUGIN, bounded)
@@ -235,6 +270,23 @@ fun PluginsScreen(
                 val below = Modifier.weight(1f).deafWhile(flow.justClicked)
                 MacScreen(mac, scope, below)
                 shown?.let { RunView(it, client, scope, below, tools) }
+            } else if (list != null && asked == null) {
+                ChangeStatus(flow, state.change)
+                val changing = flow.underWay?.let { it.plugin == listed.id && it.kind != ChangeKind.Approve }
+                ListScreen(
+                    list,
+                    listed,
+                    scope,
+                    tools,
+                    scrolls,
+                    changes,
+                    copy,
+                    // as for the mac screen: a question that was here may just have been answered
+                    Modifier.weight(1f).deafWhile(flow.justClicked),
+                    changing == true,
+                    above = { header(listed.id, Modifier) },
+                )
+                shown?.let { RunView(it, client, scope, Modifier.heightIn(max = RUN_HEIGHT), tools) }
             } else {
                 BoxWithConstraints(Modifier.weight(1f)) {
                     // a form leaves a run at least half of the room, and both scroll; what a short one does not use is the run's
@@ -295,6 +347,8 @@ fun PluginsScreen(
                     }
                 }
             }
+            // a change question has taken the place of the screen, and a recording must still be saved with its button
+            if (list != null && asked != null) ListClock(list, scope)
         }
     }
 }

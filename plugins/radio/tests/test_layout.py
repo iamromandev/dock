@@ -24,7 +24,7 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_manifest_matches_the_spec(self):
         m = tomllib.loads((PLUGIN / "plugin.toml").read_text(encoding="utf-8"))
-        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.radio", "0.1.0", "2"))
+        self.assertEqual((m["id"], m["version"], m["api_version"]), ("dev.dock.radio", "0.2.0", "2"))
         self.assertEqual(m["capabilities"]["permissions"], ["network"])
         self.assertEqual(m["capabilities"]["env"], ["DOCK_RADIO_URL", "DOCK_RADIO_DIRECTORY"])
         self.assertEqual(m["server"]["port"], 7864)  # dock starts the host server (once approved) before a command
@@ -35,5 +35,6 @@ class LayoutTest(unittest.TestCase):
         (cmd,) = m["commands"]
         self.assertEqual(cmd["name"], "radio")
         self.assertIn("channels country <name|code>", cmd["summary"])
-        self.assertEqual([i["name"] for i in cmd["inputs"]], ["action", "target", "name", "extra", "country", "tag"])
+        self.assertEqual([i["name"] for i in cmd["inputs"]], ["action", "target", "name", "extra", "country", "tag", "station",
+                                                       "favorite"])
         self.assertEqual(cmd["inputs"][0], {"name": "action", "type": "string", "required": True})

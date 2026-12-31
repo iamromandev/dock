@@ -27,6 +27,24 @@
         },
         "kind": {
           "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "elapsed": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 864000
+        },
+        "cancel": {
+          "type": "string",
+          "maxLength": 300
         }
       }
     },

@@ -24,6 +24,7 @@ WORD_LIMIT = 100_000  # with a word, ask for the whole list: about 460 KB for ta
 MAX_MIRRORS = 5
 MAX_URL = 2000  # the player server refuses longer stream URLs
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
+UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 MIRROR_SUFFIX = ".api.radio-browser.info"
 MAX_HOST = 253
 
@@ -122,7 +123,9 @@ def station(item):
     name, country, tags = (clean(t) for t in texts)
     if not name:
         return None
-    return {"name": name, "url": url, "country": country, "tags": tags, "bitrate": max(0, bitrate)}
+    uuid = item.get("stationuuid")
+    uuid = uuid if isinstance(uuid, str) and UUID.fullmatch(uuid) else ""
+    return {"id": uuid, "name": name, "url": url, "country": country, "tags": tags, "bitrate": max(0, bitrate)}
 
 
 def _get(call, path, query, mirrors=None):
@@ -152,6 +155,12 @@ def search(call, words, country, tag, mirrors=None):
         query["tag"] = tag
     items = _get(call, "/json/stations/search", query, mirrors)
     return [s for s in map(station, items) if s][:LIMIT]
+
+
+def by_id(call, uuid, mirrors=None):
+    """The station with this id, which must match UUID, or None when the directory has it no more."""
+    items = _get(call, "/json/stations/byuuid", {"uuids": uuid}, mirrors)
+    return next((s for s in map(station, items) if s and s["id"].lower() == uuid.lower()), None)
 
 
 def channels(call, kind, word=None, mirrors=None):

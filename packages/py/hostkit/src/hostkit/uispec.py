@@ -32,7 +32,7 @@ def ui_from_toml(
     out: dict = {}
     for key in ("title", "submit"):
         if key in raw:
-            out[key] = _text(raw[key], f"'{key}'", MAX_TEXT, fail)
+            out[key] = text(raw[key], f"'{key}'", MAX_TEXT, fail)
     fields = raw.get("fields", {})
     if not isinstance(fields, dict):
         raise fail("'fields' must be a table")
@@ -44,7 +44,7 @@ def ui_from_toml(
     return out or None
 
 
-def _text(value: object, what: str, limit: int, fail) -> str:
+def text(value: object, what: str, limit: int, fail) -> str:
     if not isinstance(value, str):
         raise fail(f"{what} must be a string")
     if not value.strip() or len(value) > limit:
@@ -68,7 +68,7 @@ def _field(command: str, name: str, raw: object, specs: dict[str, InputSpec], re
     out: dict = {}
     for key, limit in (("label", MAX_TEXT), ("help", MAX_HELP), ("group", MAX_TEXT)):
         if key in raw:
-            out[key] = _text(raw[key], f"'{key}'", limit, fail)
+            out[key] = text(raw[key], f"'{key}'", limit, fail)
     for key in ("min", "max", "step"):
         if key not in raw:
             continue
@@ -125,7 +125,7 @@ def _choices(value: object, spec: InputSpec, fail) -> list[str]:
         raise fail("'choices' needs a string input")
     if not 0 < len(value) <= MAX_CHOICES:
         raise fail(f"'choices' must have 1 to {MAX_CHOICES} entries")
-    choices = [_text(c, "each of 'choices'", MAX_TEXT, fail) for c in value]
+    choices = [text(c, "each of 'choices'", MAX_TEXT, fail) for c in value]
     if len(set(choices)) != len(choices):
         raise fail("'choices' lists an entry twice")
     return choices

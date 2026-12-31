@@ -7,8 +7,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+
+/** Ten days, in seconds: the most that the server passes on. */
+private const val MAX_ELAPSED = 864_000.0
 
 /** What the plugin is asking, parsed from an `ask` frame's `method` and `params`. */
 sealed interface AskInfo {
@@ -16,6 +20,8 @@ sealed interface AskInfo {
     data class Prompt(
         val text: String,
         val confirm: Boolean = false,
+        /** Set for a question that one button answers, with an empty text. */
+        val button: ButtonAsk? = null,
     ) : AskInfo
 
     /** `form`: one value per field. */
@@ -46,11 +52,28 @@ sealed interface AskInfo {
             params: JsonObject,
         ): AskInfo =
             when (method) {
-                "prompt_user" -> params.text("prompt")?.let { Prompt(it, params.text("kind") == "confirm") } ?: Raw(method, params)
+                "prompt_user" -> prompt(params) ?: Raw(method, params)
                 "form" -> form(params) ?: Raw(method, params)
                 "pick" -> pick(params) ?: Raw(method, params)
                 else -> Raw(method, params)
             }
+
+        private fun prompt(p: JsonObject): Prompt? {
+            val text = p.text("prompt") ?: return null
+            val kind = p.text("kind")
+            return Prompt(text, kind == "confirm", if (kind == "button") button(p) else null)
+        }
+
+        /** Null, which leaves a plain question, when the label or the seconds do not fit; a wrong text is left out. */
+        private fun button(p: JsonObject): ButtonAsk? {
+            val label = p.text("label")?.takeIf { it.isNotBlank() } ?: return null
+            val elapsed =
+                p.value("elapsed")?.let { e ->
+                    val number = (e as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+                    number?.takeIf { it >= 0 && it <= MAX_ELAPSED } ?: return null
+                }
+            return ButtonAsk(label, p.text("message"), elapsed, p.text("cancel"))
+        }
 
         private fun form(p: JsonObject): Form? {
             val fields = (p["fields"] as? JsonArray) ?: return null
@@ -117,6 +140,17 @@ sealed interface AskInfo {
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
     }
 }
+
+/**
+ * A question of the kind `button`. [message] is shown in place of the prompt, [elapsed] are the seconds that have already
+ * passed, and [cancel] says what Cancel does.
+ */
+data class ButtonAsk(
+    val label: String,
+    val message: String? = null,
+    val elapsed: Double? = null,
+    val cancel: String? = null,
+)
 
 /** One row of a [AskInfo.Pick]; [size] is in bytes, and a row with a [blocked] reason cannot be chosen. */
 data class PickRow(

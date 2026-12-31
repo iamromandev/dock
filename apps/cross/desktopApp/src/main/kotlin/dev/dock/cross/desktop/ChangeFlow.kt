@@ -237,7 +237,7 @@ internal class ChangeFlow(
 
 private const val STALE = "stale"
 private const val UNREAD = "could not be read. Press Refresh"
-private const val DOUBLE_CLICK_MS = 500L
+internal const val DOUBLE_CLICK_MS = 500L
 
 /** Why the list has nothing to ask about any more. */
 private fun noLonger(

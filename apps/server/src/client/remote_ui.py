@@ -11,14 +11,26 @@ from collections.abc import Callable
 from hostkit import uimsg
 
 from src.client.asks import Asks
+from src.client.rowfiles import confirm
 from src.wire import protocol
 
 
 class RemoteUI:
-    def __init__(self, send: Callable[[dict], None], run_id: str, asks: Asks | None = None):
+    def __init__(
+        self,
+        send: Callable[[dict], None],
+        run_id: str,
+        asks: Asks | None = None,
+        opens: dict[str, set[str]] | None = None,
+        roots: list[str] | tuple = (),
+    ):
+        """`opens`: for each table of the plugin's screen, the columns that name a file to open; only files inside
+        `roots` (real paths) are confirmed."""
         self._send = send
         self.run_id = run_id
         self.asks = asks
+        self.opens = opens or {}
+        self.roots = list(roots)
 
     def _ui(self, method: str, params: dict) -> None:
         self._send(protocol.ui(self.run_id, method, params))
@@ -42,6 +54,16 @@ class RemoteUI:
     def table(self, p: dict) -> None:
         self._ui("table", uimsg.table(p))
 
+    def rows(self, p: dict) -> None:
+        data = uimsg.rows(p)
+        opened = self.opens.get(data["id"], set())
+        files = {  # by the name as the plugin sent it: the cleaned one that is shown can be that of no file
+            column: confirm([str(row[i]) for row in p["rows"]], self.roots)
+            for i, column in enumerate(data["columns"])
+            if column in opened
+        }
+        self._ui("rows", {**data, "files": files} if files else data)
+
     def panel(self, p: dict) -> None:
         self._ui("panel", uimsg.panel(p))
 
@@ -60,6 +82,8 @@ class RemoteUI:
         params = {"prompt": uimsg.sanitize(str(p.get("prompt", "> ")))}
         if p.get("kind") == "confirm":  # a yes or no question; any other value counts as absent
             params["kind"] = "confirm"
+        elif p.get("kind") == "button":
+            params |= uimsg.button(p)
         return self._ask("prompt_user", params)
 
     def form(self, p: dict) -> dict:
@@ -93,6 +117,7 @@ class RemoteUI:
             "table": self.table,
             "panel": self.panel,
             "clear": self.clear,
+            "rows": self.rows,
             "prompt_user": self.prompt_user,
             "form": self.form,
             "pick": self.pick,

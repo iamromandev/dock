@@ -25,6 +25,7 @@ from src.client.hide import hide, scrub
 from src.client.picked import take
 from src.client.remote_ui import RemoteUI
 from src.client.results import result_files
+from src.client.rowfiles import access
 from src.client.uses import Hold, Uses
 from src.wire import protocol
 from src.wire.protocol import ProtocolError
@@ -313,7 +314,12 @@ class Connection:
         try:
             # begin() on this thread, before the worker exists: a cancel from a disconnect can never be dropped as stale
             asks = Asks(self._ask_ids)
-            session = Session(self.store, lambda _plugin: RemoteUI(self.send, req, asks), picked=picked, building=self._building)
+            granted = access(manifest, picked, self.cfg.dirs)  # once, before the plugin can change a folder
+
+            def ui(plugin_id: str) -> RemoteUI:
+                return RemoteUI(self.send, req, asks, **granted(plugin_id))
+
+            session = Session(self.store, ui, picked=picked, building=self._building)
             session.begin()
             self.session, self.asks = session, asks
             self.run_id = req

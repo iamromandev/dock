@@ -291,4 +291,21 @@ class CatalogProtocolTest {
         assertEquals(obj("""{"type":"list","id":"L1","catalog":true}"""), obj(ClientFrame.list("L1", catalog = true)))
         assertEquals(obj("""{"type":"list","id":"L1"}"""), obj(ClientFrame.list("L1", catalog = false)))
     }
+
+    // R5, R9. Bug caught: the list screen of a plugin is not read, or one for a command the plugin does not have is taken.
+    @Test
+    fun aPluginCarriesItsListScreen() {
+        fun app(
+            section: String?,
+            command: String = "radio",
+        ): AppSpec? {
+            val more = section?.let { ""","app":$it""" }.orEmpty()
+            val frame = """{"type":"plugins","plugins":[{"id":"r","commands":[{"name":"$command","summary":""}]$more}]}"""
+            return assertIs<ServerFrame.Plugins>(Protocol.decode(frame)).plugins.single().app
+        }
+        assertEquals("Radio", app(RADIO_APP)?.title)
+        assertEquals(null, app(null))
+        assertEquals(null, app("7"))
+        assertEquals(null, app(RADIO_APP, command = "other"))
+    }
 }

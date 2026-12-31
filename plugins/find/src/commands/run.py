@@ -9,6 +9,7 @@ from plugkit.cancel import Cancelled, Failure
 from text import search, show
 
 MAX_QUERY = 2_000  # characters
+ROW_TEXT = 300  # characters of a passage in the rows for the list screen
 MAX_SHOWN = 20  # the largest --max
 MAX_LISTED = 10  # skipped files named one by one
 MAX_PASSAGES = 1_000_000  # of one run: with MAX_TEXT, what keeps the plugin under about 1 GB
@@ -85,6 +86,9 @@ def find(query, only, count, limits, target, ctx, outputs):
         result["file"] = target
     check()
     ui.notify("output", text=show.screen(best))
+    # the name stays as it is: a changed one could be that of another file, which a click would open
+    ui.rows("passages", ["Path", "Place", "Text"],
+            [[p.file, p.place, " ".join(p.text.split())[:ROW_TEXT]] for p in best])
     if target:
         ui.say("info", f"saved {os.path.basename(target)}")
     return result

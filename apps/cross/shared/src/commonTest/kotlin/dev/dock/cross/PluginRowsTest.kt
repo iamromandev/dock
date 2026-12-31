@@ -113,4 +113,13 @@ class PluginRowsTest {
         assertEquals(Kept.Gone, kept(command("other")))
         assertEquals(Kept.Gone, keep("p", old, listOf(PluginInfo("q", listOf(old)))))
     }
+
+    // R9. Bug caught: the plugin's list screen is named after its command, or another command takes the title too.
+    @Test
+    fun theRowOfTheListScreenHasItsTitle() {
+        val app = AppSpec("Stations", "radio", emptyMap(), null, null, emptyMap(), emptyList(), null)
+        val commands = listOf(command("radio", title = "Play radio"), command("other"))
+        val rows = installedRows(listOf(PluginInfo("dev.dock.radio", commands, app = app)))
+        assertEquals(listOf("other", "Stations"), rows.map { it.name })
+    }
 }

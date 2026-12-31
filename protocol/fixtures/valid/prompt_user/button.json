@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "prompt_user",
+  "params": {
+    "prompt": "Press Enter to stop",
+    "kind": "button",
+    "label": "Stop",
+    "message": "Recording.",
+    "elapsed": 2.5,
+    "cancel": "It is kept."
+  }
+}

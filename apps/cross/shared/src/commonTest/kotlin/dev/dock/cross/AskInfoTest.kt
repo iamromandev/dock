@@ -155,4 +155,25 @@ class AskInfoTest {
         val ask = reduce(s, ServerFrame.Ask("r1", 1, "form", settings)).run!!.ask!!
         assertIs<AskInfo.Form>(ask.info)
     }
+
+    // R24, R26. Bug caught: the button, its clock or its texts are lost, or a wrong part still gives a button.
+    @Test
+    fun theKindButtonCarriesItsButton() {
+        fun button(more: String) = assertIs<AskInfo.Prompt>(AskInfo.parse("prompt_user", obj("""{"prompt":"p",$more}"""))).button
+        assertEquals(
+            ButtonAsk("Stop", "Recording", 2.5, "Kept for 7 days."),
+            button(""""kind":"button","label":"Stop","message":"Recording","elapsed":2.5,"cancel":"Kept for 7 days.""""),
+        )
+        assertEquals(ButtonAsk("Start"), button(""""kind":"button","label":"Start""""))
+        val wrong =
+            listOf(
+                """"label":"Start"""",
+                """"kind":"button"""",
+                """"kind":"button","label":" """",
+                """"kind":"button","label":"Stop","elapsed":-1""",
+                """"kind":"button","label":"Stop","elapsed":"3"""",
+                """"kind":"button","label":"Stop","elapsed":true""",
+            )
+        for (more in wrong) assertEquals(null, button(more), more)
+    }
 }

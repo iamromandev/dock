@@ -24,6 +24,24 @@ number is within it; otherwise it is looked up as a favorite, then as a station 
 `search` stores its list on the server (in memory), which is what `play <n>` and `fav add <n>` read. If the server is
 down, `search` still prints the list with a note.
 
+A station can also be named by its id in the directory, and a favorite by exactly its name, also one that is a number.
+The app's screen uses these:
+
+```sh
+dock radio play --station <id>                   # the station with this id
+dock radio fav add "my station" --station <id>   # save it
+dock radio play 2 --favorite                     # the favorite named "2", not the second of the list
+```
+
+When the station or the favorite is gone, the run fails and nothing else plays.
+
+## In the app
+
+The cross app shows a screen in place of a form: a search with the filters Country and Genre, both with the 30 biggest
+values as suggestions (any other text can be searched). Stations has the results: click one to play it, or "Save" to make
+it a favorite. Favorites plays one on a click and has "Remove". The bar at the bottom shows what is playing, with "Stop".
+Lists of languages are only in the terminal.
+
 ## Browse channels
 
 ```sh
